@@ -1,5 +1,8 @@
 package com.kingston.jarvis
 
+import android.graphics.Bitmap
+import java.io.File
+import java.io.FileOutputStream
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -7,14 +10,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import android.graphics.Bitmap
-import java.io.File
-import java.io.FileOutputStream
-import androidx.test.platform.app.InstrumentationRegistry
 
 @RunWith(AndroidJUnit4::class)
 class JarvisUiSmokeTest {
@@ -28,10 +28,12 @@ class JarvisUiSmokeTest {
 
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    @Before fun enableIsolatedDummySession() {
-        // Deliberately invalid CI-only bearer token; never a real account or invite.
+    @Before fun enableIsolatedSmokeSession() {
+        // The first UI smoke test only needs a local authenticated shell; no network call is made.
         compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
-            .edit().putString("token", "ci-invalid-token").apply()
+            .edit().putString("token", "ci-ui-only-invalid-token").remove("email").apply()
+        compose.activity.getSharedPreferences("jarvis_chat_history_v1", android.content.Context.MODE_PRIVATE)
+            .edit().clear().apply()
         compose.activityRule.scenario.recreate()
         compose.waitForIdle()
     }
@@ -48,18 +50,44 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("versionCode 2", substring = true).assertIsDisplayed()
     }
 
-    @Test fun chatShowsUserBubbleAndRealUnauthorizedCloudError() {
-        compose.onNodeWithText("CHAT").performClick()
-        compose.onNodeWithText("Message JARVIS…").performTextInput("CI cloud error probe")
-        compose.onNodeWithText("SEND").performClick()
-        // The user's bubble is rendered before the asynchronous request completes.
-        compose.onNodeWithText("CI cloud error probe").assertIsDisplayed()
-        saveChatScreenshot("chat-message-bubble.png")
-        // The invalid CI-only bearer token must produce the actual HTTP authentication error.
-        compose.waitUntil(20_000) {
-            compose.onAllNodesWithText("Cloud error:", substring = true).fetchSemanticsNodes().isNotEmpty()
+    @Test fun temporaryInviteAccountLogsInAndGetsRealCloudReply() {
+        compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
+            .edit().remove("token").remove("email").apply()
+        compose.activityRule.scenario.recreate()
+        compose.waitForIdle()
+        val configFile = File(requireNotNull(compose.activity.getExternalFilesDir(null)), "jarvis-ci-auth.json")
+        check(configFile.isFile) { "CI auth config missing from app external files" }
+        val config = org.json.JSONObject(configFile.readText())
+        val email = config.getString("email")
+        val password = config.getString("password")
+        val invite = config.getString("invite")
+
+        compose.onNodeWithText("Email").performTextInput(email)
+        compose.onNodeWithText("Password · 10+ characters").performTextInput(password)
+        compose.onNodeWithText("Name · invite registration").performTextInput("JARVIS CI Temporary")
+        compose.onNodeWithText("Invite code · registration only").performTextInput(invite)
+        compose.onNodeWithText("JOIN WITH INVITE").performClick()
+        compose.waitUntil(45_000) {
+            compose.onAllNodesWithText("LIVE VOICE SESSION").fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("Registration failed:", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Cloud error:", substring = true).assertIsDisplayed()
-        saveChatScreenshot("chat-cloud-error.png")
+        check(compose.onAllNodesWithText("LIVE VOICE SESSION").fetchSemanticsNodes().isNotEmpty()) {
+            "Temporary CI account registration failed; credentials are never logged"
+        }
+        compose.onNodeWithText("CHAT").performClick()
+        val expected = "JARVIS LIVE CLOUD REPLY VERIFIED"
+        val prompt = "Reply with exactly this text and nothing else: $expected"
+        compose.onNodeWithText("Message JARVIS…").performTextInput(prompt)
+        compose.onNodeWithText("SEND").performClick()
+        compose.onNodeWithText(prompt).assertIsDisplayed()
+        saveChatScreenshot("chat-message-bubble.png")
+        compose.waitUntil(60_000) {
+            compose.onAllNodesWithText("Thinking…").fetchSemanticsNodes().isEmpty()
+        }
+        val errors = compose.onAllNodesWithText("Cloud error:", substring = true).fetchSemanticsNodes()
+        check(errors.isEmpty()) { "Cloud error: authenticated cloud request failed; inspect emulator-instrumentation.log (credentials redacted)" }
+        val verifiedReplyCount = compose.onAllNodesWithText(expected, substring = true).fetchSemanticsNodes().size
+        check(verifiedReplyCount >= 2) { "Expected exact cloud reply was not rendered; found $verifiedReplyCount matching semantics nodes" }
+        saveChatScreenshot("chat-cloud-ai-reply.png")
     }
 }

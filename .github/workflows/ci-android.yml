@@ -157,21 +157,83 @@ jobs:
           gradle-version: '8.9'
       - name: Rebuild instrumentation APK
         run: gradle --no-daemon :app:assembleDebugAndroidTest
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Create temporary CI-only invite and account credentials
+        working-directory: cloud/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          JARVIS_CI_TEST_PASSWORD: ${{ secrets.JARVIS_CI_TEST_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          test -n "$JARVIS_CI_TEST_PASSWORD"
+          test "${#JARVIS_CI_TEST_PASSWORD}" -ge 16
+          npm install --global wrangler@4
+          DB_ID="$(wrangler d1 list --json | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const a=JSON.parse(s);const x=a.find(v=>v.name==="jarvis-brain-v2-20261129");if(!x)process.exit(2);process.stdout.write(x.uuid)})')"
+          test -n "$DB_ID"
+          CONFIG="$PWD/wrangler.ci.toml"
+          sed "s/CREATE_WITH_WRANGLER_AND_REPLACE/$DB_ID/" wrangler.toml > "$CONFIG"
+          AUTH_DIR="$RUNNER_TEMP/jarvis-ci-auth"
+          mkdir -p "$AUTH_DIR"
+          chmod 700 "$AUTH_DIR"
+          AUTH_FILE="$AUTH_DIR/credentials.json"
+          export AUTH_FILE DB_ID CONFIG
+          node <<'NODE'
+          const fs=require('node:fs'),crypto=require('node:crypto');
+          const invite=crypto.randomBytes(32).toString('base64url');
+          const email='ci-'+crypto.randomBytes(8).toString('hex')+'@example.invalid';
+          const hash=crypto.createHash('sha256').update(invite).digest('hex');
+          fs.writeFileSync(process.env.AUTH_FILE,JSON.stringify({email,password:process.env.JARVIS_CI_TEST_PASSWORD,invite}),{mode:0o600});
+          fs.appendFileSync(process.env.GITHUB_ENV,'JARVIS_CI_EMAIL='+email+'\nJARVIS_CI_INVITE_HASH='+hash+'\nJARVIS_CI_AUTH_FILE='+process.env.AUTH_FILE+'\nJARVIS_CI_D1_ID='+process.env.DB_ID+'\nJARVIS_CI_WRANGLER_CONFIG='+process.env.CONFIG+'\n');
+          NODE
+          JARVIS_CI_INVITE_HASH="$(node -e 'const fs=require("node:fs"),c=require("node:crypto");const x=JSON.parse(fs.readFileSync(process.env.AUTH_FILE,"utf8"));process.stdout.write(c.createHash("sha256").update(x.invite).digest("hex"))')"
+          export JARVIS_CI_INVITE_HASH
+          SQL="INSERT INTO invites(code_hash,role,uses_left,expires_at,revoked) VALUES('$JARVIS_CI_INVITE_HASH','user',1,unixepoch()+1800,0);"
+          wrangler d1 execute jarvis-brain-v2-20261129 --remote --config "$CONFIG" --command "$SQL"
+          echo "Temporary CI invite created; credential values suppressed."
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: 30
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel off -memory 2048 -verbose -show-kernel
           script: |
             set -euo pipefail
             mkdir -p emulator-chat-screenshots
             adb install -r release-apk/jarvis-release.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell mkdir -p /sdcard/Android/data/com.kingston.jarvis/files
+            adb push "$JARVIS_CI_AUTH_FILE" /sdcard/Android/data/com.kingston.jarvis/files/jarvis-ci-auth.json
             timeout --signal=TERM --kill-after=20s 12m adb shell am instrument -w -r com.kingston.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee emulator-instrumentation.log
             adb shell screencap -p /sdcard/jarvis-emulator-final.png
             adb pull /sdcard/jarvis-emulator-final.png emulator-screenshot.png
             adb pull /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/. emulator-chat-screenshots/
+      - name: Delete temporary CI account and invite
+        if: always()
+        working-directory: cloud/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +x
+          set -euo pipefail
+          if [ -n "${JARVIS_CI_D1_ID:-}" ] && [ -n "${JARVIS_CI_EMAIL:-}" ] && [ -n "${JARVIS_CI_INVITE_HASH:-}" ] && [ -f "${JARVIS_CI_WRANGLER_CONFIG:-}" ]; then
+            SQL="DELETE FROM actions WHERE user_id IN (SELECT id FROM users WHERE email='$JARVIS_CI_EMAIL'); DELETE FROM users WHERE email='$JARVIS_CI_EMAIL'; DELETE FROM invites WHERE code_hash='$JARVIS_CI_INVITE_HASH'; SELECT (SELECT COUNT(*) FROM users WHERE email='$JARVIS_CI_EMAIL') AS remaining_users, (SELECT COUNT(*) FROM invites WHERE code_hash='$JARVIS_CI_INVITE_HASH') AS remaining_invites;"
+            wrangler d1 execute jarvis-brain-v2-20261129 --remote --config "$JARVIS_CI_WRANGLER_CONFIG" --command "$SQL" > "$RUNNER_TEMP/jarvis-ci-cleanup.txt"
+            grep -q '"remaining_users":[[:space:]]*0' "$RUNNER_TEMP/jarvis-ci-cleanup.txt"
+            grep -q '"remaining_invites":[[:space:]]*0' "$RUNNER_TEMP/jarvis-ci-cleanup.txt"
+            echo "Temporary CI account and invite cleanup verified." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "CI cleanup skipped: temporary-account setup did not finish." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          rm -f "${JARVIS_CI_AUTH_FILE:-}" "${JARVIS_CI_WRANGLER_CONFIG:-}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -180,6 +242,7 @@ jobs:
             emulator-instrumentation.log
             emulator-screenshot.png
             emulator-chat-screenshots/*.png
+            ${{ runner.temp }}/jarvis-ci-cleanup.txt
           if-no-files-found: warn
           retention-days: 30
 
