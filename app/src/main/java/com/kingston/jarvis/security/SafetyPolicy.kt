@@ -1,6 +1,6 @@
 package com.kingston.jarvis.security
 object SafetyPolicy {
-    private val blocked = listOf("com.google.android.apps.wallet","com.google.android.apps.walletnfcrel","com.google.android.apps.nbu.paisa.user","com.phonepe","com.paytm","net.one97.paytm","com.paypal.android.p2pmobile","com.sbi","com.icicibank","com.hdfcbank","com.axis.mobile")
+    private val blocked = listOf("com.google.android.apps.wallet","com.google.android.apps.walletnfcrel","com.google.android.apps.nbu.paisa.user","com.phonepe","com.paytm","net.one97.paytm","com.paypal.android.p2pmobile","com.sbi","com.icicibank","com.hdfcbank","com.axis.mobile","com.kotak Mahindra.mobilebanking","com.kotak.bank","com.federalbank.mobile.android","com.canarabank.mobility","com.bankofbaroda.mconnect","com.idbibank")
     private val financial = Regex("\\b(pay|payment|upi|banking|transfer money|send money|withdraw|deposit money)\\b", RegexOption.IGNORE_CASE)
     fun isBlockedPackage(packageName: String?): Boolean {
         val p=packageName?.lowercase()?.trim().orEmpty()

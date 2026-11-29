@@ -3,12 +3,14 @@ from pathlib import Path
 from fastapi import FastAPI,Header,HTTPException
 from pydantic import BaseModel,Field,field_validator
 from jarvis.core import BrainDB,plan,authorize
+from jarvis.orchestrator import BrainOrchestrator
 ROOT=Path(__file__).resolve().parents[1];db=BrainDB(os.getenv("JARVIS_DB",str(ROOT/"data"/"jarvis.sqlite3")))
 initial_invite=os.getenv("JARVIS_INITIAL_INVITE")
 if initial_invite:
     try: db.create_invite(initial_invite,role="owner",uses=1,ttl=31536000)
     except Exception: pass
 app=FastAPI(title="JARVIS Brain API",version="1.0.0")
+brain=BrainOrchestrator(db)
 class PlanIn(BaseModel):goal:str=Field(min_length=1,max_length=4000)
 class InviteIn(BaseModel):
  role:str="user";uses:int=1
@@ -21,6 +23,7 @@ class RegisterIn(BaseModel):email:str;name:str;password:str;invite_code:str
 class LoginIn(BaseModel):email:str;password:str
 class MemoryIn(BaseModel):kind:str="preference";content:str=Field(min_length=1,max_length=4000)
 class SafetyIn(BaseModel):action:str;package_name:str|None=None
+class AskIn(BaseModel):prompt:str=Field(min_length=1,max_length=8000)
 class MemoryDeleteIn(BaseModel):memory_id:int
 class InviteRevokeIn(BaseModel):invite_code:str
 def current_user(authorization):
@@ -99,3 +102,12 @@ def action_history(authorization:str|None=Header(default=None)):
     uid=current_user(authorization)
     with db.db() as c: rows=c.execute("SELECT action,outcome,created FROM actions WHERE user_id=? ORDER BY id DESC LIMIT 100",(uid,)).fetchall()
     return {"items":[dict(x) for x in rows]}
+
+@app.post("/v1/brain/ask")
+def brain_ask(r:AskIn,authorization:str|None=Header(default=None)):
+    return brain.ask(current_user(authorization),r.prompt)
+@app.get("/v1/brain/route")
+def brain_route(authorization:str|None=Header(default=None)):
+    current_user(authorization)
+    from jarvis.core.router import ModelRouter
+    return brain.router.choose("interactive chat").__dict__

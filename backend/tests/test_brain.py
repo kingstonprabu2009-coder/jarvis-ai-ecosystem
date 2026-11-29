@@ -41,3 +41,15 @@ def test_memory_delete_is_user_scoped(tmp_path):
  assert d.delete_memory(1,2)==0
  assert d.delete_memory(1,1)==1
  assert d.recall(2)[0]["content"]=="private B"
+def test_orchestrator_reports_missing_model_and_runs_selfcheck(tmp_path):
+ from jarvis.orchestrator import BrainOrchestrator
+ d=BrainDB(str(tmp_path/"db.sqlite"));d.create_invite("abc");d.register("a@x.test","A","LongPass!123","abc")
+ result=BrainOrchestrator(d).ask(1,"Help me plan a video edit")
+ assert result["status"]=="model_unavailable"
+ assert result["self_check"]["success"] and len(result["plan"]["steps"])>=2
+ assert result["route"]["provider"]=="none"
+def test_orchestrator_blocks_financial_requests(tmp_path):
+ from jarvis.orchestrator import BrainOrchestrator
+ d=BrainDB(str(tmp_path/"db.sqlite"));d.create_invite("abc");d.register("a@x.test","A","LongPass!123","abc")
+ result=BrainOrchestrator(d).ask(1,"Please make a UPI payment")
+ assert result["status"]=="blocked"

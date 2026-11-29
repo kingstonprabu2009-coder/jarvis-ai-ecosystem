@@ -21,3 +21,6 @@ See `STEP0_RESEARCH.md` for the model shortlist, hosting limits, Tamil speech mo
 
 ## Current editor scope
 The current editor exports sequential multi-clip montages and supports per-segment trim ranges through Media3 Composition. It does not yet implement multi-track overlays, transitions, speed ramps, masking, chroma key, LUT grading, stabilization, auto captions, beat sync or reference recreation.
+
+## Safety boundary
+The Android and Python safety policies block known Indian payment/banking package IDs and reject financial transaction intents. The accessibility service refuses to tap while a blocked app or credential/password screen is active. These are guardrails, not a claim that all possible financial apps or screen types are exhaustively detected; the denylist must be maintained.
