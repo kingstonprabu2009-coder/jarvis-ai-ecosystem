@@ -238,10 +238,10 @@ jobs:
           sed "s/CREATE_WITH_WRANGLER_AND_REPLACE/$DB_ID/" cloud/worker/wrangler.toml > cloud/worker/wrangler.cleanup.toml
           cd cloud/worker
           SOURCE="vishnu-n/Tanglish-Corpus-185k"
-          wrangler d1 execute "$DB_NAME" --remote --config wrangler.cleanup.toml --json --command "SELECT COUNT(*) AS before_rows FROM knowledge WHERE source LIKE '%$SOURCE%';" > ../tanglish-before.json
-          python3 - <<'PYCOUNT' > ../tanglish-before.txt
+          wrangler d1 execute "$DB_NAME" --remote --config wrangler.cleanup.toml --json --command "SELECT COUNT(*) AS before_rows FROM knowledge WHERE source LIKE '%$SOURCE%';" > ../../tanglish-before.json
+          python3 - <<'PYCOUNT' > ../../tanglish-before.txt
           import json
-          d=json.load(open('../tanglish-before.json'))
+          d=json.load(open('../../tanglish-before.json'))
           def walk(x):
               if isinstance(x,dict):
                   if 'before_rows' in x: print(x['before_rows']); return True
@@ -250,10 +250,10 @@ jobs:
               return False
           assert walk(d), 'before_rows missing from D1 response'
           PYCOUNT
-          wrangler d1 execute "$DB_NAME" --remote --config wrangler.cleanup.toml --json --command "INSERT INTO knowledge_fts(knowledge_fts,rowid,title,content) SELECT 'delete',id,title,content FROM knowledge WHERE source LIKE '%$SOURCE%'; DELETE FROM knowledge WHERE source LIKE '%$SOURCE%'; SELECT COUNT(*) AS after_rows FROM knowledge WHERE source LIKE '%$SOURCE%';" > ../tanglish-after.json
-          python3 - <<'PYCOUNT' > ../tanglish-after.txt
+          wrangler d1 execute "$DB_NAME" --remote --config wrangler.cleanup.toml --json --command "INSERT INTO knowledge_fts(knowledge_fts,rowid,title,content) SELECT 'delete',id,title,content FROM knowledge WHERE source LIKE '%$SOURCE%'; DELETE FROM knowledge WHERE source LIKE '%$SOURCE%'; SELECT COUNT(*) AS after_rows FROM knowledge WHERE source LIKE '%$SOURCE%';" > ../../tanglish-after.json
+          python3 - <<'PYCOUNT' > ../../tanglish-after.txt
           import json
-          d=json.load(open('../tanglish-after.json'))
+          d=json.load(open('../../tanglish-after.json'))
           def walk(x):
               if isinstance(x,dict):
                   if 'after_rows' in x: print(x['after_rows']); return True
@@ -262,8 +262,8 @@ jobs:
               return False
           assert walk(d), 'after_rows missing from D1 response'
           PYCOUNT
-          test "$(cat ../tanglish-after.txt)" = 0
-          { echo '# Excluded Tanglish source cleanup'; echo; echo "Source: $SOURCE"; echo "Rows before: $(cat ../tanglish-before.txt)"; echo "Rows after: $(cat ../tanglish-after.txt)"; } > ../tanglish-cleanup-report.txt
+          test "$(cat ../../tanglish-after.txt)" = 0
+          { echo '# Excluded Tanglish source cleanup'; echo; echo "Source: $SOURCE"; echo "Rows before: $(cat ../../tanglish-before.txt)"; echo "Rows after: $(cat ../../tanglish-after.txt)"; } > ../../tanglish-cleanup-report.txt
           cd ../..
           rm -f cloud/worker/wrangler.cleanup.toml
       - uses: actions/upload-artifact@v4
