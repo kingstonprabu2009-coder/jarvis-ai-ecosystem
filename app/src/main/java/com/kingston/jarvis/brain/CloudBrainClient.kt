@@ -73,10 +73,28 @@ class CloudBrainClient(context: Context) {
         if(base.isBlank())throw IllegalStateException("Set the Cloud Brain URL in Settings.")
         val c=(URL(base+path).openConnection() as HttpURLConnection)
         try{
-            c.requestMethod=method;c.connectTimeout=9000;c.readTimeout=45000
+            // Configure every request property before connect(), getOutputStream(), or any other I/O.
+            // HttpURLConnection implicitly connects when outputStream is opened; changing headers
+            // afterwards throws "Cannot set request property after connection is made".
+            c.requestMethod=method
+            c.connectTimeout=9000
+            c.readTimeout=45000
+            c.useCaches=false
             c.setRequestProperty("Accept","application/json")
-            if(payload!=null){c.doOutput=true;c.setRequestProperty("Content-Type","application/json");c.outputStream.use{it.write(payload.toString().toByteArray(Charsets.UTF_8))}}
-            if(authenticated){val t=token();if(t.isBlank())throw IllegalStateException("Cloud login required.");c.setRequestProperty("Authorization","Bearer $t")}
+            if(payload!=null){
+                c.doOutput=true
+                c.setRequestProperty("Content-Type","application/json; charset=utf-8")
+            }
+            if(authenticated){
+                val t=token()
+                if(t.isBlank())throw IllegalStateException("Cloud login required.")
+                c.setRequestProperty("Authorization","Bearer $t")
+            }
+            if(payload!=null){
+                val bytes=payload.toString().toByteArray(Charsets.UTF_8)
+                c.setFixedLengthStreamingMode(bytes.size)
+                c.outputStream.use{it.write(bytes)}
+            }
             val code=c.responseCode
             val stream=if(code in 200..299)c.inputStream else c.errorStream
             val text=stream?.bufferedReader()?.use{it.readText()}?: "{}"

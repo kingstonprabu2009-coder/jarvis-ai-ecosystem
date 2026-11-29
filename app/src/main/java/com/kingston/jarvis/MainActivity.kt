@@ -10,6 +10,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
@@ -34,12 +36,25 @@ import com.kingston.jarvis.media.VideoSegment
 import com.kingston.jarvis.security.SafetyPolicy
 import com.kingston.jarvis.ui.OrbView
 import com.kingston.jarvis.voice.VoiceAvailability
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val bg=Color(0xFF030811)
 private val panel=Color(0xFF0A1728)
 private val cyan=Color(0xFF00D9FF)
 private val muted=Color(0xFF7C9CB5)
 private val green=Color(0xFF59E6B5)
+
+private fun loadChatHistory(context:android.content.Context):List<Pair<String,String>> = try {
+    val raw=context.getSharedPreferences("jarvis_chat_history_v1",android.content.Context.MODE_PRIVATE).getString("messages","[]")?:"[]"
+    val a=JSONArray(raw)
+    buildList { for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue;add(o.optString("user") to o.optString("jarvis"))} }
+} catch(_:Exception){emptyList()}
+
+private fun saveChatHistory(context:android.content.Context,items:List<Pair<String,String>>){
+    val a=JSONArray();items.takeLast(100).forEach{(user,jarvis)->a.put(JSONObject().put("user",user).put("jarvis",jarvis))}
+    context.getSharedPreferences("jarvis_chat_history_v1",android.content.Context.MODE_PRIVATE).edit().putString("messages",a.toString()).apply()
+}
 
 class MainActivity:ComponentActivity(){
     private var renderStatus by mutableStateOf("No render started")
@@ -63,7 +78,13 @@ class MainActivity:ComponentActivity(){
     var connectionStatus by remember{mutableStateOf("CLOUD URL NOT SET")}
     var modelLabel by remember{mutableStateOf("NO MODEL RESPONSE")}
     var task by remember{mutableStateOf("No active task")}
-    var messages by remember{mutableStateOf(emptyList<String>())}
+    var chatMessages by remember{mutableStateOf(loadChatHistory(context))}
+    var chatDraft by remember{mutableStateOf("")}
+    var chatBusy by remember{mutableStateOf(false)}
+    var liveTranscript by remember{mutableStateOf(emptyList<Pair<String,String>>())}
+    var taskSource by remember{mutableStateOf("None")}
+    var taskStatus by remember{mutableStateOf("No task submitted")}
+    var taskPlan by remember{mutableStateOf(emptyList<String>())}
     var memoryItems by remember{mutableStateOf(emptyList<String>())}
     var memoryStatus by remember{mutableStateOf("Memory is stored privately in your cloud account.")}
     var endpoint by remember{mutableStateOf(cloud.endpoint())}
@@ -78,6 +99,7 @@ class MainActivity:ComponentActivity(){
     var localModelStatus by remember{mutableStateOf(localModel.status())}
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
+    val keyboard=LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit){
         if(endpoint.isNotBlank())cloud.check{ok,s->main.post{
             connectionStatus=s
@@ -156,34 +178,73 @@ class MainActivity:ComponentActivity(){
                         Text(reply,color=if(reply.contains("failed",true)||reply.contains("incorrect",true)||reply.contains("invalid",true)||reply.contains("not enabled",true))Color(0xFFFFA6A6) else muted,fontSize=11.sp)
                         Spacer(Modifier.height(24.dp))
                     }
-                    "CORE"->Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
+                    "CORE"->Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
                             val orbSize=maxWidth*0.62f
                             AndroidView(factory={ctx->OrbView(ctx).also{view->view.setFrameListener{ms,f->frameMs=ms;fps=f}}},modifier=Modifier.size(orbSize),update={it.setMode(mode)})
                         }
                         Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=when(mode){2->Color(0xFFBD82FF);3->Color(0xFFFFC36A);5->Color(0xFFFF6675);else->cyan},fontSize=12.sp)
                         Text(if(fps>0)"${fps} FPS · ${"%.1f".format(frameMs)} ms/frame" else "GPU FRAME METRICS · WAITING",color=muted,fontSize=9.sp)
-                        Spacer(Modifier.height(4.dp))
                         Text(reply,color=Color.White,fontSize=12.sp,maxLines=3)
                         Spacer(Modifier.height(8.dp))
-                        Row(verticalAlignment=Alignment.CenterVertically){
-                            BasicTextField(value=input,onValueChange={input=it},modifier=Modifier.weight(1f).background(panel,RoundedCornerShape(20.dp)).padding(14.dp),textStyle=TextStyle(color=Color.White,fontSize=14.sp),decorationBox={inner->if(input.isEmpty())Text("Ask JARVIS…",color=muted);inner()})
-                            Spacer(Modifier.width(8.dp))
-                            Button(onClick={
-                                val prompt=input.trim()
-                                if(prompt.isNotEmpty()){
-                                    if(!SafetyPolicy.authorize(prompt)){reply="BLOCKED: financial actions are disabled.";mode=5}
-                                    else{
-                                        mode=2;task=prompt;reply="Cloud Brain is preparing a response…"
-                                        cloud.ask(prompt){ok,answer,model->main.post{
-                                            if(ok){reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";mode=3;messages=messages+listOf("YOU: $prompt","JARVIS: $answer");cloud.loadMemory{saved,items->if(saved)main.post{memoryItems=items}}}
-                                            else{reply=answer;modelLabel="NO MODEL RESPONSE";cloudStatus=if(answer.contains("limit",true))"CLOUD LIMIT REACHED" else "CLOUD ERROR";mode=5}
-                                        }}
-                                    }
-                                    input=""
-                                }
-                            },colors=ButtonDefaults.buttonColors(containerColor=cyan,contentColor=bg)){Text("SEND")}
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                            Button(onClick={tab="LIVE"},modifier=Modifier.weight(1f)){Text("OPEN LIVE")}
+                            Button(onClick={tab="CHAT"},modifier=Modifier.weight(1f)){Text("OPEN CHAT")}
                         }
+                    }
+                    "LIVE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                        Text("LIVE VOICE SESSION",color=cyan,fontSize=18.sp)
+                        Text("Shared JARVIS cloud brain · same account memory and task system",color=muted,fontSize=11.sp)
+                        Box(Modifier.weight(1f).fillMaxWidth().background(panel,RoundedCornerShape(14.dp)).padding(14.dp),contentAlignment=Alignment.Center){
+                            Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                Text("VOICE INPUT NOT CONNECTED",color=Color(0xFFFFC36A),fontSize=12.sp)
+                                Text("Tamil STT/TTS models are not installed. Live microphone streaming, interruption and spoken JARVIS audio are unfinished. No fake transcript or spoken reply is generated.",color=muted,fontSize=12.sp)
+                                Text("Your words will appear as You and JARVIS replies at the bottom once the real voice engine is integrated.",color=Color.White,fontSize=11.sp)
+                            }
+                        }
+                        Text("SESSION TRANSCRIPT",color=cyan,fontSize=11.sp)
+                        Text("You: ${liveTranscript.lastOrNull()?.first?:"Waiting for voice input"}",color=Color.White,fontSize=12.sp)
+                        Text("JARVIS: ${liveTranscript.lastOrNull()?.second?:"Waiting for a real cloud response"}",color=muted,fontSize=12.sp)
+                        Text("Live voice capture: unfinished",color=muted,fontSize=10.sp)
+                    }
+                    "CHAT"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        Text("CHAT · TEXT CONVERSATION",color=cyan,fontSize=18.sp)
+                        Text("Independent chat history · shared cloud brain and automatic eligible memory",color=muted,fontSize=10.sp)
+                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            if(chatMessages.isEmpty())Text("Start a conversation with JARVIS. Real cloud replies appear here.",color=muted,fontSize=12.sp)
+                            chatMessages.forEachIndexed{index,pair->
+                                Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.End){
+                                    Text("YOU",color=cyan,fontSize=9.sp)
+                                    Text(pair.first,color=Color.White,fontSize=12.sp,modifier=Modifier.fillMaxWidth(.9f).background(Color(0xFF123047),RoundedCornerShape(12.dp)).padding(10.dp))
+                                }
+                                Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.Start){
+                                    Text("JARVIS",color=green,fontSize=9.sp)
+                                    Text(pair.second,color=Color.White,fontSize=12.sp,modifier=Modifier.fillMaxWidth(.94f).background(panel,RoundedCornerShape(12.dp)).padding(10.dp))
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            OutlinedTextField(value=chatDraft,onValueChange={chatDraft=it},modifier=Modifier.weight(1f),placeholder={Text("Message JARVIS…")},singleLine=false,maxLines=3)
+                            Button(onClick={
+                                val prompt=chatDraft.trim()
+                                if(prompt.isNotEmpty()&&!chatBusy){
+                                    if(!SafetyPolicy.authorize(prompt)){taskStatus="Blocked by safety policy";taskSource="Chat";mode=5}
+                                    else{
+                                        chatBusy=true;taskSource="Chat";taskStatus="Submitted · waiting for Cloud Brain";task=prompt;taskPlan=listOf("Understand request","Send to shared Cloud Brain","Check and display the real response");mode=2
+                                        cloud.ask(prompt){ok,answer,model->main.post{
+                                            chatBusy=false
+                                            if(ok){chatMessages=chatMessages+(prompt to answer);saveChatHistory(context,chatMessages);reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";taskStatus="Completed · real cloud response received";mode=3
+                                                cloud.loadMemory{saved,items->if(saved)main.post{memoryItems=items}}
+                                            }else{reply=answer;taskStatus="Failed · $answer";modelLabel="CLOUD ERROR";cloudStatus="CLOUD ERROR";mode=5}
+                                        }}
+                                        chatDraft="";keyboard?.hide()
+                                    }
+                                }
+                            },enabled=!chatBusy&&chatDraft.isNotBlank()){
+                                if(chatBusy)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp) else Text("SEND")
+                            }
+                        }
+                        if(chatBusy)Text("JARVIS is contacting the real cloud brain…",color=muted,fontSize=10.sp)
                     }
                     "EDIT"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("VIDEO WORKBENCH",color=cyan,fontSize=18.sp)
@@ -208,7 +269,15 @@ class MainActivity:ComponentActivity(){
                         Text("TTS: ${voice.tamilTts().message}",color=muted)
                         Text("Live Tamil STT/TTS streaming is not connected yet. No Google TTS and no silent voice substitution.",color=muted,fontSize=12.sp)
                     }
-                    "TASKS"->Column(Modifier.fillMaxSize()){Text("TASK CONTROL",color=cyan,fontSize=18.sp);Text(task,color=Color.White);messages.takeLast(20).forEach{Text(it,color=muted,fontSize=11.sp,modifier=Modifier.padding(vertical=4.dp))}}
+                    "TASKS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                        Text("TASK CONTROL",color=cyan,fontSize=18.sp)
+                        Text("SOURCE · $taskSource",color=green,fontSize=10.sp)
+                        Text(task.ifBlank{"No task submitted"},color=Color.White,fontSize=13.sp)
+                        Text("STATUS · $taskStatus",color=muted,fontSize=11.sp)
+                        Text("PLAN",color=cyan,fontSize=12.sp)
+                        taskPlan.forEachIndexed{i,step->Text("${i+1}. $step",color=Color.White,fontSize=11.sp)}
+                        Text("Task execution is limited to real supported cloud responses. External device actions are not claimed.",color=muted,fontSize=10.sp)
+                    }
                     else->Column(Modifier.fillMaxSize().padding(bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text("CLOUD BRAIN CONNECTION",color=cyan,fontSize=18.sp)
                         Text("Cloud-first · Cloudflare Workers AI + D1. The app never invents offline replies.",color=muted,fontSize=11.sp)
@@ -236,7 +305,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
             }
-            if(authenticated) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){listOf("CORE","EDIT","VOICE","MEMORY","TASKS","SET").forEach{label->TextButton(onClick={tab=label;mode=when(label){"VOICE"->1;"TASKS"->4;"EDIT"->4;else->0}}){Text(label,color=if(tab==label)cyan else muted,fontSize=10.sp)}}}
+            if(authenticated) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.Start){listOf("CORE","LIVE","CHAT","EDIT","VOICE","MEMORY","TASKS","SET").forEach{label->TextButton(onClick={tab=label;mode=when(label){"LIVE","VOICE"->1;"TASKS","EDIT"->4;else->0}}){Text(label,color=if(tab==label)cyan else muted,fontSize=10.sp)}}}
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){Image(painterResource(R.drawable.kingston_logo),contentDescription="Kingston creator logo",modifier=Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Made by Kingston",color=muted,fontSize=10.sp)}
         }
     }

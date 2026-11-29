@@ -128,7 +128,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
           float d=length(p);
           float core=smoothstep(0.18,0.0,d);
           float halo=smoothstep(0.5,0.08,d);
-          float a=max(core,halo*0.65)*vGlow;
+          float a=max(core,halo*0.88)*vGlow;
           gl_FragColor=vec4(uColor.rgb,a*uColor.a);
         }
     """.trimIndent()
@@ -204,7 +204,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
             val theta=rand.nextFloat()*6.283185f
             val z=rand.nextFloat()*2f-1f
             val rr=sqrt(1f-z*z)
-            val shell=0.54f+rand.nextFloat()*0.34f
+            val shell=1.04f+rand.nextFloat()*0.42f
             data[i*4]=cos(theta)*rr*shell
             data[i*4+1]=z*shell
             data[i*4+2]=sin(theta)*rr*shell
@@ -334,7 +334,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         GLES20.glEnableVertexAttribArray(pa);GLES20.glVertexAttribPointer(pa,3,GLES20.GL_FLOAT,false,16,particles)
         GLES20.glEnableVertexAttribArray(phase);GLES20.glVertexAttribPointer(phase,1,GLES20.GL_FLOAT,false,16,particles.position(3));particles.position(0)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uTime"),angle*(if(mode==2)2.8f else 1f))
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uSize"),if(mode==1)6.2f else 5.2f)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uSize"),if(mode==1)7.0f else 6.0f)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uDragX"),dragX)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uDragY"),dragY)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uTiltX"),tiltX)
