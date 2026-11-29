@@ -48,7 +48,7 @@ private val green=Color(0xFF59E6B5)
 private fun loadChatHistory(context:android.content.Context):List<Pair<String,String>> = try {
     val raw=context.getSharedPreferences("jarvis_chat_history_v1",android.content.Context.MODE_PRIVATE).getString("messages","[]")?:"[]"
     val a=JSONArray(raw)
-    buildList { for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue;add(o.optString("user") to o.optString("jarvis"))} }
+    buildList { for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue;val response=o.optString("jarvis");add(o.optString("user") to if(response=="Thinking…")"Request interrupted before a cloud response. Please resend." else response)} }
 } catch(_:Exception){emptyList()}
 
 private fun saveChatHistory(context:android.content.Context,items:List<Pair<String,String>>){
@@ -96,7 +96,7 @@ class MainActivity:ComponentActivity(){
     val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
     var authenticated by remember{mutableStateOf(cloud.isLoggedIn())}
-    var tab by remember{mutableStateOf(if(authenticated)"CORE" else "LOGIN")}
+    var tab by remember{mutableStateOf(if(authenticated)"LIVE" else "LOGIN")}
     var mode by remember{mutableIntStateOf(0)}
     var input by remember{mutableStateOf("")}
     var reply by remember{mutableStateOf("Use your account credentials or an owner-issued invite code.")}
@@ -111,7 +111,7 @@ class MainActivity:ComponentActivity(){
     var taskSource by remember{mutableStateOf("None")}
     var taskStatus by remember{mutableStateOf("No task submitted")}
     var taskPlan by remember{mutableStateOf(emptyList<String>())}
-    var memoryItems by remember{mutableStateOf(emptyList<String>())}
+    var memoryItems by remember{mutableStateOf(emptyList<Pair<Int,String>>())}
     var memoryStatus by remember{mutableStateOf("Memory is stored privately in your cloud account.")}
     var endpoint by remember{mutableStateOf(cloud.endpoint())}
     var email by remember{mutableStateOf("")}
@@ -179,7 +179,7 @@ class MainActivity:ComponentActivity(){
                                         cloud.login(email.trim(),password){ok,msg->main.post{
                                             authBusy=false
                                             reply=if(ok)"Signed in successfully. Welcome to JARVIS." else when { msg.contains("Invalid credentials",true)->"Email or password is incorrect.";msg.contains("Unable to resolve",true)||msg.contains("timeout",true)->"No connection. Check your internet and try again.";else->"Sign-in failed: $msg" }
-                                            if(ok){authenticated=true;tab="CORE";cloudStatus="CLOUD CONNECTED";modelLabel="CLOUD SESSION · READY"}
+                                            if(ok){authenticated=true;tab="LIVE";cloudStatus="CLOUD CONNECTED";modelLabel="CLOUD SESSION · READY"}
                                         }}
                                     }}
                                 }
@@ -194,7 +194,7 @@ class MainActivity:ComponentActivity(){
                                         cloud.register(email.trim(),name.trim(),password,invite){ok,msg->main.post{
                                             authBusy=false
                                             reply=if(ok)"Account created. Welcome to JARVIS." else when { msg.contains("Invite code",true)->"That invite code is invalid or expired.";msg.contains("already exist",true)->"That email is already registered.";msg.contains("timeout",true)||msg.contains("Unable to resolve",true)->"No connection. Check your internet and try again.";else->"Registration failed: $msg" }
-                                            if(ok){authenticated=true;tab="CORE";cloudStatus="CLOUD CONNECTED";modelLabel="CLOUD SESSION · READY"}
+                                            if(ok){authenticated=true;tab="LIVE";cloudStatus="CLOUD CONNECTED";modelLabel="CLOUD SESSION · READY"}
                                         }}
                                     }}
                                 }
@@ -207,34 +207,20 @@ class MainActivity:ComponentActivity(){
                         Text(reply,color=if(reply.contains("failed",true)||reply.contains("incorrect",true)||reply.contains("invalid",true)||reply.contains("not enabled",true))Color(0xFFFFA6A6) else muted,fontSize=11.sp)
                         Spacer(Modifier.height(24.dp))
                     }
-                    "CORE"->Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
-                            val orbSize=maxWidth*0.62f
-                            AndroidView(factory={ctx->OrbView(ctx).also{view->view.setFrameListener{ms,f->frameMs=ms;fps=f}}},modifier=Modifier.size(orbSize),update={it.setMode(mode)})
-                        }
-                        Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=when(mode){2->Color(0xFFBD82FF);3->Color(0xFFFFC36A);5->Color(0xFFFF6675);else->cyan},fontSize=12.sp)
-                        Text(if(fps>0)"${fps} FPS · ${"%.1f".format(frameMs)} ms/frame" else "GPU FRAME METRICS · WAITING",color=muted,fontSize=9.sp)
-                        Text(reply,color=Color.White,fontSize=12.sp,maxLines=3)
-                        Spacer(Modifier.height(8.dp))
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                            Button(onClick={tab="LIVE"},modifier=Modifier.weight(1f)){Text("OPEN LIVE")}
-                            Button(onClick={tab="CHAT"},modifier=Modifier.weight(1f)){Text("OPEN CHAT")}
-                        }
-                    }
                     "LIVE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Text("LIVE VOICE SESSION",color=cyan,fontSize=18.sp)
                         Text("Shared JARVIS cloud brain · same account memory and task system",color=muted,fontSize=11.sp)
-                        Box(Modifier.weight(1f).fillMaxWidth().background(panel,RoundedCornerShape(14.dp)).padding(14.dp),contentAlignment=Alignment.Center){
-                            Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
-                                Text("VOICE INPUT NOT CONNECTED",color=Color(0xFFFFC36A),fontSize=12.sp)
-                                Text("Tamil STT/TTS models are not installed. Live microphone streaming, interruption and spoken JARVIS audio are unfinished. No fake transcript or spoken reply is generated.",color=muted,fontSize=12.sp)
-                                Text("Your words will appear as You and JARVIS replies at the bottom once the real voice engine is integrated.",color=Color.White,fontSize=11.sp)
-                            }
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                            val orbSize=minOf(maxWidth*0.82f,maxHeight*0.98f)
+                            AndroidView(factory={ctx->OrbView(ctx).also{view->view.setFrameListener{ms,f->frameMs=ms;fps=f}}},modifier=Modifier.size(orbSize),update={it.setMode(mode)})
                         }
+                        Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=if(mode==5)Color(0xFFFF6675) else cyan,fontSize=12.sp)
+                        Text(if(fps>0)"LIVE GPU · $fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "LIVE GPU · FRAME METRICS WAITING",color=muted,fontSize=9.sp)
+                        Text("VOICE ENGINE · ${voice.tamilStt().message}",color=Color(0xFFFFC36A),fontSize=9.sp)
                         Text("SESSION TRANSCRIPT",color=cyan,fontSize=11.sp)
-                        Text("You: ${liveTranscript.lastOrNull()?.first?:"Waiting for voice input"}",color=Color.White,fontSize=12.sp)
+                        Text("You: ${liveTranscript.lastOrNull()?.first?:"Waiting for microphone permission and Shruti STT"}",color=Color.White,fontSize=12.sp)
                         Text("JARVIS: ${liveTranscript.lastOrNull()?.second?:"Waiting for a real cloud response"}",color=muted,fontSize=12.sp)
-                        Text("Live voice capture: unfinished",color=muted,fontSize=10.sp)
+                        Text("Live voice capture and speech output: NOT CONNECTED · no substitute voice",color=muted,fontSize=10.sp)
                     }
                     "CHAT"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text("CHAT · TEXT CONVERSATION",color=cyan,fontSize=18.sp)
@@ -260,12 +246,18 @@ class MainActivity:ComponentActivity(){
                                     if(!SafetyPolicy.authorize(prompt)){taskStatus="Blocked by safety policy";taskSource="Chat";mode=5}
                                     else{
                                         chatBusy=true;taskSource="Chat";taskStatus="Submitted · waiting for Cloud Brain";task=prompt;taskPlan=listOf("Understand request","Send to shared Cloud Brain","Check and display the real response");mode=2
+                                        chatMessages=chatMessages+(prompt to "Thinking…")
+                                        if(!privateMode)saveChatHistory(context,chatMessages)
                                         cloud.ask(prompt){ok,answer,model,plan->main.post{
                                             chatBusy=false
+                                            val updated=chatMessages.toMutableList()
+                                            if(updated.isNotEmpty())updated[updated.lastIndex]=prompt to if(ok)answer else "Cloud error: $answer"
+                                            chatMessages=updated
+                                            if(!privateMode)saveChatHistory(context,chatMessages)
                                             if(ok){
                                                 val steps=plan?.optJSONArray("steps")
                                                 taskPlan=if(steps!=null)buildList{for(i in 0 until steps.length()){val step=steps.optJSONObject(i)?:continue;add(step.optString("description").ifBlank{"Step ${i+1}"})}}else listOf("Understand request","Send to shared Cloud Brain","Check the real response")
-                                                chatMessages=chatMessages+(prompt to answer);if(!privateMode)saveChatHistory(context,chatMessages);reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";taskStatus="Completed · real cloud response received";mode=3
+                                                reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";taskStatus="Completed · real cloud response received";mode=3
                                                 cloud.loadMemory{saved,items->if(saved)main.post{memoryItems=items}}
                                             }else{reply=answer;taskStatus="Failed · $answer";modelLabel="CLOUD ERROR";cloudStatus="CLOUD ERROR";mode=5}
                                         }}
@@ -290,8 +282,9 @@ class MainActivity:ComponentActivity(){
                         Text(memoryStatus,color=muted,fontSize=11.sp)
                         memoryItems.forEachIndexed{index,item->
                             Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp)){
-                                Text("INTERACTION ${memoryItems.size-index}",color=cyan,fontSize=9.sp)
-                                Text(item,color=Color.White,fontSize=11.sp)
+                                Text("MEMORY ${memoryItems.size-index}",color=cyan,fontSize=9.sp)
+                                Text(item.second,color=Color.White,fontSize=11.sp)
+                                TextButton(onClick={cloud.deleteMemory(item.first){ok->main.post{if(ok){memoryItems=memoryItems.filterNot{it.first==item.first};memoryStatus="Memory entry deleted from your cloud account."}else memoryStatus="Delete failed. Cloud did not confirm deletion."}}}){Text("DELETE FROM CLOUD",color=Color(0xFFFF9B9B),fontSize=10.sp)}
                             }
                         }
                     }
@@ -299,6 +292,7 @@ class MainActivity:ComponentActivity(){
                         Text("TAMIL VOICE SYSTEM",color=cyan,fontSize=18.sp)
                         Text("STT: ${voice.tamilStt().message}",color=muted)
                         Text("TTS: ${voice.tamilTts().message}",color=muted)
+                        Text("Installed Android TTS engines: ${voice.installedTtsEngines().joinToString().ifBlank{"None detected"}}",color=muted,fontSize=10.sp)
                         OutlinedButton(onClick={context.startActivity(android.content.Intent("android.settings.TTS_SETTINGS"))},modifier=Modifier.fillMaxWidth()){Text("OPEN ANDROID TTS ENGINE SETTINGS")}
                         Text("Kuyil voice is not silently replaced. Pick an alternative yourself in Android settings if desired.",color=muted,fontSize=10.sp)
                         Text("Live Tamil STT/TTS streaming is not connected yet. No Google TTS and no silent voice substitution.",color=muted,fontSize=12.sp)
@@ -320,13 +314,15 @@ class MainActivity:ComponentActivity(){
                         Text("Kuyil male: Unavailable · Kuyil female: Unavailable · Google engine installed; Tamil voice not confirmed",color=Color(0xFFFFC36A),fontSize=10.sp)
                         SettingChoice("Voice selection",voiceChoice){voiceChoice=if(voiceChoice.contains("female"))"Kuyil · unavailable" else "Kuyil female · Unavailable";settingsPrefs.edit().putString("voice",voiceChoice).apply()}
                         OutlinedButton(onClick={context.startActivity(android.content.Intent("android.settings.TTS_SETTINGS"))},modifier=Modifier.fillMaxWidth()){Text("CHOOSE AN ALTERNATIVE TTS ENGINE")}
+                        Text("Installed engines: ${voice.installedTtsEngines().joinToString().ifBlank{"None detected"}}. Engine selection is NOT CONNECTED inside JARVIS; choose manually in Android settings.",color=muted,fontSize=9.sp)
                         Text("Kuyil is not silently replaced. Choose another engine yourself in Android settings if you want.",color=muted,fontSize=9.sp)
                         Text("Language",color=cyan,fontSize=14.sp)
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
                         Text("Model",color=cyan,fontSize=14.sp)
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
                         Text("Memory",color=cyan,fontSize=14.sp)
-                        Text("Cloud memory is account-scoped. Eligible chat interactions are saved; sensitive prompts are excluded by the Worker. Manage saved entries in MEMORY.",color=muted,fontSize=10.sp)
+                        Text("Cloud memory is account-scoped. Eligible chat interactions are saved; sensitive prompts are excluded by the Worker. View and delete entries from your cloud account.",color=muted,fontSize=10.sp)
+                        OutlinedButton(onClick={tab="MEMORY";if(authenticated){memoryStatus="SYNCING CLOUD MEMORY…";cloud.loadMemory{ok,items->main.post{memoryItems=items;memoryStatus=if(ok)"${items.size} saved interactions · cloud synced" else "Could not load cloud memory."}}}},modifier=Modifier.fillMaxWidth()){Text("MANAGE CLOUD MEMORY")}
                         Text("Notifications",color=cyan,fontSize=14.sp)
                         SettingToggle("Notifications","Local preference only; notification channel is not yet wired.",notificationsOn){notificationsOn=it;settingsPrefs.edit().putBoolean("notifications",it).apply()}
                         Text("Permissions",color=cyan,fontSize=14.sp)
@@ -350,7 +346,8 @@ class MainActivity:ComponentActivity(){
                         OutlinedTextField(value=apiKeyDraft,onValueChange={apiKeyDraft=it},modifier=Modifier.fillMaxWidth(),label={Text("API key · optional")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
                         Text("Key is held only in this screen's memory and is not connected to a provider yet.",color=muted,fontSize=9.sp)
                         Text("About",color=cyan,fontSize=14.sp)
-                        Text("JARVIS 1.0.0 · Cloud-first Android assistant · Local model runtime, live voice, updater and several settings integrations are unfinished.",color=muted,fontSize=10.sp)
+                        Text("JARVIS ${com.kingston.jarvis.BuildConfig.VERSION_NAME} · versionCode ${com.kingston.jarvis.BuildConfig.VERSION_CODE} · build ${com.kingston.jarvis.BuildConfig.BUILD_NUMBER} · Cloud-first Android assistant",color=muted,fontSize=10.sp)
+                        Text("Local model runtime, live voice, updater and several settings integrations are NOT CONNECTED.",color=muted,fontSize=9.sp)
                         Button(onClick={cloud.setEndpoint(endpoint);verifyBusy=true;connectionStatus="CHECKING CLOUD CONNECTION…";cloud.check{ok,s->main.post{verifyBusy=false;connectionStatus=s;cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"}}},modifier=Modifier.fillMaxWidth(),enabled=!verifyBusy){if(verifyBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp);else Text("VERIFY CLOUD CONNECTION")}
                         if(authenticated)OutlinedButton(onClick={cloud.logout();authenticated=false;tab="LOGIN";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
                     }
@@ -381,7 +378,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
             }
-            if(authenticated) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.Start){listOf("CORE","LIVE","CHAT","EDIT","VOICE","MEMORY","TASKS","SET").forEach{label->TextButton(onClick={tab=label;mode=when(label){"LIVE","VOICE"->1;"TASKS","EDIT"->4;else->0}}){Text(label,color=if(tab==label)cyan else muted,fontSize=10.sp)}}}
+            if(authenticated) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){listOf("LIVE","CHAT","VOICE").forEach{label->TextButton(onClick={tab=label;mode=if(label=="LIVE")0 else if(label=="VOICE")1 else 0}){Text(label,color=if(tab==label)cyan else muted,fontSize=11.sp)}}}
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){Image(painterResource(R.drawable.kingston_logo),contentDescription="Kingston creator logo",modifier=Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Made by Kingston",color=muted,fontSize=10.sp)}
         }
     }

@@ -15,7 +15,7 @@ PHONE=re.compile(r'(?<!\d)(?:\+?\d[\d .()\-]{8,}\d)(?!\d)')
 
 SOURCES=[
  {'id':'mozhi-ai/tamil-corpus','license':'CC-BY-SA-4.0','kind':'Tamil public corpus','limit':5000},
- {'id':'vishnu-n/Tanglish-Corpus-185k','license':'CC-BY-4.0','kind':'Tanglish romanized corpus','limit':12000},
+ {'id':'community-datasets/offenseval_dravidian','config':'tamil','license':'CC-BY-4.0','kind':'Tanglish romanized Tamil-English corpus','limit':12000,'romanized_only':True},
 ]
 
 def safe_text(row):
@@ -65,16 +65,22 @@ def main():
     try: from datasets import load_dataset
     except Exception as exc: raise SystemExit('Install datasets first: '+str(exc))
     all_docs=[];examples=[];stats=[]
+    # Original, parameterized editing templates are indexed alongside language RAG.
+    style_path=ROOT/'editing_style_library'/'styles.json'
+    style_catalog=json.loads(style_path.read_text(encoding='utf-8'))
+    for style in style_catalog.get('styles',[]):
+        all_docs.append({'source':'JARVIS original editing template · internal metadata','title':f"Editing style · {style['name']}",'content':json.dumps(style,ensure_ascii=False)})
     for source in SOURCES:
         print('SOURCE_START',source['id'],source['license'],flush=True)
         rows=[];seen=set();scanned=0;rejected=0
-        stream=load_dataset(source['id'],split='train',streaming=True)
+        stream=load_dataset(source['id'],source.get('config'),split='train',streaming=True)
         for row in stream:
             scanned+=1
             value=safe_text(row)
             if not value:continue
             value=clean(value)
             if len(value)<18 or has_pii(value):rejected+=1;continue
+            if source.get('romanized_only') and tamil_ratio(value)>0.10:rejected+=1;continue
             digest=hashlib.sha256(value.lower().encode()).hexdigest()
             if digest in seen:continue
             seen.add(digest);rows.append(value)
@@ -92,7 +98,7 @@ def main():
     OUT.mkdir(parents=True,exist_ok=True)
     (OUT/'rag_documents.jsonl').write_text(''.join(json.dumps(x,ensure_ascii=False)+'\n' for x in all_docs),encoding='utf-8')
     (OUT/'fewshot_examples.jsonl').write_text(''.join(json.dumps(x,ensure_ascii=False)+'\n' for x in examples),encoding='utf-8')
-    report={'sources':stats,'rag_documents':len(all_docs),'example_documents':len(examples),'model_generated_data':0,'obvious_pii_filtered':True}
+    report={'sources':stats,'rag_documents':len(all_docs),'editing_style_templates':len(style_catalog.get('styles',[])),'example_documents':len(examples),'model_generated_data':0,'obvious_pii_filtered':True}
     (OUT/'counts.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print('COLLECTION_TOTAL',json.dumps(report),flush=True)
     base=os.getenv('JARVIS_WORKER_URL','').rstrip('/')

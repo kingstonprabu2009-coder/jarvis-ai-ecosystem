@@ -42,7 +42,7 @@ class CloudBrainClient(context: Context) {
             callback(true,"Owner/user account created and signed in")
         }catch(e:Exception){callback(false,e.message?: "Registration failed")} }
     }
-    fun loadMemory(callback:(Boolean,List<String>)->Unit){
+    fun loadMemory(callback:(Boolean,List<Pair<Int,String>>)->Unit){
         executor.execute { try {
             val r=request("/v1/memory","GET",null,true)
             val items=r.optJSONArray("items")
@@ -50,11 +50,15 @@ class CloudBrainClient(context: Context) {
                 if(items!=null) for(i in 0 until items.length()){
                     val row=items.optJSONObject(i)?:continue
                     val content=row.optString("content").trim()
-                    if(content.isNotBlank())add(content)
+                    val id=row.optInt("id",-1)
+                    if(content.isNotBlank() && id>0)add(id to content)
                 }
             }
             callback(true,result)
         }catch(_:Exception){callback(false,emptyList())} }
+    }
+    fun deleteMemory(id:Int,callback:(Boolean)->Unit){
+        executor.execute { try { request("/v1/memory/$id","DELETE",null,true);callback(true) } catch(_:Exception){callback(false)} }
     }
     fun ask(prompt:String,callback:(Boolean,String,String,JSONObject?)->Unit){
         executor.execute { try {
