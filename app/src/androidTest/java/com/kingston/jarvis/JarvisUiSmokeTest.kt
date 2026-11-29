@@ -49,10 +49,12 @@ class JarvisUiSmokeTest {
             .edit().clear().apply()
         compose.activityRule.scenario.recreate()
         compose.waitForIdle()
-        val asrDeadline = android.os.SystemClock.elapsedRealtime() + 90_000L
-        while (compose.activity.debugSherpaAsr?.isReady != true && android.os.SystemClock.elapsedRealtime() < asrDeadline) Thread.sleep(50)
+    }
+
+    private fun awaitAppTamilAsr() {
+        val deadline = android.os.SystemClock.elapsedRealtime() + 90_000L
+        while (compose.activity.debugSherpaAsr?.isReady != true && android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)
         check(compose.activity.debugSherpaAsr?.isReady == true) { "App's local sherpa-onnx Tamil ASR did not become ready" }
-        compose.waitForIdle()
     }
 
     @Test fun test02LiveIsLandingAndSettingsShowsBuildMetadata() {
@@ -180,6 +182,7 @@ class JarvisUiSmokeTest {
             val fraction = (position - left).toFloat()
             sourceSamples[left] * (1f - fraction) + sourceSamples[right] * fraction
         }
+        awaitAppTamilAsr()
         val asr = requireNotNull(compose.activity.debugSherpaAsr) { "App sherpa ASR instance unavailable" }
         check(asr.isReady) { "App sherpa ASR is not ready" }
         val metrics = (1..20).map { asr.transcribeSamples(samples, 16000) }
