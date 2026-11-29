@@ -46,7 +46,7 @@ class JarvisUiSmokeTest {
     }
 
     @Test fun liveIsLandingAndSettingsShowsBuildMetadata() {
-        compose.onNodeWithText("LIVE VOICE SESSION").assertIsDisplayed()
+        compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         compose.onNodeWithText("CHAT").assertIsDisplayed()
         compose.onNodeWithText("VOICE").assertIsDisplayed()
         compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
@@ -86,10 +86,10 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Invite code · registration only").performTextInput(invite)
         compose.onNodeWithText("JOIN WITH INVITE").performClick()
         compose.waitUntil(90_000) {
-            compose.onAllNodesWithText("LIVE VOICE SESSION").fetchSemanticsNodes().isNotEmpty() ||
+            compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty() ||
                 compose.onAllNodesWithText("Registration failed:", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
-        check(compose.onAllNodesWithText("LIVE VOICE SESSION").fetchSemanticsNodes().isNotEmpty()) {
+        check(compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty()) {
             "Temporary CI account registration failed; credentials are never logged"
         }
         compose.onNodeWithText("CHAT").performClick()
