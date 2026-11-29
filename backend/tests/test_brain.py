@@ -22,3 +22,22 @@ def test_invite_single_use(tmp_path):
 def test_login_session(tmp_path):
  d=BrainDB(str(tmp_path/"db.sqlite"));d.create_invite("abc");d.register("one@x.test","One","LongPass!123","abc");x=d.login("one@x.test","LongPass!123")
  assert x and d.user_for_token(x["token"])==1 and d.user_for_token("invalid") is None
+
+def test_account_cap_and_owner_role(tmp_path):
+ d=BrainDB(str(tmp_path/"db.sqlite"));d.create_invite("owner",role="owner")
+ d.register("owner@x.test","Owner","LongPass!123","owner")
+ for i in range(10):
+  code=f"invite-{i}";d.create_invite(code)
+  d.register(f"user{i}@x.test",f"User {i}","LongPass!123",code)
+ with pytest.raises(ValueError,match="limited"):
+  d.create_invite("overflow");d.register("overflow@x.test","Overflow","LongPass!123","overflow")
+ assert len(d.list_users())==11
+ assert d.login("owner@x.test","LongPass!123")["role"]=="owner"
+def test_memory_delete_is_user_scoped(tmp_path):
+ d=BrainDB(str(tmp_path/"db.sqlite"))
+ for email in ("a@x.test","b@x.test"):
+  d.create_invite(email);d.register(email,email,"LongPass!123",email)
+ d.remember(1,"note","private A");d.remember(2,"note","private B")
+ assert d.delete_memory(1,2)==0
+ assert d.delete_memory(1,1)==1
+ assert d.recall(2)[0]["content"]=="private B"

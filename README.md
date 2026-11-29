@@ -15,3 +15,9 @@ For owner invite issuance, set JARVIS_OWNER_EMAIL in the backend environment. Ne
 ## Scope honesty
 The app currently has a Compose shell, GPU-rendered rotating orb/particle field, local memory, task planner, safe-action gate, video source selection and Media3 export. Advanced multi-track editing, model inference, installed Tamil STT/TTS inference, cloud deployment, full account UX, update installer and reference-video reconstruction are not yet complete.
 The debug APK is signed by the ephemeral GitHub runner debug keystore. Configure a private release keystore using GitHub Actions secrets for stable signed releases and update continuity.
+
+## Step 0 research
+See `STEP0_RESEARCH.md` for the model shortlist, hosting limits, Tamil speech model findings, Android editing pipeline and rendering stack. Free hosted inference is quota-limited and not guaranteed; offline mode remains the default.
+
+## Current editor scope
+The current editor exports sequential multi-clip montages and supports per-segment trim ranges through Media3 Composition. It does not yet implement multi-track overlays, transitions, speed ramps, masking, chroma key, LUT grading, stabilization, auto captions, beat sync or reference recreation.

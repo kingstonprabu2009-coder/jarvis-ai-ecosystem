@@ -1,7 +1,7 @@
 import os,secrets
 from pathlib import Path
 from fastapi import FastAPI,Header,HTTPException
-from pydantic import BaseModel,Field
+from pydantic import BaseModel,Field,field_validator
 from jarvis.core import BrainDB,plan,authorize
 ROOT=Path(__file__).resolve().parents[1];db=BrainDB(os.getenv("JARVIS_DB",str(ROOT/"data"/"jarvis.sqlite3")))
 initial_invite=os.getenv("JARVIS_INITIAL_INVITE")
@@ -10,11 +10,19 @@ if initial_invite:
     except Exception: pass
 app=FastAPI(title="JARVIS Brain API",version="1.0.0")
 class PlanIn(BaseModel):goal:str=Field(min_length=1,max_length=4000)
-class InviteIn(BaseModel):role:str="user";uses:int=1
+class InviteIn(BaseModel):
+ role:str="user";uses:int=1
+ @field_validator("role")
+ @classmethod
+ def valid_role(cls,v):
+  if v not in ("user","admin"): raise ValueError("Invites may grant only user or admin roles")
+  return v
 class RegisterIn(BaseModel):email:str;name:str;password:str;invite_code:str
 class LoginIn(BaseModel):email:str;password:str
 class MemoryIn(BaseModel):kind:str="preference";content:str=Field(min_length=1,max_length=4000)
 class SafetyIn(BaseModel):action:str;package_name:str|None=None
+class MemoryDeleteIn(BaseModel):memory_id:int
+class InviteRevokeIn(BaseModel):invite_code:str
 def current_user(authorization):
  if not authorization or not authorization.startswith("Bearer "):raise HTTPException(401,"Login required")
  uid=db.user_for_token(authorization[7:])
@@ -55,7 +63,7 @@ def knowledge(q:str):return {"results":db.search_knowledge(q)}
 def profile(authorization:str|None=Header(default=None)):
     uid=current_user(authorization)
     with db.db() as c:
-        row=c.execute("SELECT id,email,name,created FROM users WHERE id=?",(uid,)).fetchone()
+        row=c.execute("SELECT id,email,name,created,role FROM users WHERE id=?",(uid,)).fetchone()
     if not row: raise HTTPException(404,"Profile not found")
     return dict(row)
 @app.post("/v1/auth/logout")
@@ -67,5 +75,27 @@ def logout(authorization:str|None=Header(default=None)):
 def export_data(authorization:str|None=Header(default=None)):
     uid=current_user(authorization)
     with db.db() as c:
-        user=c.execute("SELECT id,email,name,created FROM users WHERE id=?",(uid,)).fetchone()
+        user=c.execute("SELECT id,email,name,created,role FROM users WHERE id=?",(uid,)).fetchone()
     return {"profile":dict(user) if user else {}, "memories":db.recall(uid)}
+
+def require_admin(uid):
+    with db.db() as c: row=c.execute("SELECT role,email FROM users WHERE id=?",(uid,)).fetchone()
+    if not row or row["role"] not in ("owner","admin"): raise HTTPException(403,"Admin authorization required")
+    return row
+@app.get("/v1/admin/users")
+def admin_users(authorization:str|None=Header(default=None)):
+    require_admin(current_user(authorization))
+    return {"users":db.list_users(),"limit":11}
+@app.post("/v1/admin/invites/revoke")
+def admin_revoke_invite(r:InviteRevokeIn,authorization:str|None=Header(default=None)):
+    require_admin(current_user(authorization))
+    return {"revoked":bool(db.revoke_invite(r.invite_code))}
+@app.delete("/v1/memory/{memory_id}")
+def delete_memory(memory_id:int,authorization:str|None=Header(default=None)):
+    uid=current_user(authorization)
+    return {"deleted":bool(db.delete_memory(uid,memory_id))}
+@app.get("/v1/actions")
+def action_history(authorization:str|None=Header(default=None)):
+    uid=current_user(authorization)
+    with db.db() as c: rows=c.execute("SELECT action,outcome,created FROM actions WHERE user_id=? ORDER BY id DESC LIMIT 100",(uid,)).fetchall()
+    return {"items":[dict(x) for x in rows]}

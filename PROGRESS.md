@@ -15,3 +15,13 @@ Check GitHub Actions for latest commit, read failed logs, fix source and push ag
 - Source and logo files are being refined based on GitHub Actions feedback only. No Android/pytest build or test has been run on the phone.
 - First cloud Android job passed: Gradle assembleDebug, Android unit tests, apksigner verification and APK artifact upload all succeeded on GitHub Actions run 46235460547.
 - First cloud brain job failed during Python test collection because both core.py and core/ package existed; Python imported the empty package. Moved the core service exports into core/__init__.py. Retest in next Actions run.
+
+## Continuation checkpoint — 29 Nov 2026
+- Cloud run `46235831998` completed successfully: Python brain tests passed; Android `assembleDebug` and `testDebugUnitTest` passed; APK signature verification passed; APK and test report artifacts uploaded. Run URL: https://github.com/kingstonprabu2009-coder/jarvis-ai-ecosystem/actions/runs/46235831998
+- The first failed brain-test collection was fixed by exporting the core service from `backend/jarvis/core/__init__.py`; the rerun is green.
+- Uploaded user logo now exists at `assets/kingston_logo.png` and `app/src/main/res/drawable-nodpi/kingston_logo.png`; custom vector app icon remains separate.
+- Added `STEP0_RESEARCH.md` with current model, free-tier, Tamil STT/TTS, Media3 and GLES/AGSL research and caveats.
+- Added owner/admin/user roles, a hard account cap of one owner plus ten invited accounts, scoped memory deletion, admin user listing and invite revocation endpoints.
+- Added multi-clip sequential Media3 Composition export with per-segment trim points. Needs cloud CI validation after this checkpoint.
+- Still incomplete: full advanced multi-track editor/effects/reference reconstruction; actual llama.cpp integration and GGUF model manager; actual Shruti/Kuyil inference; persistent voice call service and notifications; fully featured 3D volumetric orb/performance profiling; complete account flows and UI; backend deployment/Supabase/R2; phone-control action engine beyond safe text-target tap; auto-update; release-key signing. No claims of completion for these features.
+- All compilation/tests continue to run only in GitHub Actions. Termux is used only for source edits and git operations.
