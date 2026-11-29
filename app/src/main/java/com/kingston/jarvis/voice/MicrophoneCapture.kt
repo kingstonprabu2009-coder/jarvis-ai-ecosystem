@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
+import kotlin.math.sqrt
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicLong
 
@@ -15,7 +16,7 @@ class MicrophoneCapture {
     private val generation = AtomicLong(0)
     @Volatile private var activeRecorder: AudioRecord? = null
 
-    fun captureWav(durationMs: Int = 4500, callback: (Result<ByteArray>) -> Unit) {
+    fun captureWav(durationMs: Int = 4500, onAmplitude: (Float) -> Unit = {}, callback: (Result<ByteArray>) -> Unit) {
         val requestId = generation.incrementAndGet()
         executor.execute {
             try {
@@ -38,18 +39,33 @@ class MicrophoneCapture {
                         val count = recorder.read(buffer, 0, buffer.size)
                         if (requestId != generation.get()) throw CancellationException("Microphone capture stopped")
                         if (count < 0) error("Microphone read failed: AudioRecord error $count")
-                        if (count > 0) pcm.write(buffer, 0, count)
+                        if (count > 0) {
+                            pcm.write(buffer, 0, count)
+                            var energy = 0.0
+                            var samples = 0
+                            var i = 0
+                            while (i + 1 < count) {
+                                val value = (((buffer[i + 1].toInt() shl 8) or (buffer[i].toInt() and 0xff)).toShort()).toInt() / 32768.0
+                                energy += value * value
+                                samples++
+                                i += 2
+                            }
+                            val level = if (samples == 0) 0f else (sqrt(energy / samples) * 3.2).toFloat().coerceIn(0f, 1f)
+                            onAmplitude(level)
+                        }
                     }
                 } finally {
                     try { recorder.stop() } catch (_: Exception) {}
                     recorder.release()
                     if (activeRecorder === recorder) activeRecorder = null
                 }
+                onAmplitude(0f)
                 if (requestId != generation.get()) throw CancellationException("Microphone capture stopped")
                 val data = pcm.toByteArray()
                 check(data.size > 1024) { "Microphone captured too little audio (${data.size} bytes)" }
                 if (requestId == generation.get()) callback(Result.success(wav(data, sampleRate)))
             } catch (e: Exception) {
+                onAmplitude(0f)
                 if (requestId == generation.get()) callback(Result.failure(e))
             }
         }

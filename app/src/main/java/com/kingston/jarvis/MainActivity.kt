@@ -78,14 +78,15 @@ private fun saveChatHistory(context:android.content.Context,items:List<Pair<Stri
 }
 
 class MainActivity:ComponentActivity(){
+    @Volatile var debugOrbView: OrbView? = null
     private var renderStatus by mutableStateOf("No render started")
     private val pickVideo=registerForActivityResult(ActivityResultContracts.GetMultipleContents()){uris:List<Uri>->
         if(uris.isNotEmpty())VideoEditor(this).exportSequence(uris.map{VideoSegment(it)},{renderStatus=it},{r->renderStatus=if(r.isSuccess)"Saved: ${r.getOrNull()?.name}" else "Render error: ${r.exceptionOrNull()?.message}"})
     }
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={pickVideo.launch("video/*")},renderStatus=renderStatus)}}
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={pickVideo.launch("video/*")},renderStatus=renderStatus,onOrbCreated={debugOrbView=it})}}
 }
 
-@Composable private fun JarvisApp(onPickVideo:()->Unit,renderStatus:String){
+@Composable private fun JarvisApp(onPickVideo:()->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
     var notificationsOn by remember{mutableStateOf(settingsPrefs.getBoolean("notifications",true))}
@@ -104,6 +105,7 @@ class MainActivity:ComponentActivity(){
     val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
     val ttsController=remember{PiperRasaTamilTts(context)}
+    var orbView by remember{mutableStateOf<OrbView?>(null)}
     var authenticated by remember{mutableStateOf(cloud.isLoggedIn())}
     var tab by remember{mutableStateOf(if(authenticated)"LIVE" else "LOGIN")}
     var mode by remember{mutableIntStateOf(0)}
@@ -152,6 +154,7 @@ class MainActivity:ComponentActivity(){
         micCapture.cancel()
         cloud.cancelVoiceRequests()
         ttsController.stopSpeaking()
+        orbView?.setVoiceAmplitude(0f)
         mode=0
         micStepStatus="MIC: Session stopped"
         sttStepStatus="STT: Stopped"
@@ -181,7 +184,7 @@ class MainActivity:ComponentActivity(){
             brainStepStatus="CLOUD BRAIN: Waiting for transcript"
             ttsStepStatus="TTS: Waiting for cloud answer"
             audioOutputStatus="AUDIO OUTPUT: Idle"
-            micCapture.captureWav { captured -> main.post {
+            micCapture.captureWav(onAmplitude={amp->main.post{if(liveSessionActive && liveSessionId==sessionId)orbView?.setVoiceAmplitude(amp)}}) { captured -> main.post {
                 if(liveSessionActive && liveSessionId==sessionId) captured.fold(
                     onSuccess={ wav ->
                         micStepStatus="MIC: Captured ${wav.size} WAV bytes · 16 kHz mono"
@@ -214,7 +217,7 @@ class MainActivity:ComponentActivity(){
                                         modelLabel="MODEL RESPONSE · $model"
                                         mode=3
                                         ttsStepStatus="TTS: Piper Rasa Male · synthesizing offline Tamil audio"
-                                        ttsController.speakTamil(answer){status->main.post{
+                                        ttsController.speakTamil(answer,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)}){status->main.post{
                                             if(liveSessionActive && liveSessionId==sessionId) {
                                                 ttsStepStatus=status
                                                 audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa Male · 22.05 kHz" else "AUDIO OUTPUT: $status"
@@ -260,6 +263,7 @@ class MainActivity:ComponentActivity(){
                 micCapture.cancel()
                 cloud.cancelVoiceRequests()
                 ttsController.stopSpeaking()
+                orbView?.setVoiceAmplitude(0f)
                 mode=0
             }
         }
@@ -362,7 +366,7 @@ class MainActivity:ComponentActivity(){
                     "LIVE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
                             val orbSize=minOf(maxWidth*0.78f,maxHeight*0.92f)
-                            AndroidView(factory={ctx->OrbView(ctx).also{view->view.setFrameListener{ms,f->frameMs=ms;fps=f}}},modifier=Modifier.size(orbSize),update={it.setMode(mode)})
+                            AndroidView(factory={ctx->OrbView(ctx).also{view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->frameMs=ms;fps=f}}},modifier=Modifier.size(orbSize),update={it.setMode(mode)})
                         }
                         Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=if(mode==5)Color(0xFFFF6675) else cyan,fontSize=12.sp)
                         if(mode==5) Text("Voice session needs attention. See Settings > Diagnostics.",color=Color(0xFFFFA6A6),fontSize=10.sp)
@@ -462,7 +466,7 @@ class MainActivity:ComponentActivity(){
                         Text("Status: $ttsEngineStatus",color=muted,fontSize=10.sp)
                         OutlinedButton(onClick={
                             ttsEngineStatus="Generating offline Tamil voice sample…"
-                            ttsController.speakTamil("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை."){status->main.post{ttsEngineStatus=status}}
+                            ttsController.speakTamil("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை.",onAmplitude={amp->orbView?.setVoiceAmplitude(amp)}){status->main.post{ttsEngineStatus=status}}
                         },modifier=Modifier.fillMaxWidth()){Text("TEST MALE TAMIL VOICE")}
                         Text("Voice model: tinisoft · Piper Tamil Rasa Male medium · CC-BY-4.0",color=muted,fontSize=10.sp)
                         Text("Attribution: AI4Bharat Rasa expressive speech dataset; Varadhan et al., INTERSPEECH 2024. Full credit is recorded in SOURCES.md.",color=muted,fontSize=9.sp)

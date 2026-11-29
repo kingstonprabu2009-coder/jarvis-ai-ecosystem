@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import java.io.File
 import java.io.FileOutputStream
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -50,14 +52,16 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         compose.onNodeWithText("CHAT").assertIsDisplayed()
         compose.onNodeWithText("VOICE").assertIsDisplayed()
-        compose.onNodeWithText("MIC: Permission granted · waiting for capture").assertIsDisplayed()
         compose.onNodeWithText("START").performClick()
-        compose.onNodeWithText("MIC: Recording 4.5 seconds at 16 kHz mono…").assertIsDisplayed()
+        compose.onNodeWithText("STOP").assertIsEnabled()
+        compose.onNodeWithText("START").assertIsNotEnabled()
         compose.onNodeWithText("STOP").performClick()
-        compose.onNodeWithText("MIC: Session stopped").assertIsDisplayed()
+        compose.onNodeWithText("START").assertIsEnabled()
+        compose.onNodeWithText("STOP").assertIsNotEnabled()
         compose.onNodeWithText("START").performClick()
+        compose.onNodeWithText("STOP").assertIsEnabled()
         compose.onNodeWithText("STOP").performClick()
-        compose.onNodeWithText("MIC: Session stopped").assertIsDisplayed()
+        compose.onNodeWithText("STOP").assertIsNotEnabled()
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("SETTINGS").assertIsDisplayed()
         compose.onNodeWithText("Account").assertIsDisplayed()
@@ -66,6 +70,24 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("versionCode 2", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("Diagnostics").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun orbRendersEveryShapeAndVoiceState() {
+        compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
+        val orb = requireNotNull(compose.activity.debugOrbView) { "Live orb view was not created" }
+        val shapeNames = listOf("sphere", "cube", "wave", "double-helix", "torus")
+        shapeNames.forEachIndexed { index, name ->
+            compose.runOnIdle { orb.setMode(0); orb.setShapeIndex(index) }
+            Thread.sleep(450)
+            saveChatScreenshot("orb-shape-$name.png")
+        }
+        val stateNames = listOf("idle", "listening", "thinking", "speaking", "working", "error")
+        stateNames.forEachIndexed { index, name ->
+            compose.runOnIdle { orb.setShapeIndex(0); orb.setMode(index) }
+            Thread.sleep(450)
+            saveChatScreenshot("orb-state-$name.png")
+        }
+        compose.runOnIdle { orb.setMode(0); orb.clearShapeOverride(); orb.setVoiceAmplitude(0f) }
     }
 
     @Test fun piperRasaMaleGeneratesSampleAudio() {
