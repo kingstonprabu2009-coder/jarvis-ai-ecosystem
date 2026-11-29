@@ -160,3 +160,19 @@ The current APK is a functional prototype, not the full commercial-grade assista
 ### Source/progress file-link correction
 - Actions run 46243919513 exposed a typecheck failure after a working-tree hard link caused appending progress notes to also append Markdown into `cloud/worker/src/index.ts`. Exact CI error began `src/index.ts(152,180): error TS1434` and cascaded through lines 155-157.
 - Restored the Worker source from the prior Git commit and atomically replaced the two paths to separate them. Reapplied the thinking-disable change to the TypeScript source only. The next Actions run will validate the correction; no local builds or tests were run.
+
+
+### Cloud brain deployment verified — Actions run 46244050837
+- Final GitHub Actions conclusion: SUCCESS. Run URL: https://github.com/kingstonprabu2009-coder/jarvis-ai-ecosystem/actions/runs/46244050837
+- Jobs passed: `brain-tests` (pytest), `cloud-worker-check` (TypeScript typecheck), `deploy-cloud-brain` (D1 migration/deploy/health/model smoke test), and `android-build` (Gradle build + unit tests + APK signature verification + artifact uploads).
+- Worker: `jarvis-cloud-brain-v2-20261129`; URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev; deployed version `bef6e9cd-0b5d-4d5d-aedd-af1ef39edb13`.
+- D1: `jarvis-brain-v2-20261129`; migrations already applied successfully. Worker bindings include D1 and Workers AI. R2 feature flag is explicitly `JARVIS_R2_ENABLED=false`; no R2 bucket was created and no old Cloudflare resource was changed.
+- Real Workers AI smoke test returned HTTP 200: `{"status":"ok","answer":"JARVIS cloud brain online.","route":{"provider":"Cloudflare Workers AI","model":"@cf/zai-org/glm-4.7-flash"},"self_check":{"success":true,"check":"non-empty model response"}}`.
+- The previous source typecheck failure was caused by hard-linked `PROGRESS.md` and `cloud/worker/src/index.ts`; the two files have been atomically separated. Future progress edits must preserve distinct files/inodes.
+
+### No-card project/video storage candidate
+- Recommended for later integration: Filebase S3-compatible storage. Official signup docs state no credit card required; free tier: 5 GB storage, 5 GB monthly bandwidth, 1 bucket, 1 access-key pair, all API endpoints. Official pricing docs also list 1 million Class A and 10 million Class B operations monthly; free tier becomes read-only if storage/bandwidth is exceeded.
+- Official docs: https://filebase.com/docs/get-started/sign-up and https://filebase.com/docs/account/pricing
+- Supabase Free is an alternative for app metadata, not ideal for raw video: 1 GB file storage, 5 GB egress + 5 GB cached egress, 50 MB max upload size, 50,000 MAU, two active projects, projects pause after one week inactivity. Signup card requirement was not confirmed in its pricing docs, so Filebase is the better documented no-card candidate.
+- Supabase docs: https://supabase.com/pricing and https://supabase.com/docs/guides/storage/uploads/file-limits
+- Storage provider has not been connected yet; mark integration UNFINISHED until the user creates the account and supplies credentials through GitHub Secrets (never chat).
