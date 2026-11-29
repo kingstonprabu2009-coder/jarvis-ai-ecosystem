@@ -43,7 +43,7 @@ async function route(req:Request,env:Env):Promise<Response>{
   const model=requestedModel,started=Date.now();
   try{
    const out:any=await env.AI.run(model,{messages:[
-    {role:"system",content:"You are JARVIS. Answer accurately in the language and script requested by the user. For JSON-only requests, return valid JSON only, without Markdown fences. Do not claim external actions."},
+    {role:"system",content:"You are JARVIS. Answer accurately in the language and script requested by the user. For Tamil script, use natural, friendly Tamil and speak as JARVIS; do not describe yourself as a language model. For Tanglish, use only Latin-script spoken Tamil mixed with simple English; do not append English translations or switch to Tamil script. For JSON-only requests, return valid JSON only, without Markdown fences. Do not claim external actions."},
     {role:"user",content:prompt}
    ],max_tokens:800,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}});
    const raw=out?.response??out?.choices?.[0]?.message?.content??out?.result?.response??out?.output_text??"";
@@ -95,9 +95,10 @@ async function route(req:Request,env:Env):Promise<Response>{
   const context=[...(memories.results||[]).map((m:any)=>"Memory ("+m.kind+"): "+m.content),...(docs.results||[]).map((d:any)=>"Knowledge ("+d.source+"/"+d.title+"): "+d.content.slice(0,1800))].join("\n\n");
   const tamilScript=/[\u0B80-\u0BFF]/.test(prompt);
   const tanglish=/\b(naan|nan|nee|neenga|enna|epdi|epadi|irukku|iruka|pannu|panna|sollu|venum|illai|seri|romba|konjam|tanglish)\b/i.test(prompt);
-  const model=(tamilScript||tanglish)?"@cf/aisingapore/gemma-sea-lion-v4-27b-it":(env.JARVIS_MODEL||MODEL_DEFAULT);
+  const editPlanTask=/edit.?plan|video.*(?:json|reel)|reel.*json|json.*(?:video|edit)/i.test(prompt);
+  const model=editPlanTask?"@cf/google/gemma-4-26b-a4b-it":(tamilScript||tanglish)?"@cf/aisingapore/gemma-sea-lion-v4-27b-it":(env.JARVIS_MODEL||MODEL_DEFAULT);
   try{
-   const out:any=await env.AI.run(model,{messages:[{role:"system",content:"You are JARVIS, a truthful assistant. Follow the user language and script. For Tanglish, use natural Tamil spoken language typed in Latin letters, mixed with simple English. Use retrieved context only when relevant. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions."},{role:"user",content:"Context:\n"+(context||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt}],max_tokens:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200))),temperature:0.35});
+   const out:any=await env.AI.run(model,{messages:[{role:"system",content:"You are JARVIS, a truthful assistant. Follow the user language and script. For Tanglish, use only Latin-script Tamil spoken naturally with simple English mixed in; do not append English translations or use Tamil script. For Tamil script, use natural friendly Tamil and do not describe yourself as a language model. When asked for an edit plan, return valid JSON only, without Markdown fences. Use retrieved context only when relevant. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions."},{role:"user",content:"Context:\n"+(context||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt}],max_tokens:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200))),temperature:0.35});
    const raw=out?.response??out?.choices?.[0]?.message?.content??"";
    const answer=normalizeAnswer(prompt,raw);if(!answer)throw new Error("empty_model_response");
    await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"cloud_model_success:"+model,now()).run();
