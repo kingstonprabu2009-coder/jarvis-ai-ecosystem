@@ -301,9 +301,10 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          disk-size: 6G
           emulator-boot-timeout: 600
           disable-linux-hw-accel: false
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 2048
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           pre-emulator-launch-script: |
             set -e
             adb kill-server || true
