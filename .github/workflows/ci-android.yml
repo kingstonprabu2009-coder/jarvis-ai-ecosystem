@@ -38,7 +38,7 @@ jobs:
       - run: npm run typecheck
   deploy-cloud-brain:
     needs: [brain-tests, cloud-worker-check]
-    if: ${{ vars.CLOUDFLARE_DEPLOY == 'true' }}
+    if: ${{ vars.CLOUDFLARE_DEPLOY == 'true' && (github.event_name != 'workflow_dispatch' || inputs.deploy_cloud) }}
     runs-on: ubuntu-latest
     defaults:
       run:
