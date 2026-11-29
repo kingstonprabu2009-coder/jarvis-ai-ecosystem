@@ -38,3 +38,7 @@ GitHub Actions run 46238700769 passed the cloud Worker typecheck, 22 backend/dat
 Cloud deployment is deliberately gated. Set repository variable CLOUDFLARE_DEPLOY=true and add repository secrets CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, JARVIS_BOOTSTRAP_INVITE, and JARVIS_INGEST_TOKEN. The current workflow skipped deployment because these settings are absent. Never put their values in source code or chat.
 
 For Colab, add Secrets GITHUB_TOKEN and HF_TOKEN before Run all. Optional source credentials are KAGGLE_USERNAME, KAGGLE_KEY, PEXELS_API_KEY, and PIXABAY_API_KEY. After cloud deployment, also add JARVIS_CLOUD_BRAIN_URL and JARVIS_INGEST_TOKEN to Colab Secrets for RAG upload. Training has not yet been run.
+
+
+## Cloudflare deployment permission checkpoint
+The new isolated resources are jarvis-cloud-brain-v2-20261129 (Worker), jarvis-brain-v2-20261129 (D1), and jarvis-projects-v2-20261129 (R2). The first deployment attempt failed before creating resources with Cloudflare API error 10000 on the D1 list endpoint. Update the existing GitHub secret CLOUDFLARE_API_TOKEN with Account D1 Edit, Workers R2 Storage Edit, Workers Scripts Edit, Account Settings Read, and Workers product Admin (needed to create a new Worker). Do not grant account-wide Admin. The next successful deploy will smoke-test /health and an authenticated real Workers AI response using the ingest secret without consuming the owner invite.

@@ -2,7 +2,6 @@ name = "jarvis-cloud-brain-v2-20261129"
 main = "src/index.ts"
 compatibility_date = "2026-11-29"
 workers_dev = true
-migrations_dir = "migrations"
 
 [ai]
 binding = "AI"

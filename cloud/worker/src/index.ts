@@ -21,8 +21,19 @@ function plan(prompt:string){const bits=prompt.split(/\bthen\b|[,;]+/i).map(x=>x
 async function init(env:Env){if(!env.JARVIS_BOOTSTRAP_INVITE)return;const h=await sha(env.JARVIS_BOOTSTRAP_INVITE);await env.DB.prepare("INSERT OR IGNORE INTO invites(code_hash,role,uses_left,expires_at) VALUES(?,?,1,?)").bind(h,"owner",now()+31536000).run();}
 async function route(req:Request,env:Env):Promise<Response>{
  const u=new URL(req.url),path=u.pathname,method=req.method;
- if(method==="OPTIONS")return new Response(null,{status:204,headers:{"access-control-allow-origin":env.JARVIS_ALLOWED_ORIGIN||"*","access-control-allow-methods":"GET,POST,DELETE,OPTIONS","access-control-allow-headers":"authorization,content-type"}});
- if(path==="/health"&&method==="GET")return json({status:"ok",service:"jarvis-cloud-brain",provider:"cloudflare_workers_ai",model:env.JARVIS_MODEL||MODEL_DEFAULT,mode:"cloud"});
+ if(method==="OPTIONS")return new Response(null,{status:204,headers:{"access-control-allow-origin":env.JARVIS_ALLOWED_ORIGIN||"*","access-control-allow-methods":"GET,POST,PUT,DELETE,OPTIONS","access-control-allow-headers":"authorization,content-type,x-jarvis-ingest-token"}});
+ if(path==="/health"&&method==="GET")return json({status:"ok",service:"jarvis-cloud-brain-v2-20261129",provider:"cloudflare_workers_ai",model:env.JARVIS_MODEL||MODEL_DEFAULT,mode:"cloud"});
+ if(path==="/internal/smoke-test"&&method==="POST"){
+  const supplied=req.headers.get("x-jarvis-ingest-token")||"";
+  if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Smoke-test authorization failed"},401);
+  const model=env.JARVIS_MODEL||MODEL_DEFAULT;
+  try{
+   const out:any=await env.AI.run(model,{messages:[{role:"system",content:"You are JARVIS. Answer with one short sentence and do not claim to perform external actions."},{role:"user",content:"For this deployment smoke test, reply exactly: JARVIS cloud brain online."}],max_tokens:48,temperature:0});
+   const answer=String(out?.response||out?.choices?.[0]?.message?.content||"").trim();
+   if(!answer)throw new Error("empty_model_response");
+   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},self_check:{success:true,check:"non-empty model response"}});
+  }catch(e:any){return json({status:"cloud_error",error_code:"MODEL_SMOKE_TEST_FAILED",message:"Worker deployed but model inference failed; no reply was generated.",model},503);}
+ }
  if(path==="/v1/auth/register"&&method==="POST"){
   const x=await body<{email:string,name:string,password:string,invite_code:string}>(req);
   if(!x.email||!x.name||!x.password||x.password.length<10||!x.invite_code)return json({error:"Email, name, invite code and password (10+ characters) required"},400);
