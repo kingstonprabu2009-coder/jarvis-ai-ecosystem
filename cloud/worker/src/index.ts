@@ -1,6 +1,6 @@
 export interface Env {
   DB: D1Database; AI: Ai; PROJECTS?: R2Bucket; JARVIS_R2_ENABLED?: string; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string;
-  JARVIS_BOOTSTRAP_INVITE?: string; JARVIS_OWNER_EMAIL?: string; JARVIS_ALLOWED_ORIGIN?: string; JARVIS_INGEST_TOKEN?: string;
+  JARVIS_BOOTSTRAP_INVITE?: string; JARVIS_OWNER_EMAIL?: string; JARVIS_ALLOWED_ORIGIN?: string; JARVIS_INGEST_TOKEN?: string; JARVIS_DAILY_AI_REQUEST_LIMIT?: string;
 }
 const MODEL_DEFAULT = "@cf/zai-org/glm-4.7-flash";
 const encoder = new TextEncoder();
@@ -157,8 +157,15 @@ async function route(req:Request,env:Env):Promise<Response>{
   const tanglish=/\b(naan|nan|nee|neenga|enna|epdi|epadi|irukku|iruka|pannu|panna|sollu|venum|illai|seri|romba|konjam|tanglish)\b/i.test(prompt);
   const editPlanTask=/edit.?plan|video.*(?:json|reel)|reel.*json|json.*(?:video|edit)/i.test(prompt);
   const model=(editPlanTask||tanglish)?"@cf/google/gemma-4-26b-a4b-it":tamilScript?"@cf/aisingapore/gemma-sea-lion-v4-27b-it":(env.JARVIS_MODEL||MODEL_DEFAULT);
+  // Per-user UTC-day request cap protects the Workers AI neuron budget. The UPSERT is atomic.
+  const usageDay=new Date().toISOString().slice(0,10);
+  const dailyLimit=Math.max(1,Math.min(100,Math.floor(Number(env.JARVIS_DAILY_AI_REQUEST_LIMIT||20))));
+  const usage=await env.DB.prepare("INSERT INTO daily_ai_usage(user_id,day,requests,updated_at) VALUES(?,?,1,?) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1,updated_at=excluded.updated_at WHERE requests < ? RETURNING requests").bind(uid,usageDay,now(),dailyLimit).first<{requests:number}>();
+  if(!usage)return json({status:"limit_reached",answer:"Daily cloud AI request allowance reached. Try again after the UTC daily reset.",route:{provider:"Cloudflare Workers AI",model:"not_called"},error_code:"DAILY_AI_REQUEST_LIMIT",daily_limit:dailyLimit},429);
   try{
-   const out:any=await env.AI.run(model,{messages:[{role:"system",content:"You are JARVIS, a truthful assistant. Follow the user language and script. For Tanglish, use only Latin-script Tamil spoken naturally with simple English mixed in; do not append English translations or use Tamil script. Example: user says 'Nee enna help panna mudiyum?'; answer 'Naan ungalukku questions-ku answer solla, coding explain panna, video edit plan create panna help pannuren.' Never answer a Tanglish request in English-only prose. For Tamil script, use natural friendly Tamil and do not describe yourself as a language model. When asked for an edit plan, return valid JSON only, without Markdown fences. Use retrieved context only when relevant. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions."},{role:"user",content:"Context:\n"+(context||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt}],max_tokens:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200))),temperature:0.35});
+   const modelContext=tanglish?context.slice(0,2600):context;
+   const outputBudget=tanglish?384:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200)));
+   const out:any=await env.AI.run(model,{messages:[{role:"system",content:"You are JARVIS, a truthful assistant. Follow the user language and script. For Tanglish, use only Latin-script Tamil spoken naturally with simple English mixed in; do not append English translations or use Tamil script. Example: user says 'Nee enna help panna mudiyum?'; answer 'Naan ungalukku questions-ku answer solla, coding explain panna, video edit plan create panna help pannuren.' Never answer a Tanglish request in English-only prose. For Tamil script, use natural friendly Tamil and do not describe yourself as a language model. When asked for an edit plan, return valid JSON only, without Markdown fences. Use retrieved context only when relevant. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions."},{role:"user",content:"Context:\n"+(modelContext||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt}],max_tokens:outputBudget,temperature:0.35});
    const raw=out?.response??out?.choices?.[0]?.message?.content??"";
    const answer=normalizeAnswer(prompt,raw);if(!answer)throw new Error("empty_model_response");
    await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"cloud_model_success:"+model,now()).run();

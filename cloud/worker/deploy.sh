@@ -16,9 +16,9 @@ test -n "$DB_ID" || { echo "Could not obtain the JARVIS D1 database UUID from Wr
 sed "s/CREATE_WITH_WRANGLER_AND_REPLACE/$DB_ID/" wrangler.toml > wrangler.ci.toml
 npx wrangler d1 migrations apply jarvis-brain-v2-20261129 --remote --config wrangler.ci.toml
 npx wrangler d1 migrations list jarvis-brain-v2-20261129 --remote --config wrangler.ci.toml
-TABLES="$(npx wrangler d1 execute jarvis-brain-v2-20261129 --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('users','invites','sessions','memories','knowledge','actions') ORDER BY name;" --config wrangler.ci.toml)"
+TABLES="$(npx wrangler d1 execute jarvis-brain-v2-20261129 --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('users','invites','sessions','memories','knowledge','actions','daily_ai_usage') ORDER BY name;" --config wrangler.ci.toml)"
 printf '%s\n' "$TABLES"
-for table in users invites sessions memories knowledge actions; do printf '%s' "$TABLES" | grep -q "$table" || { echo "Missing D1 table: $table"; exit 5; }; done
+for table in users invites sessions memories knowledge actions daily_ai_usage; do printf '%s' "$TABLES" | grep -q "$table" || { echo "Missing D1 table: $table"; exit 5; }; done
 printf '%s' "$JARVIS_BOOTSTRAP_INVITE" | npx wrangler secret put JARVIS_BOOTSTRAP_INVITE --config wrangler.ci.toml
 [ -n "$JARVIS_INGEST_TOKEN" ] || { echo "Missing JARVIS_INGEST_TOKEN"; exit 2; }
 printf '%s' "$JARVIS_INGEST_TOKEN" | npx wrangler secret put JARVIS_INGEST_TOKEN --config wrangler.ci.toml

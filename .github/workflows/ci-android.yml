@@ -71,18 +71,53 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Prepare private release keystore
+        env:
+          JARVIS_RELEASE_KEYSTORE_BASE64: ${{ secrets.JARVIS_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          set +x
+          test -n "$JARVIS_RELEASE_KEYSTORE_BASE64"
+          KEYSTORE="$RUNNER_TEMP/jarvis-release-signing.jks"
+          printf '%s' "$JARVIS_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          echo "JARVIS_RELEASE_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
       - name: Build Android APK and unit tests
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
-      - name: Verify APK signature and hash
+      - name: Align and sign every APK with the permanent release certificate
+        env:
+          JARVIS_RELEASE_STORE_PASSWORD: ${{ secrets.JARVIS_RELEASE_STORE_PASSWORD }}
+          JARVIS_RELEASE_KEY_PASSWORD: ${{ secrets.JARVIS_RELEASE_KEY_PASSWORD }}
+          JARVIS_RELEASE_KEY_ALIAS: ${{ secrets.JARVIS_RELEASE_KEY_ALIAS }}
         run: |
-          APK=app/build/outputs/apk/debug/app-debug.apk
-          test -s "$APK"
-          $ANDROID_HOME/build-tools/35.0.0/apksigner verify --verbose "$APK"
-          sha256sum "$APK"
+          set +x
+          test -n "$JARVIS_RELEASE_STORE_PASSWORD"
+          test -n "$JARVIS_RELEASE_KEY_PASSWORD"
+          test -n "$JARVIS_RELEASE_KEY_ALIAS"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          INPUT_APK="app/build/outputs/apk/debug/app-debug.apk"
+          ALIGNED_APK="$RUNNER_TEMP/jarvis-aligned.apk"
+          OUTPUT_APK="app/build/outputs/apk/release/jarvis-release.apk"
+          mkdir -p "$(dirname "$OUTPUT_APK")"
+          test -s "$INPUT_APK"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$INPUT_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$JARVIS_RELEASE_KEYSTORE_PATH" \
+            --ks-key-alias "$JARVIS_RELEASE_KEY_ALIAS" \
+            --ks-pass env:JARVIS_RELEASE_STORE_PASSWORD \
+            --key-pass env:JARVIS_RELEASE_KEY_PASSWORD \
+            --out "$OUTPUT_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUTPUT_APK"
+          echo "APK_SHA256=$(sha256sum "$OUTPUT_APK" | awk '{print $1}')" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$OUTPUT_APK" | grep -E 'Signer #1 certificate SHA-256 digest:' | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$ALIGNED_APK"
+      - name: Remove temporary private keystore
+        if: always()
+        run: rm -f "${JARVIS_RELEASE_KEYSTORE_PATH:-}" "$RUNNER_TEMP/jarvis-aligned.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: JARVIS-signed-debug-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: JARVIS-release-APK
+          path: app/build/outputs/apk/release/jarvis-release.apk
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
