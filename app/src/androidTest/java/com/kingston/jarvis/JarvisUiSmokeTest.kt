@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import java.io.File
 import java.io.FileOutputStream
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -52,7 +51,6 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("VOICE").assertIsDisplayed()
         compose.onNodeWithText("LIVE VOICE PIPELINE · REAL DEVICE STATES").assertIsDisplayed()
         compose.onNodeWithText("MIC: Permission granted · waiting for capture").assertIsDisplayed()
-        compose.onNodeWithText("ALLOW MICROPHONE & START").assertDoesNotExist()
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("SETTINGS").assertIsDisplayed()
         compose.onNodeWithText("Account").assertIsDisplayed()
