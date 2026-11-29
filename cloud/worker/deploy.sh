@@ -16,7 +16,7 @@ if ! node -e 'const fs=require("fs");const x=JSON.parse(fs.readFileSync("/tmp/ja
   npx wrangler r2 bucket create jarvis-projects-v2-20261129
 fi
 sed "s/CREATE_WITH_WRANGLER_AND_REPLACE/$DB_ID/" wrangler.toml > wrangler.ci.toml
-npx wrangler d1 migrations apply jarvis-brain-v2-20261129 --remote --directory migrations --config wrangler.ci.toml
+npx wrangler d1 migrations apply jarvis-brain-v2-20261129 --remote --config wrangler.ci.toml
 printf '%s' "$JARVIS_BOOTSTRAP_INVITE" | npx wrangler secret put JARVIS_BOOTSTRAP_INVITE --config wrangler.ci.toml
 [ -n "$JARVIS_INGEST_TOKEN" ] || { echo "Missing JARVIS_INGEST_TOKEN"; exit 2; }
 printf '%s' "$JARVIS_INGEST_TOKEN" | npx wrangler secret put JARVIS_INGEST_TOKEN --config wrangler.ci.toml
@@ -24,6 +24,7 @@ npx wrangler deploy --config wrangler.ci.toml | tee /tmp/jarvis-deploy-output.tx
 WORKER_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' /tmp/jarvis-deploy-output.txt | tail -1)"
 [ -n "$WORKER_URL" ] || { echo "Worker deployed but Wrangler did not report a workers.dev URL"; exit 3; }
 echo "JARVIS_CLOUD_BRAIN_URL=$WORKER_URL"
+echo "JARVIS_CLOUD_BRAIN_URL=$WORKER_URL" >> "$GITHUB_STEP_SUMMARY"
 curl --fail --silent --show-error "$WORKER_URL/health"
 echo
 curl --fail --silent --show-error -X POST "$WORKER_URL/internal/smoke-test" -H "content-type: application/json" -H "x-jarvis-ingest-token: $JARVIS_INGEST_TOKEN" --data '{}'

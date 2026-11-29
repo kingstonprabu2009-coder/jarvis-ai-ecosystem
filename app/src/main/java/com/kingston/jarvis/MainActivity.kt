@@ -9,6 +9,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -51,14 +54,16 @@ class MainActivity:ComponentActivity(){
     val cloud=remember{CloudBrainClient(context)}
     val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
-    var tab by remember{mutableStateOf("CORE")}
+    var authenticated by remember{mutableStateOf(cloud.isLoggedIn())}
+    var tab by remember{mutableStateOf(if(authenticated)"CORE" else "LOGIN")}
     var mode by remember{mutableIntStateOf(0)}
     var input by remember{mutableStateOf("")}
-    var reply by remember{mutableStateOf("Cloud Brain is not connected. Configure its endpoint in Settings.")}
-    var cloudStatus by remember{mutableStateOf("OFFLINE · CLOUD URL NOT SET")}
+    var reply by remember{mutableStateOf("Use your account credentials or an owner-issued invite code.")}
+    var cloudStatus by remember{mutableStateOf(if(authenticated)"CONNECTING TO CLOUD" else "SIGNED OUT")}
+    var connectionStatus by remember{mutableStateOf("CLOUD URL NOT SET")}
     var modelLabel by remember{mutableStateOf("NO MODEL RESPONSE")}
     var task by remember{mutableStateOf("No active task")}
-    var messages by remember{mutableStateOf(listOf("JARVIS: Cloud-first system initialized."))}
+    var messages by remember{mutableStateOf(emptyList<String>())}
     var endpoint by remember{mutableStateOf(cloud.endpoint())}
     var email by remember{mutableStateOf("")}
     var name by remember{mutableStateOf("")}
@@ -69,17 +74,40 @@ class MainActivity:ComponentActivity(){
     var localModelStatus by remember{mutableStateOf(localModel.status())}
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
-    LaunchedEffect(Unit){if(endpoint.isNotBlank())cloud.check{ok,s->main.post{cloudStatus=s;if(!ok)mode=5}}}
+    LaunchedEffect(Unit){
+        if(endpoint.isNotBlank())cloud.check{ok,s->main.post{
+            connectionStatus=s
+            if(authenticated)cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"
+        }}
+    }
     LaunchedEffect(tab){while(tab=="SET"){localModelStatus=localModel.status();useLocalModel=localModel.enabled();delay(1000)}}
     MaterialTheme(colorScheme=darkColorScheme(background=bg,surface=panel,primary=cyan,onBackground=Color.White,onSurface=Color.White)){
         Column(Modifier.fillMaxSize().background(bg).padding(horizontal=16.dp, vertical=10.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                 Column { Text("J A R V I S",color=cyan,fontSize=23.sp);Text(cloudStatus,color=muted,fontSize=9.sp,maxLines=1) }
-                Column(horizontalAlignment=Alignment.End){Text(if(cloud.isLoggedIn())"● CLOUD SESSION" else "● SIGN IN REQUIRED",color=if(cloud.isLoggedIn())green else muted,fontSize=9.sp);Text(modelLabel,color=muted,fontSize=8.sp,maxLines=1)}
+                Column(horizontalAlignment=Alignment.End){Text(if(authenticated)"● CLOUD SESSION" else "● SIGNED OUT",color=if(authenticated)green else muted,fontSize=9.sp);Text(modelLabel,color=muted,fontSize=8.sp,maxLines=1)}
             }
             Spacer(Modifier.height(6.dp))
             Box(Modifier.weight(1f).fillMaxWidth()){
                 when(tab){
+                    "LOGIN"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+                        Spacer(Modifier.height(24.dp))
+                        Text("J A R V I S",color=cyan,fontSize=30.sp)
+                        Text("CLOUD IDENTITY GATEWAY",color=muted,fontSize=11.sp)
+                        Text("INVITE-ONLY ACCESS · MAXIMUM 10 INVITED USERS",color=green,fontSize=9.sp)
+                        Text(connectionStatus,color=muted,fontSize=10.sp)
+                        OutlinedTextField(value=endpoint,onValueChange={endpoint=it},modifier=Modifier.fillMaxWidth(),label={Text("Cloud Brain URL")},singleLine=true)
+                        Button(onClick={cloud.setEndpoint(endpoint);cloud.check{ok,s->main.post{connectionStatus=s}}},modifier=Modifier.fillMaxWidth()){Text("VERIFY CLOUD CONNECTION")}
+                        OutlinedTextField(value=email,onValueChange={email=it},modifier=Modifier.fillMaxWidth(),label={Text("Email")},singleLine=true)
+                        OutlinedTextField(value=password,onValueChange={password=it},modifier=Modifier.fillMaxWidth(),label={Text("Password · 10+ characters")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+                        OutlinedTextField(value=name,onValueChange={name=it},modifier=Modifier.fillMaxWidth(),label={Text("Name · invite registration")},singleLine=true)
+                        OutlinedTextField(value=invite,onValueChange={invite=it},modifier=Modifier.fillMaxWidth(),label={Text("Invite code · registration only")},singleLine=true)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            Button(onClick={cloud.setEndpoint(endpoint);cloud.login(email,password){ok,msg->main.post{reply=if(ok)"Cloud account authenticated. Send a message to JARVIS." else msg;if(ok){authenticated=true;tab="CORE";cloudStatus="CLOUD CONNECTED";modelLabel="CLOUD SESSION · READY"}else{authenticated=false;cloudStatus="SIGNED OUT"}}}},modifier=Modifier.weight(1f)){Text("SIGN IN")}
+                            Button(onClick={cloud.setEndpoint(endpoint);cloud.register(email,name,password,invite){ok,msg->main.post{reply=if(ok)"Cloud account authenticated. Send a message to JARVIS." else msg;if(ok){authenticated=true;tab="CORE";cloudStatus="CLOUD CONNECTED";modelLabel="CLOUD SESSION · READY"}else{authenticated=false;cloudStatus="SIGNED OUT"}}}},modifier=Modifier.weight(1f)){Text("JOIN WITH INVITE")}
+                        }
+                        Text(reply,color=muted,fontSize=11.sp)
+                    }
                     "CORE"->Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
                             val orbSize=maxWidth*0.62f
@@ -101,7 +129,7 @@ class MainActivity:ComponentActivity(){
                                         mode=2;task=prompt;reply="Cloud Brain is preparing a response…"
                                         cloud.ask(prompt){ok,answer,model->main.post{
                                             if(ok){reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";mode=3;messages=messages+listOf("YOU: $prompt","JARVIS: $answer")}
-                                            else{reply=answer;modelLabel="NO MODEL RESPONSE";cloudStatus=if(answer.contains("limit",true))"CLOUD LIMIT REACHED" else "RECONNECTING / ERROR";mode=5}
+                                            else{reply=answer;modelLabel="NO MODEL RESPONSE";cloudStatus=if(answer.contains("limit",true))"CLOUD LIMIT REACHED" else "CLOUD ERROR";mode=5}
                                         }}
                                     }
                                     input=""
@@ -130,16 +158,9 @@ class MainActivity:ComponentActivity(){
                         OutlinedTextField(value=endpoint,onValueChange={endpoint=it},modifier=Modifier.fillMaxWidth(),label={Text("Cloud Brain URL")},singleLine=true)
                         Button(onClick={cloud.setEndpoint(endpoint);cloud.check{ok,s->main.post{cloudStatus=s;if(!ok)mode=5}}},modifier=Modifier.fillMaxWidth()){Text("CHECK CLOUD CONNECTION")}
                         Divider(color=muted.copy(alpha=.25f))
-                        Text("ACCOUNT · INVITE ONLY",color=cyan,fontSize=14.sp)
-                        OutlinedTextField(value=email,onValueChange={email=it},modifier=Modifier.fillMaxWidth(),label={Text("Email")},singleLine=true)
-                        OutlinedTextField(value=name,onValueChange={name=it},modifier=Modifier.fillMaxWidth(),label={Text("Name (registration)")},singleLine=true)
-                        OutlinedTextField(value=password,onValueChange={password=it},modifier=Modifier.fillMaxWidth(),label={Text("Password · 10+ characters")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
-                        OutlinedTextField(value=invite,onValueChange={invite=it},modifier=Modifier.fillMaxWidth(),label={Text("Invite code (registration only)")},singleLine=true)
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            Button(onClick={cloud.login(email,password){ok,msg->main.post{reply=msg;cloudStatus=if(ok)"CLOUD CONNECTED · AUTHENTICATED" else "AUTH ERROR";if(ok)mode=0}}},modifier=Modifier.weight(1f)){Text("LOGIN")}
-                            Button(onClick={cloud.register(email,name,password,invite){ok,msg->main.post{reply=msg;cloudStatus=if(ok)"CLOUD CONNECTED · AUTHENTICATED" else "REGISTRATION ERROR";if(ok)mode=0}}},modifier=Modifier.weight(1f)){Text("REGISTER")}
-                        }
-                        if(cloud.isLoggedIn())Button(onClick={cloud.logout();cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("LOG OUT")}
+                        Text("ACCOUNT",color=cyan,fontSize=14.sp)
+                        Text(if(authenticated)"Signed in to the cloud brain." else "Signed out.",color=muted,fontSize=11.sp)
+                        if(authenticated)Button(onClick={cloud.logout();authenticated=false;tab="LOGIN";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
                         Divider(color=muted.copy(alpha=.25f))
                         Text("OPTIONAL LOCAL MODEL",color=cyan,fontSize=14.sp)
                         Text("Qwen3.5-0.8B Q4_0 · 563 MB · Apache-2.0",color=Color.White,fontSize=11.sp)
@@ -157,7 +178,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){listOf("CORE","EDIT","VOICE","MEMORY","TASKS","SET").forEach{label->TextButton(onClick={tab=label;mode=when(label){"VOICE"->1;"TASKS"->4;"EDIT"->4;else->0}}){Text(label,color=if(tab==label)cyan else muted,fontSize=10.sp)}}}
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){(if(authenticated)listOf("CORE","EDIT","VOICE","MEMORY","TASKS","SET") else listOf("LOGIN")).forEach{label->TextButton(onClick={tab=label;mode=when(label){"VOICE"->1;"TASKS"->4;"EDIT"->4;else->0}}){Text(label,color=if(tab==label)cyan else muted,fontSize=10.sp)}}}
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){Image(painterResource(R.drawable.kingston_logo),contentDescription="Kingston creator logo",modifier=Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Made by Kingston",color=muted,fontSize=10.sp)}
         }
     }
