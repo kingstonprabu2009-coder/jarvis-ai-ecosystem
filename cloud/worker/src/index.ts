@@ -1,10 +1,59 @@
 export interface Env {
   DB: D1Database; AI: Ai; PROJECTS?: R2Bucket; JARVIS_R2_ENABLED?: string; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string;
-  JARVIS_BOOTSTRAP_INVITE?: string; JARVIS_OWNER_EMAIL?: string; JARVIS_ALLOWED_ORIGIN?: string; JARVIS_INGEST_TOKEN?: string; JARVIS_DAILY_AI_REQUEST_LIMIT?: string;
+  JARVIS_BOOTSTRAP_INVITE?: string; JARVIS_OWNER_EMAIL?: string; JARVIS_ALLOWED_ORIGIN?: string; JARVIS_INGEST_TOKEN?: string; JARVIS_DAILY_NEURON_LIMIT?: string;
 }
 const MODEL_DEFAULT = "@cf/zai-org/glm-4.7-flash";
 const encoder = new TextEncoder();
 const now = () => Math.floor(Date.now()/1000);
+const utcDay = () => new Date().toISOString().slice(0,10);
+const nextUtcReset = () => { const d=new Date(); d.setUTCHours(24,0,0,0); return d.toISOString(); };
+function dailyNeuronLimit(env:Env){const n=Number(env.JARVIS_DAILY_NEURON_LIMIT||10000);return Math.max(1,Math.min(10000,Number.isFinite(n)?Math.floor(n):10000));}
+function wavDurationSeconds(audio:ArrayBuffer){
+ const view=new DataView(audio);let byteRate=32000,dataBytes=0;
+ const id=(o:number)=>String.fromCharCode(view.getUint8(o),view.getUint8(o+1),view.getUint8(o+2),view.getUint8(o+3));
+ if(audio.byteLength>=44&&id(0)==="RIFF"&&id(8)==="WAVE"){
+  let offset=12;
+  while(offset+8<=audio.byteLength){const name=id(offset),size=view.getUint32(offset+4,true);if(name==="fmt "&&size>=16&&offset+24<=audio.byteLength)byteRate=view.getUint32(offset+16,true);if(name==="data"){dataBytes=Math.min(size,audio.byteLength-offset-8);break;}offset+=8+size+(size%2);}
+ }
+ return Math.round((byteRate>0&&dataBytes>0?dataBytes/byteRate:Math.max(0,(audio.byteLength-44)/32000))*1000)/1000;
+}
+async function readDailyNeurons(env:Env,uid:string,day=utcDay()){
+ const row=await env.DB.prepare("SELECT actual_neurons,reserved_neurons,audio_seconds,input_tokens,output_tokens,estimated_token_requests FROM daily_neuron_usage WHERE user_id=? AND day=?").bind(uid,day).first<any>();
+ const actual=Number(row?.actual_neurons||0),reserved=Number(row?.reserved_neurons||0);
+ return {actual_neurons:actual,reserved_neurons:reserved,used_neurons:actual+reserved,audio_seconds:Number(row?.audio_seconds||0),input_tokens:Number(row?.input_tokens||0),output_tokens:Number(row?.output_tokens||0),estimated_token_requests:Number(row?.estimated_token_requests||0)};
+}
+async function reserveDailyNeurons(env:Env,uid:string,day:string,reserve:number,limit:number){
+ if(reserve>limit)return false;
+ const row=await env.DB.prepare("INSERT INTO daily_neuron_usage(user_id,day,actual_neurons,reserved_neurons,audio_seconds,input_tokens,output_tokens,updated_at) VALUES(?,?,0,?,0,0,0,?) ON CONFLICT(user_id,day) DO UPDATE SET reserved_neurons=daily_neuron_usage.reserved_neurons+excluded.reserved_neurons,updated_at=excluded.updated_at WHERE daily_neuron_usage.actual_neurons+daily_neuron_usage.reserved_neurons+excluded.reserved_neurons<=? RETURNING actual_neurons,reserved_neurons").bind(uid,day,reserve,now(),limit).first<any>();
+ return !!row;
+}
+async function settleDailyNeurons(env:Env,uid:string,day:string,reserved:number,actual:number,audioSeconds=0,inputTokens=0,outputTokens=0){
+ await env.DB.prepare("UPDATE daily_neuron_usage SET reserved_neurons=MAX(0,reserved_neurons-?),actual_neurons=actual_neurons+?,audio_seconds=audio_seconds+?,input_tokens=input_tokens+?,output_tokens=output_tokens+?,updated_at=? WHERE user_id=? AND day=?").bind(reserved,actual,audioSeconds,inputTokens,outputTokens,now(),uid,day).run();
+}
+async function releaseDailyNeurons(env:Env,uid:string,day:string,reserved:number){
+ await env.DB.prepare("UPDATE daily_neuron_usage SET reserved_neurons=MAX(0,reserved_neurons-?),updated_at=? WHERE user_id=? AND day=?").bind(reserved,now(),uid,day).run();
+}
+// A per-user cap and an account-wide cap share the same single pool across STT and LLM.
+async function reserveSharedDailyNeurons(env:Env,uid:string,day:string,reserve:number,limit:number,accountId="__account__"):Promise<"ok"|"user"|"account">{
+ if(!await reserveDailyNeurons(env,uid,day,reserve,limit))return "user";
+ if(!await reserveDailyNeurons(env,accountId,day,reserve,limit)){await releaseDailyNeurons(env,uid,day,reserve);return "account";}
+ return "ok";
+}
+async function settleSharedDailyNeurons(env:Env,uid:string,day:string,reserved:number,actual:number,audioSeconds=0,inputTokens=0,outputTokens=0,estimatedTokenRequests=0,accountId="__account__"){
+ await env.DB.batch([uid,accountId].map(id=>env.DB.prepare("UPDATE daily_neuron_usage SET reserved_neurons=MAX(0,reserved_neurons-?),actual_neurons=actual_neurons+?,audio_seconds=audio_seconds+?,input_tokens=input_tokens+?,output_tokens=output_tokens+?,estimated_token_requests=estimated_token_requests+?,updated_at=? WHERE user_id=? AND day=?").bind(reserved,actual,audioSeconds,inputTokens,outputTokens,estimatedTokenRequests,now(),id,day)));
+}
+async function releaseSharedDailyNeurons(env:Env,uid:string,day:string,reserved:number,accountId="__account__"){
+ await env.DB.batch([uid,accountId].map(id=>env.DB.prepare("UPDATE daily_neuron_usage SET reserved_neurons=MAX(0,reserved_neurons-?),updated_at=? WHERE user_id=? AND day=?").bind(reserved,now(),id,day)));
+}
+async function dailyNeuronLimitResponse(env:Env,uid:string,day:string,limit:number,scope="user"){
+ const usage=await readDailyNeurons(env,uid,day),message=`Daily JARVIS AI budget reached (${usage.used_neurons.toLocaleString()} / ${limit.toLocaleString()} Neurons). Usage resets at 00:00 UTC.`;
+ return json({status:"limit_reached",error_code:"DAILY_NEURON_LIMIT",scope,error:message,limit_message:message,daily_limit:limit,used_neurons:usage.used_neurons,remaining_neurons:Math.max(0,limit-usage.used_neurons),reset_at:nextUtcReset()},429);
+}
+function tokenNeuronRates(model:string){
+ if(model==="@cf/google/gemma-4-26b-a4b-it")return {input:9091,output:27273};
+ if(model==="@cf/aisingapore/gemma-sea-lion-v4-27b-it")return {input:31876,output:50488};
+ return {input:5500,output:36400};
+}
 const json = (data: unknown, status=200, headers: HeadersInit={}) => {
  const h=new Headers(headers);h.set("content-type","application/json; charset=utf-8");h.set("cache-control","no-store");
  return new Response(JSON.stringify(data), {status,headers:h});
@@ -46,11 +95,11 @@ async function route(req:Request,env:Env):Promise<Response>{
   if(!type.startsWith("audio/"))return json({error:"Send a WAV or supported audio body"},415);
   const audio=await req.arrayBuffer();
   if(audio.byteLength<512||audio.byteLength>5*1024*1024)return json({error:"Audio must be between 512 bytes and 5 MiB"},413);
-  // Whisper large-v3-turbo costs 46.63 Neurons/audio minute. Reserve 2,000
-  // of the account's 10,000 free daily Neurons for chat/brain requests.
-  const estimatedNeurons=Math.max(1,Math.ceil(Math.max(0,audio.byteLength-44)/32000/60*46.63));
-  const used=await env.DB.prepare("SELECT COALESCE(SUM(CAST(outcome AS INTEGER)),0) AS n FROM actions WHERE user_id=? AND action='voice_stt_neurons' AND created_at>=?").bind(uid,now()-86400).first<{n:number}>();
-  if((used?.n||0)+estimatedNeurons>8000)return json({error:"Daily free AI Neuron reserve reached for voice transcription (8,000 Neurons/day). Brain requests retain a 2,000-Neuron reserve; limits reset at 00:00 UTC."},429);
+  // Whisper large-v3-turbo is billed by exact WAV audio duration (46.63 Neurons/minute).
+  const usageDay=utcDay(),limit=dailyNeuronLimit(env),audioSeconds=wavDurationSeconds(audio);
+  const reservedNeurons=Math.max(1,Math.ceil(audioSeconds/60*46.63));
+  const reservation=await reserveSharedDailyNeurons(env,uid,usageDay,reservedNeurons,limit);
+  if(reservation!=="ok")return await dailyNeuronLimitResponse(env,reservation==="account"?"__account__":uid,usageDay,limit,reservation);
   try{
    const rawAudio=new Uint8Array(audio);let binary="";
    for(let offset=0;offset<rawAudio.length;offset+=0x8000)binary+=String.fromCharCode(...rawAudio.subarray(offset,Math.min(offset+0x8000,rawAudio.length)));
@@ -58,9 +107,12 @@ async function route(req:Request,env:Env):Promise<Response>{
    const result:any=await env.AI.run("@cf/openai/whisper-large-v3-turbo",{audio:base64,task:"transcribe",language:"ta"});
    const transcript=String(result?.text||result?.transcription||"").trim();
    if(!transcript)throw new Error("Whisper returned an empty transcript");
-   await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,"voice_stt_neurons",String(estimatedNeurons),now()).run();
-   return json({status:"ok",transcript,provider:"Cloudflare Workers AI Whisper large-v3-turbo",language_hint:"ta",estimated_neurons:estimatedNeurons,latency_ms:Date.now()-started});
+   const reported=Number(result?.usage?.neurons??result?.neurons),actualNeurons=Number.isFinite(reported)&&reported>0?Math.ceil(reported):reservedNeurons;
+   await settleSharedDailyNeurons(env,uid,usageDay,reservedNeurons,actualNeurons,audioSeconds,0,0);
+   const usage=await readDailyNeurons(env,uid,usageDay),accountUsage=await readDailyNeurons(env,"__account__",usageDay);
+   return json({status:"ok",transcript,provider:"Cloudflare Workers AI Whisper large-v3-turbo",language_hint:"ta",audio_seconds:audioSeconds,neurons_charged:actualNeurons,usage:{...usage,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),account_used_neurons:accountUsage.used_neurons,reset_at:nextUtcReset()},latency_ms:Date.now()-started});
   }catch(e:any){
+   await releaseSharedDailyNeurons(env,uid,usageDay,reservedNeurons);
    await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,"voice_stt","error",now()).run();
    return json({error:"Tamil STT failed; no substitute recognizer was used.",detail:safeError(e,220),latency_ms:Date.now()-started},503);
   }
@@ -104,7 +156,7 @@ async function route(req:Request,env:Env):Promise<Response>{
   const supplied=req.headers.get("x-jarvis-ingest-token")||"";
   if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Auth self-test authorization failed"},401);
   const inviteCode=token(),testPassword=token()+"A1!",testEmail="jarvis-ci-"+token().slice(0,12)+"@example.invalid",inviteHash=await sha(inviteCode);
-  let testUserId="";
+  let testUserId="";const budgetProbeId="__budget_probe_"+token(),budgetAccountId="__budget_account_probe_"+token(),budgetDay=utcDay();
   const invoke=async(path:string,data:any,bearer="")=>{const headers=new Headers({"content-type":"application/json"});if(bearer)headers.set("authorization","Bearer "+bearer);return await route(new Request("https://jarvis-internal"+path,{method:"POST",headers,body:JSON.stringify(data)}),env);};
   const check=async(label:string,path:string,data:any,bearer="")=>{const r=await invoke(path,data,bearer),j:any=await r.json();return {label,status:r.status,error:j.error||null,data:j};};
   try{
@@ -115,14 +167,24 @@ async function route(req:Request,env:Env):Promise<Response>{
    const wrong=registered.status===200?await check("wrong_password","/v1/auth/login",{email:testEmail,password:testPassword+"wrong"}):{label:"wrong_password",status:0,error:"Skipped",data:{}};
    const signedOut=signed.status===200?await check("sign_out","/v1/auth/logout",{},signed.data.access_token):{label:"sign_out",status:0,error:"Skipped",data:{}};
    const badInvite=await check("wrong_invite","/v1/auth/register",{email:"wrong-"+testEmail,name:"JARVIS CI",password:testPassword,invite_code:"invalid-test-invite"});
+   const firstBudget=await reserveSharedDailyNeurons(env,budgetProbeId,budgetDay,7,10,budgetAccountId);
+   const userCap=await reserveSharedDailyNeurons(env,budgetProbeId,budgetDay,4,10,budgetAccountId);
+   const accountCap=await reserveSharedDailyNeurons(env,budgetProbeId+"_second",budgetDay,4,10,budgetAccountId);
+   await settleSharedDailyNeurons(env,budgetProbeId,budgetDay,7,5,3.25,12,8,1,budgetAccountId);
+   const userBudget=await readDailyNeurons(env,budgetProbeId,budgetDay),accountBudget=await readDailyNeurons(env,budgetAccountId,budgetDay);
+   const audioProbe=new ArrayBuffer(44+32000),audioView=new DataView(audioProbe),writeId=(offset:number,value:string)=>{for(let i=0;i<4;i++)audioView.setUint8(offset+i,value.charCodeAt(i));};
+   writeId(0,"RIFF");audioView.setUint32(4,36+32000,true);writeId(8,"WAVE");writeId(12,"fmt ");audioView.setUint32(16,16,true);audioView.setUint16(20,1,true);audioView.setUint16(22,1,true);audioView.setUint32(24,16000,true);audioView.setUint32(28,32000,true);audioView.setUint16(32,2,true);audioView.setUint16(34,16,true);writeId(36,"data");audioView.setUint32(40,32000,true);
+   const audioDurationProbe=wavDurationSeconds(audioProbe),rateProbe=tokenNeuronRates(MODEL_DEFAULT);
+   const budgetPassed=firstBudget==="ok"&&userCap==="user"&&accountCap==="account"&&userBudget.actual_neurons===5&&userBudget.reserved_neurons===0&&Math.abs(userBudget.audio_seconds-3.25)<0.001&&userBudget.input_tokens===12&&userBudget.output_tokens===8&&userBudget.estimated_token_requests===1&&accountBudget.actual_neurons===5&&accountBudget.reserved_neurons===0&&accountBudget.estimated_token_requests===1&&audioDurationProbe===1&&rateProbe.input===5500&&rateProbe.output===36400;
    const results=[registered,signed,wrong,signedOut,badInvite].map(x=>({test:x.label,http_status:x.status,error:x.error}));
-   const passed=registered.status===200&&signed.status===200&&wrong.status===401&&signedOut.status===200&&badInvite.status===403;
-   return json({status:passed?"passed":"failed",results,temp_account_created:!!testUserId,cleanup:"completed"},passed?200:500);
+   const passed=registered.status===200&&signed.status===200&&wrong.status===401&&signedOut.status===200&&badInvite.status===403&&budgetPassed;
+   return json({status:passed?"passed":"failed",results,daily_neuron_budget:{settlement:budgetPassed,per_user_cap:userCap,account_cap:accountCap,audio_duration_seconds:audioDurationProbe,token_rate_probe:rateProbe,usage:userBudget},temp_account_created:!!testUserId,cleanup:"completed"},passed?200:500);
   }catch(e:any){
    const detail=safeError(e);
    console.error("[auth.self-test] failed",{message:detail});
    return json({status:"failed",error:detail||"Unknown auth test error",temp_account_created:!!testUserId},503);
   }finally{
+   await env.DB.prepare("DELETE FROM daily_neuron_usage WHERE user_id IN (?,?,?)").bind(budgetProbeId,budgetProbeId+"_second",budgetAccountId).run();
    if(testUserId){await env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(testUserId).run();await env.DB.prepare("DELETE FROM users WHERE id=?").bind(testUserId).run();}
    await env.DB.prepare("DELETE FROM invites WHERE code_hash=?").bind(inviteHash).run();
   }
@@ -171,8 +233,9 @@ async function route(req:Request,env:Env):Promise<Response>{
  }
  if(path==="/v1/auth/logout"&&method==="POST"){const uid=await userId(req,env),t=(req.headers.get("authorization")||"").slice(7);await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha(t)).run();return json({logged_out:true,user_id:uid});}
  if(path==="/v1/profile"&&method==="GET"){const uid=await userId(req,env),row=await env.DB.prepare("SELECT id,email,name,role,created_at FROM users WHERE id=?").bind(uid).first();return json(row);}
+ if(path==="/v1/usage"&&method==="GET"){const uid=await userId(req,env),day=utcDay(),limit=dailyNeuronLimit(env),usage=await readDailyNeurons(env,uid,day),accountUsage=await readDailyNeurons(env,"__account__",day);return json({status:"ok",day,...usage,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),account_used_neurons:accountUsage.used_neurons,account_remaining_neurons:Math.max(0,limit-accountUsage.used_neurons),reset_at:nextUtcReset()});}
  if(path==="/v1/brain/ask"&&method==="POST"){
-  const uid=await userId(req,env),x=await body<{prompt:string}>(req),prompt=(x.prompt||"").trim();if(!prompt||prompt.length>8000)return json({error:"Prompt must contain 1-8000 characters"},400);
+  const uid=await userId(req,env),x=await body<{prompt:string;voice_mode?:boolean}>(req),prompt=(x.prompt||"").trim();if(!prompt||prompt.length>8000)return json({error:"Prompt must contain 1-8000 characters"},400);
   if(isBlocked(prompt)){await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"blocked_financial_action",now()).run();return json({status:"blocked",answer:"Banking, payment and financial transactions are blocked in JARVIS.",route:{provider:"none",model:"none"}});}
   const memories=await env.DB.prepare("SELECT kind,content FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 8").bind(uid).all();
   const terms=prompt.split(/\s+/).filter(x=>x.length>2).slice(0,6).map(x=>'"'+x.replace(/"/g,'')+'"').join(" OR ");
@@ -182,17 +245,27 @@ async function route(req:Request,env:Env):Promise<Response>{
   const tanglish=/\b(naan|nan|nee|neenga|enna|epdi|epadi|irukku|iruka|pannu|panna|sollu|venum|illai|seri|romba|konjam|tanglish)\b/i.test(prompt);
   const editPlanTask=/edit.?plan|video.*(?:json|reel)|reel.*json|json.*(?:video|edit)/i.test(prompt);
   const model=(editPlanTask||tanglish)?"@cf/google/gemma-4-26b-a4b-it":tamilScript?"@cf/aisingapore/gemma-sea-lion-v4-27b-it":(env.JARVIS_MODEL||MODEL_DEFAULT);
-  // Per-user UTC-day request cap protects the Workers AI neuron budget. The UPSERT is atomic.
-  const usageDay=new Date().toISOString().slice(0,10);
-  const dailyLimit=Math.max(1,Math.min(100,Math.floor(Number(env.JARVIS_DAILY_AI_REQUEST_LIMIT||20))));
-  const usage=await env.DB.prepare("INSERT INTO daily_ai_usage(user_id,day,requests,updated_at) VALUES(?,?,1,?) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1,updated_at=excluded.updated_at WHERE requests < ? RETURNING requests").bind(uid,usageDay,now(),dailyLimit).first<{requests:number}>();
-  if(!usage)return json({status:"limit_reached",answer:"Daily cloud AI request allowance reached. Try again after the UTC daily reset.",route:{provider:"Cloudflare Workers AI",model:"not_called"},error_code:"DAILY_AI_REQUEST_LIMIT",daily_limit:dailyLimit},429);
+  const voiceMode=x.voice_mode===true,usageDay=utcDay(),limit=dailyNeuronLimit(env);
+  const modelContext=voiceMode?context.slice(0,1400):tanglish?context.slice(0,2600):context;
+  const outputBudget=voiceMode?256:tanglish?384:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200)));
+  const systemPrompt="You are JARVIS, a truthful assistant. Follow the user language and script. For Tanglish, use only Latin-script Tamil spoken naturally with simple English mixed in; do not append English translations or use Tamil script. Example: user says 'Nee enna help panna mudiyum?'; answer 'Naan ungalukku questions-ku answer solla, coding explain panna, video edit plan create panna help pannuren.' Never answer a Tanglish request in English-only prose. For Tamil script, use natural friendly Tamil and do not describe yourself as a language model. When asked for an edit plan, return valid JSON only, without Markdown fences. Use retrieved context only when relevant. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions.";
+  const userMessage="Context:\n"+(modelContext||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt;
+  const rates=tokenNeuronRates(model),estimatedInputTokens=Math.max(1,Math.ceil(encoder.encode(systemPrompt+userMessage).length/2));
+  const reservedNeurons=Math.max(1,Math.ceil((estimatedInputTokens*rates.input+outputBudget*rates.output)/1000000)+2);
+  const reservation=await reserveSharedDailyNeurons(env,uid,usageDay,reservedNeurons,limit);
+  if(reservation!=="ok")return await dailyNeuronLimitResponse(env,reservation==="account"?"__account__":uid,usageDay,limit,reservation);
+  let settled=false;
   try{
-   const modelContext=tanglish?context.slice(0,2600):context;
-   const outputBudget=tanglish?384:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200)));
-   const out:any=await env.AI.run(model,{messages:[{role:"system",content:"You are JARVIS, a truthful assistant. Follow the user language and script. For Tanglish, use only Latin-script Tamil spoken naturally with simple English mixed in; do not append English translations or use Tamil script. Example: user says 'Nee enna help panna mudiyum?'; answer 'Naan ungalukku questions-ku answer solla, coding explain panna, video edit plan create panna help pannuren.' Never answer a Tanglish request in English-only prose. For Tamil script, use natural friendly Tamil and do not describe yourself as a language model. When asked for an edit plan, return valid JSON only, without Markdown fences. Use retrieved context only when relevant. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions."},{role:"user",content:"Context:\n"+(modelContext||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt}],max_tokens:outputBudget,temperature:0.35});
+   const out:any=await env.AI.run(model,{messages:[{role:"system",content:systemPrompt},{role:"user",content:userMessage}],max_tokens:outputBudget,temperature:0.35});
    const raw=out?.response??out?.choices?.[0]?.message?.content??"";
    const answer=normalizeAnswer(prompt,raw);if(!answer)throw new Error("empty_model_response");
+   const providerUsage=out?.usage||{},providerInput=Number(providerUsage.prompt_tokens??providerUsage.input_tokens),providerOutput=Number(providerUsage.completion_tokens??providerUsage.output_tokens);
+   const hasProviderTokens=Number.isFinite(providerInput)&&providerInput>=0&&Number.isFinite(providerOutput)&&providerOutput>=0;
+   const inputTokens=hasProviderTokens?Math.ceil(providerInput):estimatedInputTokens;
+   const outputTokens=hasProviderTokens?Math.ceil(providerOutput):Math.min(outputBudget,Math.max(1,Math.ceil(answer.length/3)));
+   const reportedNeurons=Number(providerUsage.neurons),actualNeurons=Number.isFinite(reportedNeurons)&&reportedNeurons>0?Math.ceil(reportedNeurons):Math.max(1,Math.ceil((inputTokens*rates.input+outputTokens*rates.output)/1000000));
+   await settleSharedDailyNeurons(env,uid,usageDay,reservedNeurons,actualNeurons,0,inputTokens,outputTokens,hasProviderTokens?0:1);settled=true;
+   const usage=await readDailyNeurons(env,uid,usageDay),accountUsage=await readDailyNeurons(env,"__account__",usageDay);
    await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"cloud_model_success:"+model,now()).run();
    const sensitive=/\b(password|passcode|one.time.password|otp|api[ _-]?key|token|secret|credit[ _-]?card|debit[ _-]?card|cvv|upi|bank(?:ing| account)?|payment|account number|phone number|email address|home address)\b/i.test(prompt);
    if(!sensitive){
@@ -200,8 +273,8 @@ async function route(req:Request,env:Env):Promise<Response>{
     await env.DB.prepare("INSERT INTO memories(user_id,kind,content,created_at) VALUES(?,?,?,?)").bind(uid,"interaction",memory,now()).run();
     await env.DB.prepare("DELETE FROM memories WHERE user_id=? AND id NOT IN (SELECT id FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 200)").bind(uid,uid).run();
    }
-   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},sources:docs.results||[],memory_used:(memories.results||[]).length,memory_saved:!sensitive,plan:plan(prompt),self_check:{success:true,check:"non-empty model response"}});
-  }catch(e:any){const msg=String(e?.message||e);const limited=/limit|quota|neurons|429|rate/i.test(msg);await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,limited?"cloud_limit":"cloud_inference_error",now()).run();return json({status:limited?"limit_reached":"cloud_error",answer:limited?"Cloud AI free daily allowance reached. Try again after the daily reset, or enable your downloaded Local model in Settings.":"Cloud AI is temporarily unavailable. No reply was generated. Check connection and retry; Local model is used only if you explicitly enabled it.",route:{provider:"Cloudflare Workers AI",model},error_code:limited?"CLOUD_LIMIT":"CLOUD_INFERENCE_ERROR"},limited?429:503);}
+   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},sources:docs.results||[],memory_used:(memories.results||[]).length,memory_saved:!sensitive,plan:plan(prompt),usage:{input_tokens:inputTokens,output_tokens:outputTokens,neurons:actualNeurons,source:hasProviderTokens?"provider_tokens":"estimated_tokens",daily_used_neurons:usage.used_neurons,account_used_neurons:accountUsage.used_neurons,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),reset_at:nextUtcReset()},self_check:{success:true,check:"non-empty model response"}});
+  }catch(e:any){if(!settled)await releaseSharedDailyNeurons(env,uid,usageDay,reservedNeurons);const msg=String(e?.message||e);const limited=/limit|quota|neurons|429|rate/i.test(msg);await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,limited?"cloud_limit":"cloud_inference_error",now()).run();return json({status:limited?"limit_reached":"cloud_error",answer:limited?"Daily JARVIS AI Neuron budget reached. Usage resets at 00:00 UTC.":"Cloud AI is temporarily unavailable. No reply was generated. Check connection and retry; Local model is used only if you explicitly enabled it.",error_code:limited?"DAILY_NEURON_LIMIT":"CLOUD_INFERENCE_ERROR",limit_message:limited?"Daily JARVIS AI budget reached. Usage resets at 00:00 UTC.":undefined,route:{provider:"Cloudflare Workers AI",model}},limited?429:503);}
  }
  if(path==="/v1/memory"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT id,kind,content,created_at FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 200").bind(uid).all();return json({items:rows.results||[]});}
  if(path==="/v1/memory"&&method==="POST"){const uid=await userId(req,env),x=await body<{kind:string,content:string}>(req);if(!x.content||x.content.length>4000)return json({error:"Memory content length invalid"},400);await env.DB.prepare("INSERT INTO memories(user_id,kind,content,created_at) VALUES(?,?,?,?)").bind(uid,x.kind||"preference",x.content,now()).run();return json({saved:true});}

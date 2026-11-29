@@ -39,6 +39,26 @@ class PiperRasaTamilTts(context: Context) {
         }
     }
 
+    /** Measures time until sherpa-onnx produces its first audio chunk, without playing audio. */
+    fun benchmarkFirstAudioMs(text: String): Long {
+        require(text.isNotBlank()) { "No Tamil text to benchmark" }
+        val started = System.nanoTime()
+        val tts = ensureEngine()
+        val codepoints = phonemize(text, tts.lang().ifBlank { "ta" })
+        val config = GenerationConfig().apply {
+            phonemeCodepoints = codepoints
+            speed = 1.0f
+            silenceScale = 0.16f
+        }
+        var firstAudioMs = -1L
+        tts.generateWithConfigAndCallback("", config) {
+            if (firstAudioMs < 0L) firstAudioMs = (System.nanoTime() - started) / 1_000_000L
+            0 // Stop after the first generated chunk; this is a latency probe, not playback.
+        }
+        check(firstAudioMs >= 0L) { "sherpa-onnx did not emit a first audio chunk" }
+        return firstAudioMs
+    }
+
     /** Used by CI instrumentation to produce a real WAV from the bundled model. */
     fun synthesizeWavBlocking(text: String, output: File): SampleMetrics {
         val started = System.nanoTime()

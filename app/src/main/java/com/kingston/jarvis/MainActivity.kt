@@ -79,6 +79,8 @@ private fun saveChatHistory(context:android.content.Context,items:List<Pair<Stri
 
 class MainActivity:ComponentActivity(){
     @Volatile var debugOrbView: OrbView? = null
+    @Volatile var debugOrbFrameMs: Float = 0f
+    @Volatile var debugOrbFps: Int = 0
     private var renderStatus by mutableStateOf("No render started")
     private val pickVideo=registerForActivityResult(ActivityResultContracts.GetMultipleContents()){uris:List<Uri>->
         if(uris.isNotEmpty())VideoEditor(this).exportSequence(uris.map{VideoSegment(it)},{renderStatus=it},{r->renderStatus=if(r.isSuccess)"Saved: ${r.getOrNull()?.name}" else "Render error: ${r.exceptionOrNull()?.message}"})
@@ -126,6 +128,7 @@ class MainActivity:ComponentActivity(){
     var brainStepStatus by remember{mutableStateOf("CLOUD BRAIN: Waiting for transcript")}
     var ttsStepStatus by remember{mutableStateOf("TTS: Piper Rasa Male · offline") }
     var audioOutputStatus by remember{mutableStateOf("AUDIO OUTPUT: Idle")}
+    var neuronUsageSummary by remember{mutableStateOf("Daily budget not loaded")}
     var liveSessionActive by remember{mutableStateOf(false)}
     var liveSessionId by remember{mutableIntStateOf(0)}
     val micCapture=remember{MicrophoneCapture()}
@@ -290,6 +293,12 @@ class MainActivity:ComponentActivity(){
     }
     LaunchedEffect(tab){while(tab=="SET"){localModelStatus=localModel.status();useLocalModel=localModel.enabled();delay(1000)}}
     LaunchedEffect(tab,authenticated){
+        if(tab=="SET" && authenticated){
+            neuronUsageSummary="Loading shared daily Neuron budget…"
+            cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}
+        }
+    }
+    LaunchedEffect(tab,authenticated){
         if(tab=="MEMORY" && authenticated){
             memoryStatus="SYNCING CLOUD MEMORY…"
             cloud.loadMemory{ok,items->main.post{
@@ -366,7 +375,7 @@ class MainActivity:ComponentActivity(){
                     "LIVE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
                             val orbSize=minOf(maxWidth*0.78f,maxHeight*0.92f)
-                            AndroidView(factory={ctx->OrbView(ctx).also{view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->frameMs=ms;fps=f}}},modifier=Modifier.size(orbSize),update={it.setMode(mode)})
+                            AndroidView(factory={ctx->OrbView(ctx).also{view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->debugOrbFrameMs=ms;debugOrbFps=f;frameMs=ms;fps=f}}},modifier=Modifier.size(orbSize),update={it.setMode(mode)})
                         }
                         Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=if(mode==5)Color(0xFFFF6675) else cyan,fontSize=12.sp)
                         if(mode==5) Text("Voice session needs attention. See Settings > Diagnostics.",color=Color(0xFFFFA6A6),fontSize=10.sp)
@@ -497,6 +506,8 @@ class MainActivity:ComponentActivity(){
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
                         Text("Diagnostics",color=cyan,fontSize=14.sp)
                         Text("Connection: $connectionStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nRender: $renderStatus\nOrb frame rate: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "not measured"}",color=muted,fontSize=9.sp)
+                        Text("Shared daily Neuron budget: $neuronUsageSummary",color=muted,fontSize=9.sp)
+                        if(authenticated)OutlinedButton(onClick={neuronUsageSummary="Refreshing…";cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}},modifier=Modifier.fillMaxWidth()){Text("REFRESH NEURON USAGE")}
                         Text("Memory",color=cyan,fontSize=14.sp)
                         Text("Cloud memory is account-scoped. Eligible chat interactions are saved; sensitive prompts are excluded by the Worker. View and delete entries from your cloud account.",color=muted,fontSize=10.sp)
                         OutlinedButton(onClick={tab="MEMORY";if(authenticated){memoryStatus="SYNCING CLOUD MEMORY…";cloud.loadMemory{ok,items->main.post{memoryItems=items;memoryStatus=if(ok)"${items.size} saved interactions · cloud synced" else "Could not load cloud memory."}}}},modifier=Modifier.fillMaxWidth()){Text("MANAGE CLOUD MEMORY")}

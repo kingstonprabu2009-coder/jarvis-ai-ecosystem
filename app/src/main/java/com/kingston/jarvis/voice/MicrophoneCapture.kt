@@ -2,6 +2,7 @@ package com.kingston.jarvis.voice
 
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.os.SystemClock
 import android.media.MediaRecorder
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -34,8 +35,11 @@ class MicrophoneCapture {
                 try {
                     recorder.startRecording()
                     check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone capture did not enter RECORDING state" }
-                    val deadline = System.currentTimeMillis() + durationMs
-                    while (System.currentTimeMillis() < deadline && requestId == generation.get()) {
+                    val startedAt = SystemClock.elapsedRealtime()
+                    val deadline = startedAt + durationMs
+                    var speechDetected = false
+                    var silenceStartedAt = 0L
+                    while (SystemClock.elapsedRealtime() < deadline && requestId == generation.get()) {
                         val count = recorder.read(buffer, 0, buffer.size)
                         if (requestId != generation.get()) throw CancellationException("Microphone capture stopped")
                         if (count < 0) error("Microphone read failed: AudioRecord error $count")
@@ -52,6 +56,15 @@ class MicrophoneCapture {
                             }
                             val level = if (samples == 0) 0f else (sqrt(energy / samples) * 3.2).toFloat().coerceIn(0f, 1f)
                             onAmplitude(level)
+                            val current = SystemClock.elapsedRealtime()
+                            val elapsed = current - startedAt
+                            if (level >= 0.02f) {
+                                speechDetected = true
+                                silenceStartedAt = 0L
+                            } else if (speechDetected && elapsed >= 900L) {
+                                if (silenceStartedAt == 0L) silenceStartedAt = current
+                                if (current - silenceStartedAt >= 700L) break
+                            }
                         }
                     }
                 } finally {

@@ -58,10 +58,10 @@ class CloudBrainClient(context: Context) {
         executor.execute { try {
             if(!voiceRequestCurrent(epoch)) return@execute
             if(token().isBlank()) throw IllegalStateException("Sign in to the cloud brain in Settings first.")
-            val r=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt),true,epoch)
+            val r=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt).put("voice_mode",true),true,epoch)
             if(!voiceRequestCurrent(epoch)) return@execute
             val status=r.optString("status")
-            if(status!="ok")throw IllegalStateException(r.optString("answer",r.optString("error","Cloud did not generate a reply")))
+            if(status!="ok")throw IllegalStateException(r.optString("limit_message").ifBlank{r.optString("answer",r.optString("error","Cloud did not generate a reply"))})
             val answer=r.optString("answer")
             if(answer.isBlank())throw IllegalStateException("Cloud returned an empty response; no answer shown.")
             val route=r.optJSONObject("route")
@@ -80,7 +80,7 @@ class CloudBrainClient(context: Context) {
             c.outputStream.use{it.write(audio)}
             val code=c.responseCode;val stream=if(code in 200..299)c.inputStream else c.errorStream
             val obj=JSONObject(stream?.bufferedReader()?.use{it.readText()}?:"{}")
-            if(code !in 200..299)throw IllegalStateException(obj.optString("error","STT request failed ($code)")+" "+obj.optString("detail",""))
+            if(code !in 200..299)throw IllegalStateException(obj.optString("limit_message").ifBlank{obj.optString("error","STT request failed ($code)")}+" "+obj.optString("detail",""))
             return obj
         } finally {
             synchronized(voiceLock){if(activeVoiceConnection===c)activeVoiceConnection=null}
@@ -123,12 +123,21 @@ class CloudBrainClient(context: Context) {
     fun deleteMemory(id:Int,callback:(Boolean)->Unit){
         executor.execute { try { request("/v1/memory/$id","DELETE",null,true);callback(true) } catch(_:Exception){callback(false)} }
     }
+    fun loadNeuronUsage(callback:(Boolean,String)->Unit){
+        executor.execute { try {
+            val r=request("/v1/usage","GET",null,true)
+            val userUsed=r.optInt("used_neurons",0);val accountUsed=r.optInt("account_used_neurons",userUsed)
+            val limit=r.optInt("daily_limit",10000);val audio="%.1f".format(java.util.Locale.US,r.optDouble("audio_seconds",0.0))
+            val summary="User $userUsed/$limit Neurons · account $accountUsed/$limit · ${audio}s audio · ${r.optInt("input_tokens")} in / ${r.optInt("output_tokens")} out tokens · ${r.optInt("estimated_token_requests")} estimated calls · resets 00:00 UTC"
+            callback(true,summary)
+        }catch(e:Exception){callback(false,e.message?:"Usage unavailable")} }
+    }
     fun ask(prompt:String,callback:(Boolean,String,String,JSONObject?)->Unit){
         executor.execute { try {
             if(token().isBlank())throw IllegalStateException("Sign in to the cloud brain in Settings first.")
             val r=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt),true)
             val status=r.optString("status")
-            if(status!="ok")throw IllegalStateException(r.optString("answer",r.optString("error","Cloud did not generate a reply")))
+            if(status!="ok")throw IllegalStateException(r.optString("limit_message").ifBlank{r.optString("answer",r.optString("error","Cloud did not generate a reply"))})
             val answer=r.optString("answer")
             if(answer.isBlank())throw IllegalStateException("Cloud returned an empty response; no answer shown.")
             val route=r.optJSONObject("route")
@@ -167,7 +176,7 @@ class CloudBrainClient(context: Context) {
             val stream=if(code in 200..299)c.inputStream else c.errorStream
             val text=stream?.bufferedReader()?.use{it.readText()}?: "{}"
             val obj=JSONObject(text)
-            if(code !in 200..299)throw IllegalStateException(obj.optString("error",obj.optString("answer","Cloud request failed ($code)")))
+            if(code !in 200..299)throw IllegalStateException(obj.optString("limit_message").ifBlank{obj.optString("error",obj.optString("answer","Cloud request failed ($code)"))})
             return obj
         }finally{
             if(voiceEpoch!=null)synchronized(voiceLock){if(activeVoiceConnection===c)activeVoiceConnection=null}

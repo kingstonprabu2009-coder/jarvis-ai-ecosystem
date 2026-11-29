@@ -154,7 +154,7 @@ jobs:
   android-emulator-tests:
     needs: [android-build]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -273,7 +273,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
-          emulator-boot-timeout: 300
+          emulator-boot-timeout: 600
           disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 2048
           pre-emulator-launch-script: |
@@ -320,6 +320,7 @@ jobs:
             emulator-screenshot.png
             emulator-chat-screenshots/*.png
             emulator-chat-screenshots/*.wav
+            emulator-chat-screenshots/*.txt
             ${{ runner.temp }}/jarvis-ci-cleanup.txt
           if-no-files-found: warn
           retention-days: 30

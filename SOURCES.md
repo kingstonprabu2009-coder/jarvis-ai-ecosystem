@@ -73,3 +73,12 @@ The daily collector now targets `community-datasets/offenseval_dravidian` / `tam
 | Voice provenance | [AI4Bharat Rasa dataset](https://huggingface.co/datasets/ai4bharat/Rasa), [INTERSPEECH 2024 paper](https://arxiv.org/abs/2407.14056) | Dataset/model card attribution terms apply; raw dataset is not bundled | Credit: tinisoft, “Piper Tamil — Rasa Male (medium),” trained on the male speaker of AI4Bharat Rasa. Citation: Praveen Srinivasa Varadhan, Ashwin Sankar, Giri Raju, and Mitesh M. Khapra, “Rasa: Building Expressive Speech Synthesis Systems for Indian Languages in Low-resource Settings,” Proc. INTERSPEECH 2024. |
 
 The Android VOICE screen identifies the model and its license. No Android system TTS, Google TTS, or other voice fallback is selected. The CI emulator test synthesizes a WAV using the same bundled model and sherpa-onnx runtime; a sample WAV and synthesis metrics are uploaded as CI proof. Device playback latency and POCO M3 performance still require device measurement.
+
+
+## Cloudflare Workers AI Neuron accounting rates (2026-11-29)
+
+- [Cloudflare Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/): Whisper large-v3-turbo is billed by audio minute; the Worker parses the WAV `data` chunk and uses 46.63 Neurons per audio minute.
+- GLM-4.7-Flash: 5,500 input / 36,400 output Neurons per million tokens.
+- Gemma 4 26B: 9,091 input / 27,273 output Neurons per million tokens.
+- Gemma SEA-LION v4 27B: 31,876 input / 50,488 output Neurons per million tokens.
+- D1 stores per-user and account-wide UTC-day totals in one shared pool, with atomic reservations before inference and settlement from provider token usage where available. When a provider omits token counts, the response marks the fallback as estimated and increments `estimated_token_requests`. Both caps reset at 00:00 UTC.

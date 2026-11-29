@@ -72,21 +72,50 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Diagnostics").performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun backgroundingStopsTheLiveSession() {
+        compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
+        compose.onNodeWithText("START").performClick()
+        compose.onNodeWithText("STOP").assertIsEnabled()
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("STOP").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("STOP").assertIsNotEnabled()
+        compose.onNodeWithText("START").assertIsEnabled()
+    }
+
     @Test fun orbRendersEveryShapeAndVoiceState() {
         compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         val orb = requireNotNull(compose.activity.debugOrbView) { "Live orb view was not created" }
+        val frameSamples = mutableListOf<Float>()
+        val fpsSamples = mutableListOf<Int>()
+        fun collectFrames() {
+            repeat(20) {
+                Thread.sleep(40)
+                val ms = compose.activity.debugOrbFrameMs
+                val fps = compose.activity.debugOrbFps
+                if (ms > 0f) frameSamples += ms
+                if (fps > 0) fpsSamples += fps
+            }
+        }
         val shapeNames = listOf("sphere", "cube", "wave", "double-helix", "torus")
         shapeNames.forEachIndexed { index, name ->
             compose.runOnIdle { orb.setMode(0); orb.setShapeIndex(index) }
-            Thread.sleep(450)
+            collectFrames()
             saveChatScreenshot("orb-shape-$name.png")
         }
         val stateNames = listOf("idle", "listening", "thinking", "speaking", "working", "error")
         stateNames.forEachIndexed { index, name ->
             compose.runOnIdle { orb.setShapeIndex(0); orb.setMode(index) }
-            Thread.sleep(450)
+            collectFrames()
             saveChatScreenshot("orb-state-$name.png")
         }
+        check(frameSamples.size >= 100) { "Orb frame timing samples missing: ${frameSamples.size}" }
+        val sortedFrames = frameSamples.sorted()
+        val medianFrameMs = sortedFrames[sortedFrames.size / 2]
+        val p95FrameMs = sortedFrames[(kotlin.math.ceil(sortedFrames.size * 0.95).toInt() - 1).coerceAtLeast(0)]
+        val medianFps = if (fpsSamples.isEmpty()) 0 else fpsSamples.sorted()[fpsSamples.size / 2]
+        val frameReport = File(requireNotNull(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir("ci-proof")), "orb-frame-benchmark.txt")
+        frameReport.writeText("frames=${frameSamples.size}\nmedian_frame_ms=$medianFrameMs\np95_frame_ms=$p95FrameMs\nmedian_fps=$medianFps\nstates=6\nshapes=5\n")
         compose.runOnIdle { orb.setMode(0); orb.clearShapeOverride(); orb.setVoiceAmplitude(0f) }
     }
 
@@ -97,11 +126,22 @@ class JarvisUiSmokeTest {
         val sample = File(outputDir, "piper-rasa-male-sample.wav")
         val voice = PiperRasaTamilTts(context)
         try {
-            val metrics = voice.synthesizeWavBlocking("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை.", sample)
+            val phrase = "வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை."
+            val firstAudioLatencies = mutableListOf<Long>()
+            repeat(20) { firstAudioLatencies += voice.benchmarkFirstAudioMs(phrase) }
+            val warm = firstAudioLatencies.drop(1).sorted()
+            val median = (warm[9] + warm[10]) / 2
+            val p95 = warm[18]
+            val sample = File(outputDir, "piper-rasa-male-sample.wav")
+            val metrics = voice.synthesizeWavBlocking(phrase, sample)
+            val report = File(outputDir, "piper-rasa-benchmark.txt")
+            report.writeText("runs=20\nfirst_audio_cold_ms=${firstAudioLatencies.first()}\nfirst_audio_warm_runs=19\nfirst_audio_warm_median_ms=$median\nfirst_audio_warm_p95_ms=$p95\nfirst_audio_target_ms=2000\np95_under_target=${p95 < 2000L}\nfull_synthesis_ms=${metrics.synthesisMs}\nsample_rate_hz=${metrics.sampleRate}\nsample_duration_seconds=${metrics.durationSeconds}\nvoice=Piper Rasa Male Medium\nengine=sherpa-onnx\n")
+            check(firstAudioLatencies.all { it > 0L }) { "First audio latency measurements were invalid" }
             check(sample.isFile && sample.length() > 10_000L) { "Piper Rasa WAV sample was not generated" }
             check(metrics.sampleRate == 22050) { "Expected 22050 Hz audio, got ${metrics.sampleRate}" }
             check(metrics.durationSeconds > 0.5f) { "Generated sample was unexpectedly short: ${metrics.durationSeconds}s" }
-            android.util.Log.i("JarvisPiperTtsTest", "Piper Rasa sample verified: ${metrics.sampleRate} Hz, ${metrics.durationSeconds}s, ${metrics.synthesisMs}ms")
+            check(report.isFile && report.length() > 40L) { "20-run TTS benchmark report missing" }
+            android.util.Log.i("JarvisPiperTtsTest", "Piper Rasa 20-run first-audio benchmark: cold=${firstAudioLatencies.first()}ms warm median=${median}ms warm p95=${p95}ms; full=${metrics.synthesisMs}ms")
         } finally {
             voice.release()
         }
