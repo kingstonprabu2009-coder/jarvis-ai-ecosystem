@@ -137,3 +137,9 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Actions run 46243242611: brain tests, Worker typecheck and Android signed APK build all passed. Cloudflare D1 database jarvis-brain-v2-20261129 was found/created, migration 0001_initial.sql applied successfully, both Worker secrets were uploaded successfully, and Worker jarvis-cloud-brain-v2-20261129 was published at https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev (version 98e5cfa2-b5f4-4204-a1df-99ec8d16790f).
 - The post-deploy health request returned HTTP 404 immediately after publishing (curl exit 22). This is not a token permission error. Health endpoint now also supports GET /, and deployment smoke checks wait for propagation and retry transient edge errors.
 - R2 remains unavailable until its account subscription activation; project storage endpoints return an explicit 503 in the interim.
+
+
+### Cloud model inference diagnostic
+- Actions run 46243416109: deployment succeeded and GET /health returned HTTP 200 with provider Cloudflare Workers AI and model @cf/zai-org/glm-4.7-flash. The authenticated /internal/smoke-test then returned HTTP 503 after the Worker caught an inference exception. This is not a Cloudflare token-permission failure; the Worker is deployed and health is healthy, but model inference has not been proven.
+- Added a bounded, redacted upstream error field to the smoke-test response and changed the CI smoke step to print the real JSON response and HTTP status before failing. No bearer token or secret is included in the output.
+- Cloudflare's current model documentation lists GLM-4.7-Flash as a supported hosted multilingual reasoning/function-calling model. The Workers AI Free plan allocation is 10,000 Neurons/day; exceeding that allowance causes requests to fail. See official Cloudflare model and pricing docs.

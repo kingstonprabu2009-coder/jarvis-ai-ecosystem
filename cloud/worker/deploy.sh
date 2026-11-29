@@ -27,5 +27,7 @@ echo "JARVIS_CLOUD_BRAIN_URL=$WORKER_URL" >> "$GITHUB_STEP_SUMMARY"
 sleep 5
 curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$WORKER_URL/health"
 echo
-curl --fail --silent --show-error --retry 3 --retry-all-errors --retry-delay 2 -X POST "$WORKER_URL/internal/smoke-test" -H "content-type: application/json" -H "x-jarvis-ingest-token: $JARVIS_INGEST_TOKEN" --data '{}'
-echo
+SMOKE_RESPONSE="$(curl --silent --show-error --retry 2 --retry-all-errors --retry-delay 2 -X POST "$WORKER_URL/internal/smoke-test" -H "content-type: application/json" -H "x-jarvis-ingest-token: $JARVIS_INGEST_TOKEN" --data '{}' -w '\nHTTP_STATUS=%{http_code}')"
+printf '%s\n' "$SMOKE_RESPONSE"
+SMOKE_STATUS="$(printf '%s\n' "$SMOKE_RESPONSE" | tail -1 | cut -d= -f2)"
+case "$SMOKE_STATUS" in 2*) ;; *) echo "Cloud model smoke test failed with HTTP $SMOKE_STATUS"; exit 22 ;; esac

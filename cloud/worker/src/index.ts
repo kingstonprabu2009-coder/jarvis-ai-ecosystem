@@ -32,7 +32,7 @@ async function route(req:Request,env:Env):Promise<Response>{
    const answer=String(out?.response||out?.choices?.[0]?.message?.content||"").trim();
    if(!answer)throw new Error("empty_model_response");
    return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},self_check:{success:true,check:"non-empty model response"}});
-  }catch(e:any){return json({status:"cloud_error",error_code:"MODEL_SMOKE_TEST_FAILED",message:"Worker deployed but model inference failed; no reply was generated.",model},503);}
+  }catch(e:any){const detail=String(e?.message||e).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)[=: ]+[^\s,;]+/gi,"$1=[redacted]").slice(0,300);return json({status:"cloud_error",error_code:"MODEL_SMOKE_TEST_FAILED",message:"Worker deployed but model inference failed; no reply was generated.",model,upstream_error:detail},503);}
  }
  if(path==="/v1/auth/register"&&method==="POST"){
   const x=await body<{email:string,name:string,password:string,invite_code:string}>(req);
