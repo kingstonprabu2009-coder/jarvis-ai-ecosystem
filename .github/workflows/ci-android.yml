@@ -208,13 +208,19 @@ jobs:
           echo "Temporary CI invite created; credential values suppressed."
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
+          api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_2
           emulator-boot-timeout: 300
           disable-linux-hw-accel: false
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 2048 -verbose -show-kernel
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 2048
+          pre-emulator-launch-script: |
+            set -e
+            adb kill-server || true
+            adb start-server
+            adb version
+            adb devices -l
           script: |
             set -euo pipefail
             mkdir -p emulator-chat-screenshots
