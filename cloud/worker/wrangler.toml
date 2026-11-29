@@ -15,3 +15,5 @@ database_id = "CREATE_WITH_WRANGLER_AND_REPLACE"
 JARVIS_MODEL = "@cf/zai-org/glm-4.7-flash"
 JARVIS_MAX_OUTPUT_TOKENS = "1200"
 JARVIS_R2_ENABLED = "false"
+
+JARVIS_OWNER_EMAIL = "kingstonprabu2009@gmail.com"

@@ -27,7 +27,13 @@ function normalizeAnswer(prompt:string,raw:any){
  }
  return answer;
 }
-async function init(env:Env){if(!env.JARVIS_BOOTSTRAP_INVITE)return;const h=await sha(env.JARVIS_BOOTSTRAP_INVITE);await env.DB.prepare("INSERT OR IGNORE INTO invites(code_hash,role,uses_left,expires_at) VALUES(?,?,1,?)").bind(h,"owner",now()+31536000).run();}
+async function init(env:Env){
+ const owner=await env.DB.prepare("SELECT id FROM users WHERE role='owner' LIMIT 1").first<{id:string}>();
+ if(!env.JARVIS_BOOTSTRAP_INVITE)return;
+ const h=await sha(env.JARVIS_BOOTSTRAP_INVITE);
+ if(owner){await env.DB.prepare("UPDATE invites SET revoked=1,uses_left=0 WHERE code_hash=?").bind(h).run();return;}
+ await env.DB.prepare("INSERT OR IGNORE INTO invites(code_hash,role,uses_left,expires_at) VALUES(?,?,1,?)").bind(h,"owner",now()+31536000).run();
+}
 async function route(req:Request,env:Env):Promise<Response>{
  const u=new URL(req.url),path=u.pathname,method=req.method;
  if(method==="OPTIONS")return new Response(null,{status:204,headers:{"access-control-allow-origin":env.JARVIS_ALLOWED_ORIGIN||"*","access-control-allow-methods":"GET,POST,PUT,DELETE,OPTIONS","access-control-allow-headers":"authorization,content-type,x-jarvis-ingest-token"}});
@@ -69,14 +75,39 @@ async function route(req:Request,env:Env):Promise<Response>{
  }
  if(path==="/v1/auth/register"&&method==="POST"){
   const x=await body<{email:string,name:string,password:string,invite_code:string}>(req);
-  if(!x.email||!x.name||!x.password||x.password.length<10||!x.invite_code)return json({error:"Email, name, invite code and password (10+ characters) required"},400);
-  const codeHash=await sha(x.invite_code),invite=await env.DB.prepare("SELECT role,uses_left,expires_at,revoked FROM invites WHERE code_hash=?").bind(codeHash).first<any>();
-  if(!invite||invite.revoked||invite.uses_left<1||invite.expires_at<now())return json({error:"Invite code invalid or expired"},403);
+  const email=(x.email||"").trim().toLowerCase(),name=(x.name||"").trim(),password=x.password||"",inviteCode=x.invite_code||"";
+  if(!email||!name||!password||password.length<10||!inviteCode)return json({error:"Email, name, invite code and password (10+ characters) required"},400);
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return json({error:"Enter a valid email address"},400);
+  const bootstrapHash=env.JARVIS_BOOTSTRAP_INVITE?await sha(env.JARVIS_BOOTSTRAP_INVITE):"",providedHash=await sha(inviteCode),isBootstrap=!!bootstrapHash&&providedHash===bootstrapHash;
+  let role="user",inviteHash=providedHash;
+  if(isBootstrap){
+   const owner=await env.DB.prepare("SELECT id FROM users WHERE role='owner' LIMIT 1").first<{id:string}>();
+   if(owner){await env.DB.prepare("UPDATE invites SET revoked=1,uses_left=0 WHERE code_hash=?").bind(bootstrapHash).run();return json({error:"Owner account already exists. The bootstrap invite is disabled."},403);}
+   if(email!==(env.JARVIS_OWNER_EMAIL||"kingstonprabu2009@gmail.com").trim().toLowerCase())return json({error:"This bootstrap invite is reserved for the owner email."},403);
+   role="owner";inviteHash=bootstrapHash;
+  }else{
+   const invite=await env.DB.prepare("SELECT role,uses_left,expires_at,revoked FROM invites WHERE code_hash=?").bind(providedHash).first<any>();
+   if(!invite||invite.revoked||invite.uses_left<1||invite.expires_at<now())return json({error:"Invite code is wrong or expired."},403);
+   if(invite.role==="owner")return json({error:"Owner accounts can only be created with the one-time bootstrap invite."},403);
+   role=invite.role;
+  }
   const count=await env.DB.prepare("SELECT COUNT(*) n FROM users").first<{n:number}>();if((count?.n||0)>=11)return json({error:"JARVIS account limit reached"},403);
-  const email=x.email.trim().toLowerCase(),id=crypto.randomUUID(),salt=token(),hash=await passwordHash(x.password,salt);
-  try{await env.DB.batch([env.DB.prepare("INSERT INTO users(id,email,name,password_salt,password_hash,role,created_at) VALUES(?,?,?,?,?,?,?)").bind(id,email,x.name.trim(),salt,hash,invite.role,now()),env.DB.prepare("UPDATE invites SET uses_left=uses_left-1 WHERE code_hash=? AND uses_left>0").bind(codeHash)]);}catch{return json({error:"Account could not be created; email may already exist"},409);}
-  const session=token();await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)").bind(await sha(session),id,now()+2592000,now()).run();
-  return json({user_id:id,access_token:session,token_type:"Bearer",expires_in:2592000,role:invite.role});
+  const existing=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first();if(existing)return json({error:"An account with this email already exists."},409);
+  const id=crypto.randomUUID(),salt=token(),hash=await passwordHash(password,salt);
+  try{
+   const created=await env.DB.prepare("INSERT INTO users(id,email,name,password_salt,password_hash,role,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM invites WHERE code_hash=? AND uses_left>0 AND revoked=0 AND expires_at>=?) AND NOT EXISTS (SELECT 1 FROM users WHERE role='owner' AND ?='owner')").bind(id,email,name,salt,hash,role,now(),inviteHash,now(),role).run();
+   if(!created.meta.changes)return json({error:role==="owner"?"Owner bootstrap invite was already used or is disabled.":"Invite code is wrong or expired."},403);
+   await env.DB.prepare("UPDATE invites SET uses_left=MAX(0,uses_left-1),revoked=CASE WHEN ?='owner' THEN 1 ELSE revoked END WHERE code_hash=? AND uses_left>0").bind(role,inviteHash).run();
+  }catch(e:any){
+   const message=String(e?.message||e),code=String(e?.code||"");
+   console.error("[auth.register] database operation failed",{code,message:message.slice(0,180)});
+   if(/unique constraint/i.test(message))return json({error:"An account with this email already exists."},409);
+   return json({error:"Registration database operation failed. Please retry; support diagnostics are recorded without credentials."},503);
+  }
+  const session=token();
+  try{await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)").bind(await sha(session),id,now()+2592000,now()).run();}
+  catch(e:any){console.error("[auth.register] session creation failed",{message:String(e?.message||e).slice(0,180)});await env.DB.prepare("DELETE FROM users WHERE id=?").bind(id).run();return json({error:"Account was not activated because session creation failed. Please retry."},503);}
+  return json({user_id:id,access_token:session,token_type:"Bearer",expires_in:2592000,role});
  }
  if(path==="/v1/auth/login"&&method==="POST"){
   const x=await body<{email:string,password:string}>(req),row=await env.DB.prepare("SELECT id,password_salt,password_hash,role FROM users WHERE email=?").bind((x.email||"").toLowerCase()).first<any>();
@@ -159,4 +190,4 @@ async function route(req:Request,env:Env):Promise<Response>{
  if(path==="/v1/actions"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT action,outcome,created_at FROM actions WHERE user_id=? ORDER BY created_at DESC LIMIT 100").bind(uid).all();return json({items:rows.results||[]});}
  return json({error:"Not found"},404);
 }
-export default {async fetch(req:Request,env:Env){try{await init(env);const response=await route(req,env);const headers=new Headers(response.headers);headers.set("access-control-allow-origin",env.JARVIS_ALLOWED_ORIGIN||"*");headers.set("vary","Origin");return new Response(response.body,{status:response.status,headers});}catch(e:any){const msg=String(e?.message||e);return json({error:msg==="AUTH_REQUIRED"?"Login required":msg==="SESSION_EXPIRED"?"Session expired":msg==="ADMIN_REQUIRED"?"Admin authorization required":"Cloud brain internal error"},msg==="AUTH_REQUIRED"||msg==="SESSION_EXPIRED"?401:msg==="ADMIN_REQUIRED"?403:500);}}};
+export default {async fetch(req:Request,env:Env){try{await init(env);const response=await route(req,env);const headers=new Headers(response.headers);headers.set("access-control-allow-origin",env.JARVIS_ALLOWED_ORIGIN||"*");headers.set("vary","Origin");return new Response(response.body,{status:response.status,headers});}catch(e:any){const msg=String(e?.message||e),path=new URL(req.url).pathname;console.error("[worker.request] failed",{path,code:String(e?.code||""),message:msg.slice(0,220)});if(msg==="AUTH_REQUIRED")return json({error:"Login required"},401);if(msg==="SESSION_EXPIRED")return json({error:"Session expired"},401);if(msg==="ADMIN_REQUIRED")return json({error:"Admin authorization required"},403);if(/no such table|no such column/i.test(msg))return json({error:"Cloud database schema is not ready. Apply the JARVIS D1 migrations and retry."},503);if(path==="/v1/auth/register")return json({error:"Registration service temporarily unavailable. Please retry shortly."},503);return json({error:"Cloud brain temporarily unavailable. Please retry."},503);}}};

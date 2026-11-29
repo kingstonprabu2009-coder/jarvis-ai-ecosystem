@@ -15,9 +15,16 @@ test -n "$DB_ID" || { echo "Could not obtain the JARVIS D1 database UUID from Wr
 # R2 is not activated on this Cloudflare account yet. Deploy the brain without the optional project-storage binding.
 sed "s/CREATE_WITH_WRANGLER_AND_REPLACE/$DB_ID/" wrangler.toml > wrangler.ci.toml
 npx wrangler d1 migrations apply jarvis-brain-v2-20261129 --remote --config wrangler.ci.toml
+npx wrangler d1 migrations list jarvis-brain-v2-20261129 --remote --config wrangler.ci.toml
+npx wrangler d1 execute jarvis-brain-v2-20261129 --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('users','invites','sessions','memories','knowledge','actions') ORDER BY name;" --config wrangler.ci.toml
 printf '%s' "$JARVIS_BOOTSTRAP_INVITE" | npx wrangler secret put JARVIS_BOOTSTRAP_INVITE --config wrangler.ci.toml
 [ -n "$JARVIS_INGEST_TOKEN" ] || { echo "Missing JARVIS_INGEST_TOKEN"; exit 2; }
 printf '%s' "$JARVIS_INGEST_TOKEN" | npx wrangler secret put JARVIS_INGEST_TOKEN --config wrangler.ci.toml
+SECRET_NAMES="$(npx wrangler secret list --config wrangler.ci.toml)"
+for required in JARVIS_BOOTSTRAP_INVITE JARVIS_INGEST_TOKEN; do
+  printf '%s' "$SECRET_NAMES" | grep -q "$required" || { echo "Missing required Worker secret: $required"; exit 4; }
+  echo "Worker secret configured: $required (value hidden)"
+done
 npx wrangler deploy --config wrangler.ci.toml | tee /tmp/jarvis-deploy-output.txt
 WORKER_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' /tmp/jarvis-deploy-output.txt | tail -1)"
 [ -n "$WORKER_URL" ] || { echo "Worker deployed but Wrangler did not report a workers.dev URL"; exit 3; }
