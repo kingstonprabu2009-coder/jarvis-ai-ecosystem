@@ -1,5 +1,5 @@
 export interface Env {
-  DB: D1Database; AI: Ai; PROJECTS?: R2Bucket; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string;
+  DB: D1Database; AI: Ai; PROJECTS?: R2Bucket; JARVIS_R2_ENABLED?: string; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string;
   JARVIS_BOOTSTRAP_INVITE?: string; JARVIS_OWNER_EMAIL?: string; JARVIS_ALLOWED_ORIGIN?: string; JARVIS_INGEST_TOKEN?: string;
 }
 const MODEL_DEFAULT = "@cf/zai-org/glm-4.7-flash";
@@ -28,9 +28,10 @@ async function route(req:Request,env:Env):Promise<Response>{
   if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Smoke-test authorization failed"},401);
   const model=env.JARVIS_MODEL||MODEL_DEFAULT;
   try{
-   const out:any=await env.AI.run(model,{messages:[{role:"system",content:"You are JARVIS. Answer with one short sentence and do not claim to perform external actions."},{role:"user",content:"For this deployment smoke test, reply exactly: JARVIS cloud brain online."}],max_tokens:48,temperature:0});
-   const answer=String(out?.response||out?.choices?.[0]?.message?.content||"").trim();
-   if(!answer)throw new Error("empty_model_response");
+   const out:any=await env.AI.run(model,{messages:[{role:"system",content:"You are JARVIS. Answer with one short sentence and do not claim to perform external actions."},{role:"user",content:"For this deployment smoke test, reply exactly: JARVIS cloud brain online."}],max_tokens:256,temperature:0,reasoning_effort:"low"});
+   const raw=out?.response??out?.choices?.[0]?.message?.content??out?.result?.response??out?.output_text??"";
+   const answer=(typeof raw==="string"?raw:Array.isArray(raw)?raw.map((v:any)=>typeof v==="string"?v:v?.text||"").join(""):String(raw?.text||"")).trim();
+   if(!answer)throw new Error("empty_model_response; output_keys="+Object.keys(out||{}).join(",")+"; choice_keys="+Object.keys(out?.choices?.[0]||{}).join(",")+"; message_keys="+Object.keys(out?.choices?.[0]?.message||{}).join(",")+"; finish_reason="+String(out?.choices?.[0]?.finish_reason||"unknown"));
    return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},self_check:{success:true,check:"non-empty model response"}});
   }catch(e:any){const detail=String(e?.message||e).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)[=: ]+[^\s,;]+/gi,"$1=[redacted]").slice(0,300);return json({status:"cloud_error",error_code:"MODEL_SMOKE_TEST_FAILED",message:"Worker deployed but model inference failed; no reply was generated.",model,upstream_error:detail},503);}
  }
@@ -91,12 +92,12 @@ async function route(req:Request,env:Env):Promise<Response>{
  }
  if(path==="/v1/admin/users"&&method==="GET"){const uid=await userId(req,env);await requireAdmin(uid,env);const rows=await env.DB.prepare("SELECT id,email,name,role,created_at FROM users ORDER BY created_at LIMIT 11").all();return json({users:rows.results||[],limit:11});}
  if(path==="/v1/projects"&&method==="GET"){
-  if(!env.PROJECTS)return json({error:"Project storage is not activated on this Cloudflare account yet"},503);
+  if(env.JARVIS_R2_ENABLED!=="true"||!env.PROJECTS)return json({error:"Project storage is disabled (R2 feature flag is off)"},503);
   const uid=await userId(req,env),objects=await env.PROJECTS.list({prefix:uid+"/",limit:500});
   return json({items:objects.objects.map(o=>({id:o.key.slice(uid.length+1),size:o.size,uploaded:o.uploaded.toISOString()}))});
  }
  if(path.startsWith("/v1/projects/")){
-  if(!env.PROJECTS)return json({error:"Project storage is not activated on this Cloudflare account yet"},503);
+  if(env.JARVIS_R2_ENABLED!=="true"||!env.PROJECTS)return json({error:"Project storage is disabled (R2 feature flag is off)"},503);
   const uid=await userId(req,env),id=decodeURIComponent(path.slice("/v1/projects/".length));
   if(!/^[a-zA-Z0-9._-]{1,120}$/.test(id))return json({error:"Invalid project id"},400);
   const key=uid+"/"+id;
