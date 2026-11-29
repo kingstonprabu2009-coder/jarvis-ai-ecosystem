@@ -91,6 +91,10 @@ async function route(req:Request,env:Env):Promise<Response>{
    const results=[registered,signed,wrong,signedOut,badInvite].map(x=>({test:x.label,http_status:x.status,error:x.error}));
    const passed=registered.status===200&&signed.status===200&&wrong.status===401&&signedOut.status===200&&badInvite.status===403;
    return json({status:passed?"passed":"failed",results,temp_account_created:!!testUserId,cleanup:"completed"},passed?200:500);
+  }catch(e:any){
+   const detail=String(e?.message||e).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)[=: ]+[^\s,;]+/gi,"$1=[redacted]").slice(0,180);
+   console.error("[auth.self-test] failed",{message:detail});
+   return json({status:"failed",error:detail||"Unknown auth test error",temp_account_created:!!testUserId},503);
   }finally{
    if(testUserId){await env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(testUserId).run();await env.DB.prepare("DELETE FROM users WHERE id=?").bind(testUserId).run();}
    await env.DB.prepare("DELETE FROM invites WHERE code_hash=?").bind(inviteHash).run();
