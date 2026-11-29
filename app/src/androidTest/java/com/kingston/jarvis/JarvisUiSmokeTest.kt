@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import java.io.File
 import java.io.FileOutputStream
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -11,6 +12,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.rule.GrantPermissionRule
+import android.Manifest
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Before
 import org.junit.Rule
@@ -27,7 +30,10 @@ class JarvisUiSmokeTest {
         bitmap.recycle()
     }
 
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val microphonePermission: GrantPermissionRule =
+        GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO)
+
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
     @Before fun enableIsolatedSmokeSession() {
         // The first UI smoke test only needs a local authenticated shell; no network call is made.
@@ -43,12 +49,18 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("LIVE VOICE SESSION").assertIsDisplayed()
         compose.onNodeWithText("CHAT").assertIsDisplayed()
         compose.onNodeWithText("VOICE").assertIsDisplayed()
+        compose.onNodeWithText("LIVE VOICE PIPELINE · REAL DEVICE STATES").assertIsDisplayed()
+        compose.onNodeWithText("MIC: Permission granted · waiting for capture").assertIsDisplayed()
+        compose.onNodeWithText("ALLOW MICROPHONE & START").assertDoesNotExist()
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("SETTINGS").assertIsDisplayed()
         compose.onNodeWithText("Account").assertIsDisplayed()
         compose.onNodeWithText("API Options").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("About").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("versionCode 2", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("VOICE").performClick()
+        compose.onNodeWithText("SELECT AN INSTALLED ENGINE").assertIsDisplayed()
+        compose.onNodeWithText("VOICE OUTPUT PROVIDER").assertIsDisplayed()
     }
 
     @Test fun temporaryInviteAccountLogsInAndGetsRealCloudReply() {

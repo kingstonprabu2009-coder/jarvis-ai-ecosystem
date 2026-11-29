@@ -18,11 +18,63 @@ class CloudBrainClient(context: Context) {
     fun logout(){prefs.edit().remove("token").apply()}
     fun check(callback:(Boolean,String)->Unit){
         executor.execute { try {
-            val result=request("/health","GET",null,false)
-            val ok=result.optString("status")=="ok"
-            val model=result.optString("model","Cloud model unavailable")
-            callback(ok,if(ok)"CLOUD CONNECTED · $model" else "CLOUD ERROR")
-        } catch(e:Exception){callback(false,"OFFLINE · "+(e.message?: "Connection failed"))} }
+            val health=request("/health","GET",null,false)
+            if(health.optString("status")!="ok") throw IllegalStateException("Health endpoint did not return status=ok")
+            val model=health.optString("model","Cloud model unavailable")
+            if(token().isBlank()) callback(false,"HEALTH OK · SESSION SIGNED OUT · model=$model")
+            else try {
+                request("/v1/memory","GET",null,true)
+                callback(true,"HEALTH OK · SESSION VALID · model=$model")
+            } catch(e:Exception) {
+                callback(false,"HEALTH OK · SESSION INVALID · ${e.message?:"token rejected"} · model=$model")
+            }
+        } catch(e:Exception){callback(false,"HEALTH FAILED · "+(e.message?: "Connection failed"))} }
+    }
+    fun transcribeAudio(wav:ByteArray,callback:(Boolean,String,String)->Unit){
+        executor.execute { try {
+            if(token().isBlank()) throw IllegalStateException("Cloud session token is missing")
+            val result=requestAudio("/v1/voice/stt",wav)
+            val transcript=result.optString("transcript").trim()
+            if(result.optString("status")!="ok"||transcript.isBlank())throw IllegalStateException(result.optString("error","STT returned no transcript")+" "+result.optString("detail",""))
+            callback(true,transcript,"Whisper Tamil · ${result.optLong("latency_ms",-1)} ms")
+        } catch(e:Exception){callback(false,"",e.message?:"Tamil STT request failed")} }
+    }
+    fun synthesizeSpeech(text:String,voiceId:String,callback:(Boolean,ByteArray?,String)->Unit){
+        executor.execute { try {
+            if(token().isBlank())throw IllegalStateException("Cloud session token is missing")
+            val c=(URL(endpoint()+"/v1/voice/tts").openConnection() as HttpURLConnection)
+            val bytes=try {
+                c.requestMethod="POST";c.connectTimeout=9000;c.readTimeout=60000;c.doOutput=true;c.useCaches=false
+                c.setRequestProperty("Accept","audio/mpeg");c.setRequestProperty("Content-Type","application/json; charset=utf-8")
+                c.setRequestProperty("Authorization","Bearer ${token()}")
+                val payload=JSONObject().put("text",text.take(300)).put("voice_id",voiceId).put("model_id","eleven_multilingual_v2").toString().toByteArray(Charsets.UTF_8)
+                c.setFixedLengthStreamingMode(payload.size);c.outputStream.use{it.write(payload)}
+                val code=c.responseCode
+                if(code !in 200..299) {
+                    val error=JSONObject(c.errorStream?.bufferedReader()?.use{it.readText()}?:"{}")
+                    throw IllegalStateException(error.optString("error","ElevenLabs TTS failed ($code)")+" "+error.optString("detail",""))
+                }
+                val audio=c.inputStream.use{it.readBytes()}
+                check(audio.isNotEmpty()){"ElevenLabs returned an empty audio response"}
+                audio
+            } finally { c.disconnect() }
+            callback(true,bytes,"ElevenLabs multilingual-v2 · Tamil · ${bytes.size} audio bytes")
+        } catch(e:Exception){callback(false,null,e.message?:"ElevenLabs TTS request failed")} }
+    }
+
+    private fun requestAudio(path:String,audio:ByteArray):JSONObject{
+        val c=(URL(endpoint()+path).openConnection() as HttpURLConnection)
+        try {
+            c.requestMethod="POST";c.connectTimeout=9000;c.readTimeout=60000;c.doOutput=true;c.useCaches=false
+            c.setRequestProperty("Accept","application/json");c.setRequestProperty("Content-Type","audio/wav")
+            val t=token();if(t.isBlank())throw IllegalStateException("Cloud login required")
+            c.setRequestProperty("Authorization","Bearer $t");c.setFixedLengthStreamingMode(audio.size)
+            c.outputStream.use{it.write(audio)}
+            val code=c.responseCode;val stream=if(code in 200..299)c.inputStream else c.errorStream
+            val obj=JSONObject(stream?.bufferedReader()?.use{it.readText()}?:"{}")
+            if(code !in 200..299)throw IllegalStateException(obj.optString("error","STT request failed ($code)")+" "+obj.optString("detail",""))
+            return obj
+        } finally { c.disconnect() }
     }
     fun login(email:String,password:String,callback:(Boolean,String)->Unit){
         executor.execute { try {

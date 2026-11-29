@@ -59,6 +59,15 @@ class SelectableTtsEngine(private val context: Context) {
     }
 
     @Synchronized
+    fun speakTamil(text: String, callback: (String) -> Unit) {
+        val active = engine
+        if (!ready || active == null) { callback("TTS unavailable: selected engine is not ready."); return }
+        if (!languageAvailable) { callback("TTS unavailable: selected engine does not support Tamil (India)."); return }
+        val result = active.speak(text.take(500), TextToSpeech.QUEUE_FLUSH, null, "jarvis-live-reply")
+        callback(if (result == TextToSpeech.SUCCESS) "Speaking with selected engine: ${selectedPackage}" else "Selected engine rejected speech.")
+    }
+
+    @Synchronized
     fun release() {
         ready = false
         languageAvailable = false

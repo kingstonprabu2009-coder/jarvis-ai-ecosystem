@@ -1,12 +1,17 @@
 package com.kingston.jarvis
 
 import android.net.Uri
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.MediaPlayer
+import java.io.File
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
@@ -37,6 +42,7 @@ import com.kingston.jarvis.security.SafetyPolicy
 import com.kingston.jarvis.ui.OrbView
 import com.kingston.jarvis.voice.VoiceAvailability
 import com.kingston.jarvis.voice.SelectableTtsEngine
+import com.kingston.jarvis.voice.MicrophoneCapture
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -93,13 +99,14 @@ class MainActivity:ComponentActivity(){
     var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
     var selectedTtsEngine by remember{mutableStateOf(settingsPrefs.getString("tts_engine_package","")?:"")}
     var ttsEngineStatus by remember{mutableStateOf("No alternative engine selected. Kuyil remains unavailable until its own model is installed.")}
+    var voiceOutputProvider by remember{mutableStateOf(settingsPrefs.getString("voice_output_provider","Android TTS")?:"Android TTS")}
+    var elevenLabsVoiceId by remember{mutableStateOf(settingsPrefs.getString("elevenlabs_voice_id","")?:"")}
     var apiKeyDraft by remember{mutableStateOf("")}
     val cloud=remember{CloudBrainClient(context)}
     val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
     val ttsController=remember{SelectableTtsEngine(context)}
     val installedTtsEngines=remember{voice.installedTtsEngines()}
-    DisposableEffect(ttsController){onDispose{ttsController.release()}}
     var authenticated by remember{mutableStateOf(cloud.isLoggedIn())}
     var tab by remember{mutableStateOf(if(authenticated)"LIVE" else "LOGIN")}
     var mode by remember{mutableIntStateOf(0)}
@@ -113,6 +120,15 @@ class MainActivity:ComponentActivity(){
     var chatDraft by remember{mutableStateOf("")}
     var chatBusy by remember{mutableStateOf(false)}
     var liveTranscript by remember{mutableStateOf(emptyList<Pair<String,String>>())}
+    var micPermissionGranted by remember{mutableStateOf(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)}
+    var showMicExplanation by remember{mutableStateOf(false)}
+    var micStepStatus by remember{mutableStateOf(if(micPermissionGranted)"MIC: Permission granted · waiting for capture" else "MIC: Permission not granted")}
+    var sttStepStatus by remember{mutableStateOf("STT: Not started · Cloudflare Whisper Tamil selected")}
+    var brainStepStatus by remember{mutableStateOf("CLOUD BRAIN: Waiting for transcript")}
+    var ttsStepStatus by remember{mutableStateOf("TTS: No selected engine" )}
+    var audioOutputStatus by remember{mutableStateOf("AUDIO OUTPUT: Idle")}
+    val micCapture=remember{MicrophoneCapture()}
+    DisposableEffect(ttsController,micCapture){onDispose{ttsController.release();micCapture.shutdown()}}
     var taskSource by remember{mutableStateOf("None")}
     var taskStatus by remember{mutableStateOf("No task submitted")}
     var taskPlan by remember{mutableStateOf(emptyList<String>())}
@@ -131,6 +147,131 @@ class MainActivity:ComponentActivity(){
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
     val keyboard=LocalSoftwareKeyboardController.current
+    val playElevenLabsAudio:(ByteArray)->Unit = { audio ->
+        try {
+            val file=File(context.cacheDir,"jarvis-elevenlabs-output.mp3")
+            file.writeBytes(audio)
+            val player=MediaPlayer()
+            player.setDataSource(file.absolutePath)
+            player.setOnPreparedListener { media ->
+                media.start()
+                audioOutputStatus="AUDIO OUTPUT: ElevenLabs MP3 playback started"
+            }
+            player.setOnCompletionListener { media ->
+                media.release();file.delete()
+                audioOutputStatus="AUDIO OUTPUT: ElevenLabs playback completed"
+                mode=0
+            }
+            player.setOnErrorListener { media,what,extra ->
+                media.release();file.delete()
+                audioOutputStatus="AUDIO OUTPUT FAILED: MediaPlayer what=$what extra=$extra"
+                mode=5
+                true
+            }
+            player.prepareAsync()
+            audioOutputStatus="AUDIO OUTPUT: Preparing ElevenLabs audio…"
+        } catch(e:Exception) {
+            audioOutputStatus="AUDIO OUTPUT FAILED: ${e.message?:"MediaPlayer error"}"
+            mode=5
+        }
+    }
+    val startVoiceCapture:()->Unit = {
+        val granted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
+        micPermissionGranted=granted
+        if(!granted) {
+            micStepStatus="MIC BLOCKED: Android RECORD_AUDIO permission is not granted."
+        } else {
+            mode=1
+            micStepStatus="MIC: Recording 4.5 seconds at 16 kHz mono…"
+            sttStepStatus="STT: Waiting for audio capture"
+            brainStepStatus="CLOUD BRAIN: Waiting for transcript"
+            ttsStepStatus="TTS: Waiting for cloud answer"
+            audioOutputStatus="AUDIO OUTPUT: Idle"
+            micCapture.captureWav { captured -> main.post {
+                captured.fold(
+                    onSuccess={ wav ->
+                        micStepStatus="MIC: Captured ${wav.size} WAV bytes · 16 kHz mono"
+                        sttStepStatus="STT: Sending audio to Cloudflare Whisper large-v3-turbo (Tamil hint)…"
+                        cloud.transcribeAudio(wav){ok,transcript,detail->main.post {
+                            if(!ok) {
+                                sttStepStatus="STT FAILED: $detail"
+                                brainStepStatus="CLOUD BRAIN: BLOCKED · no transcript"
+                                ttsStepStatus="TTS: Not started"
+                                audioOutputStatus="AUDIO OUTPUT: Not started"
+                                mode=5
+                            } else {
+                                sttStepStatus="STT OK: $detail"
+                                liveTranscript=liveTranscript+(transcript to "Thinking…")
+                                brainStepStatus="CLOUD BRAIN: Sending authenticated transcript…"
+                                mode=2
+                                cloud.ask(transcript){brainOk,answer,model,_->main.post {
+                                    if(!brainOk) {
+                                        brainStepStatus="CLOUD BRAIN FAILED: $answer"
+                                        liveTranscript=liveTranscript.dropLast(1)+(transcript to "Cloud error: $answer")
+                                        modelLabel="CLOUD ERROR · no model reply"
+                                        ttsStepStatus="TTS: Not started"
+                                        audioOutputStatus="AUDIO OUTPUT: Not started"
+                                        mode=5
+                                    } else {
+                                        brainStepStatus="CLOUD BRAIN OK: $model · real reply received"
+                                        liveTranscript=liveTranscript.dropLast(1)+(transcript to answer)
+                                        modelLabel="MODEL RESPONSE · $model"
+                                        mode=3
+                                        if(voiceOutputProvider=="ElevenLabs") {
+                                            if(elevenLabsVoiceId.isBlank()) {
+                                                ttsStepStatus="TTS BLOCKED: Enter an ElevenLabs voice ID in Settings · Voice."
+                                                audioOutputStatus="AUDIO OUTPUT: No voice selected; no substitute used."
+                                                mode=5
+                                            } else {
+                                                ttsStepStatus="TTS: Requesting ElevenLabs multilingual-v2 Tamil audio…"
+                                                cloud.synthesizeSpeech(answer,elevenLabsVoiceId){ttsOk,audio,detail->main.post{
+                                                    if(ttsOk&&audio!=null) {
+                                                        ttsStepStatus="TTS OK: $detail"
+                                                        playElevenLabsAudio(audio)
+                                                    } else {
+                                                        ttsStepStatus="TTS FAILED: $detail"
+                                                        audioOutputStatus="AUDIO OUTPUT: Not started; no substitute used."
+                                                        mode=5
+                                                    }
+                                                }}
+                                            }
+                                        } else if(selectedTtsEngine.isBlank()) {
+                                            ttsStepStatus="TTS BLOCKED: Select an installed Tamil-capable engine in Settings · Voice."
+                                            audioOutputStatus="AUDIO OUTPUT: No voice selected; no substitute used."
+                                            mode=5
+                                        } else {
+                                            ttsController.speakTamil(answer){status->main.post{
+                                                ttsStepStatus=status
+                                                audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Sent to selected Android TTS engine" else "AUDIO OUTPUT: $status"
+                                                mode=if(status.startsWith("Speaking"))0 else 5
+                                            }}
+                                        }
+                                    }
+                                }}
+                            }
+                        }}
+                    },
+                    onFailure={error->
+                        micStepStatus="MIC CAPTURE FAILED: ${error.message?:error.javaClass.simpleName}"
+                        sttStepStatus="STT: Not started"
+                        brainStepStatus="CLOUD BRAIN: Not started"
+                        ttsStepStatus="TTS: Not started"
+                        audioOutputStatus="AUDIO OUTPUT: Not started"
+                        mode=5
+                    }
+                )
+            }}
+        }
+    }
+    val micPermissionLauncher=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+        micPermissionGranted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
+        if(granted&&micPermissionGranted) {
+            micStepStatus="MIC: Permission granted · starting capture"
+            startVoiceCapture()
+        } else {
+            micStepStatus="MIC BLOCKED: Android denied RECORD_AUDIO permission. Open App info → Permissions → Microphone and allow it."
+        }
+    }
     LaunchedEffect(selectedTtsEngine) {
         if(selectedTtsEngine.isNotBlank()) {
             if(installedTtsEngines.any{it.packageName==selectedTtsEngine}) {
@@ -145,6 +286,15 @@ class MainActivity:ComponentActivity(){
             connectionStatus=s
             if(authenticated)cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"
         }}
+    }
+    LaunchedEffect(tab){
+        while(tab=="LIVE") {
+            val actual=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
+            micPermissionGranted=actual
+            if(actual && micStepStatus.startsWith("MIC: Permission not granted")) micStepStatus="MIC: Permission granted · tap the microphone button to record"
+            if(!actual && !micStepStatus.startsWith("MIC BLOCKED")) micStepStatus="MIC: Permission not granted · tap microphone to request it"
+            delay(750)
+        }
     }
     LaunchedEffect(tab){while(tab=="SET"){localModelStatus=localModel.status();useLocalModel=localModel.enabled();delay(1000)}}
     LaunchedEffect(tab,authenticated){
@@ -230,11 +380,26 @@ class MainActivity:ComponentActivity(){
                         }
                         Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=if(mode==5)Color(0xFFFF6675) else cyan,fontSize=12.sp)
                         Text(if(fps>0)"LIVE GPU · $fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "LIVE GPU · FRAME METRICS WAITING",color=muted,fontSize=9.sp)
-                        Text("VOICE ENGINE · ${voice.tamilStt().message}",color=Color(0xFFFFC36A),fontSize=9.sp)
+                        Text("LIVE VOICE PIPELINE · REAL DEVICE STATES",color=cyan,fontSize=11.sp)
+                        Text(micStepStatus,color=if(micPermissionGranted)green else Color(0xFFFFC36A),fontSize=10.sp)
+                        Text(sttStepStatus,color=if(sttStepStatus.startsWith("STT OK"))green else Color(0xFFFFC36A),fontSize=10.sp)
+                        Text(brainStepStatus,color=if(brainStepStatus.startsWith("CLOUD BRAIN OK"))green else Color(0xFFFFC36A),fontSize=10.sp)
+                        Text(ttsStepStatus,color=if(ttsStepStatus.startsWith("Speaking"))green else Color(0xFFFFC36A),fontSize=10.sp)
+                        Text(audioOutputStatus,color=muted,fontSize=10.sp)
                         Text("SESSION TRANSCRIPT",color=cyan,fontSize=11.sp)
-                        Text("You: ${liveTranscript.lastOrNull()?.first?:"Waiting for microphone permission and Shruti STT"}",color=Color.White,fontSize=12.sp)
-                        Text("JARVIS: ${liveTranscript.lastOrNull()?.second?:"Waiting for a real cloud response"}",color=muted,fontSize=12.sp)
-                        Text("Live voice capture and speech output: NOT CONNECTED · no substitute voice",color=muted,fontSize=10.sp)
+                        Text("You: ${liveTranscript.lastOrNull()?.first?:"Tap microphone to begin"}",color=Color.White,fontSize=12.sp)
+                        Text("JARVIS: ${liveTranscript.lastOrNull()?.second?:"No cloud response requested yet"}",color=muted,fontSize=12.sp)
+                        Button(onClick={
+                            if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) startVoiceCapture()
+                            else showMicExplanation=true
+                        },modifier=Modifier.fillMaxWidth(),enabled=mode!=1&&mode!=2&&mode!=3){Text(if(micPermissionGranted)"● START MICROPHONE · 4.5 SEC" else "ALLOW MICROPHONE & START")}
+                        if(showMicExplanation) AlertDialog(
+                            onDismissRequest={showMicExplanation=false},
+                            title={Text("Microphone permission")},
+                            text={Text("JARVIS records a short 4.5-second voice clip and sends it securely to its Cloudflare Whisper Tamil STT endpoint. Audio is not saved to the phone by this feature. Allow microphone access to continue.")},
+                            confirmButton={TextButton(onClick={showMicExplanation=false;micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)}){Text("CONTINUE")}},
+                            dismissButton={TextButton(onClick={showMicExplanation=false}){Text("CANCEL")}}
+                        )
                     }
                     "CHAT"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text("CHAT · TEXT CONVERSATION",color=cyan,fontSize=18.sp)
@@ -318,6 +483,15 @@ class MainActivity:ComponentActivity(){
                                 }){Text(if(selectedTtsEngine==option.packageName)"SELECTED" else "SELECT")}
                             }
                         }
+                        Text("VOICE OUTPUT PROVIDER",color=cyan,fontSize=12.sp)
+                        SettingChoice("Output provider",voiceOutputProvider){
+                            voiceOutputProvider=if(voiceOutputProvider=="Android TTS")"ElevenLabs" else "Android TTS"
+                            settingsPrefs.edit().putString("voice_output_provider",voiceOutputProvider).apply()
+                        }
+                        if(voiceOutputProvider=="ElevenLabs") {
+                            OutlinedTextField(value=elevenLabsVoiceId,onValueChange={elevenLabsVoiceId=it;settingsPrefs.edit().putString("elevenlabs_voice_id",it.trim()).apply()},modifier=Modifier.fillMaxWidth(),label={Text("ElevenLabs voice ID")},singleLine=true)
+                            Text("Uses Worker proxy only; API key remains in Cloudflare secret. Tamil model: eleven_multilingual_v2. Daily 300 / rolling 30-day 9,000 character guard.",color=muted,fontSize=9.sp)
+                        }
                         Text("Selected engine: ${selectedTtsEngine.ifBlank{"None"}}",color=muted,fontSize=10.sp)
                         Text(ttsEngineStatus,color=if(ttsEngineStatus.startsWith("READY"))green else Color(0xFFFFC36A),fontSize=10.sp)
                         OutlinedButton(onClick={ttsController.speakTamilSample{status->main.post{ttsEngineStatus=status}}},modifier=Modifier.fillMaxWidth(),enabled=selectedTtsEngine.isNotBlank()){Text("TEST SELECTED TAMIL VOICE")}
@@ -342,6 +516,7 @@ class MainActivity:ComponentActivity(){
                         Text("Kuyil male: UNAVAILABLE · Kuyil female: UNAVAILABLE · Shruti STT: ${voice.tamilStt().message}",color=Color(0xFFFFC36A),fontSize=10.sp)
                         Text("Installed TTS engines: ${installedTtsEngines.joinToString{it.label}.ifBlank{"None detected"}}",color=muted,fontSize=9.sp)
                         Text("Selected engine: ${selectedTtsEngine.ifBlank{"None"}}",color=muted,fontSize=9.sp)
+                        Text("Voice output: $voiceOutputProvider",color=muted,fontSize=9.sp)
                         Text("Engine selection and Tamil voice test are available in the VOICE tab. Kuyil is not replaced automatically.",color=muted,fontSize=9.sp)
                         Text("Language",color=cyan,fontSize=14.sp)
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}

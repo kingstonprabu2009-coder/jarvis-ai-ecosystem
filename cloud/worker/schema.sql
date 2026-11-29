@@ -31,3 +31,5 @@ CREATE TABLE IF NOT EXISTS actions (
  outcome TEXT NOT NULL, created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS actions_user ON actions(user_id, created_at DESC);
+
+-- Voice usage is tracked in actions so daily limits remain auditable per user.

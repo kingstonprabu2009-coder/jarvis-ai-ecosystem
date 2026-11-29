@@ -1,6 +1,6 @@
 export interface Env {
   DB: D1Database; AI: Ai; PROJECTS?: R2Bucket; JARVIS_R2_ENABLED?: string; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string;
-  JARVIS_BOOTSTRAP_INVITE?: string; JARVIS_OWNER_EMAIL?: string; JARVIS_ALLOWED_ORIGIN?: string; JARVIS_INGEST_TOKEN?: string; JARVIS_DAILY_AI_REQUEST_LIMIT?: string;
+  JARVIS_BOOTSTRAP_INVITE?: string; JARVIS_OWNER_EMAIL?: string; JARVIS_ALLOWED_ORIGIN?: string; JARVIS_INGEST_TOKEN?: string; JARVIS_DAILY_AI_REQUEST_LIMIT?: string; ELEVENLABS_API_KEY?: string;
 }
 const MODEL_DEFAULT = "@cf/zai-org/glm-4.7-flash";
 const encoder = new TextEncoder();
@@ -40,6 +40,43 @@ async function route(req:Request,env:Env):Promise<Response>{
  const u=new URL(req.url),path=u.pathname,method=req.method;
  if(method==="OPTIONS")return new Response(null,{status:204,headers:{"access-control-allow-origin":env.JARVIS_ALLOWED_ORIGIN||"*","access-control-allow-methods":"GET,POST,PUT,DELETE,OPTIONS","access-control-allow-headers":"authorization,content-type,x-jarvis-ingest-token"}});
  if((path==="/health"||path==="/")&&method==="GET")return json({status:"ok",service:"jarvis-cloud-brain-v2-20261129",provider:"cloudflare_workers_ai",model:env.JARVIS_MODEL||MODEL_DEFAULT,mode:"cloud"});
+ if(path==="/v1/voice/stt"&&method==="POST"){
+  const uid=await userId(req,env),started=Date.now();
+  const type=req.headers.get("content-type")||"application/octet-stream";
+  if(!type.startsWith("audio/"))return json({error:"Send a WAV or supported audio body"},415);
+  const audio=await req.arrayBuffer();
+  if(audio.byteLength<512||audio.byteLength>5*1024*1024)return json({error:"Audio must be between 512 bytes and 5 MiB"},413);
+  const used=await env.DB.prepare("SELECT COUNT(*) AS n FROM actions WHERE user_id=? AND action='voice_stt' AND created_at>=?").bind(uid,now()-86400).first<{n:number}>();
+  if((used?.n||0)>=10)return json({error:"Daily voice transcription limit reached (10/day). Try again tomorrow."},429);
+  try{
+   const rawAudio=new Uint8Array(audio);let binary="";
+   for(let offset=0;offset<rawAudio.length;offset+=0x8000)binary+=String.fromCharCode(...rawAudio.subarray(offset,Math.min(offset+0x8000,rawAudio.length)));
+   const base64=btoa(binary);
+   const result:any=await env.AI.run("@cf/openai/whisper-large-v3-turbo",{audio:base64,task:"transcribe",language:"ta"});
+   const transcript=String(result?.text||result?.transcription||"").trim();
+   if(!transcript)throw new Error("Whisper returned an empty transcript");
+   await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,"voice_stt","success",now()).run();
+   return json({status:"ok",transcript,provider:"Cloudflare Workers AI Whisper large-v3-turbo",language_hint:"ta",latency_ms:Date.now()-started});
+  }catch(e:any){
+   await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,"voice_stt","error",now()).run();
+   return json({error:"Tamil STT failed; no substitute recognizer was used.",detail:safeError(e,220),latency_ms:Date.now()-started},503);
+  }
+ }
+ if(path==="/v1/voice/tts"&&method==="POST"){
+  const uid=await userId(req,env),started=Date.now();
+  if(!env.ELEVENLABS_API_KEY)return json({error:"ElevenLabs proxy is not configured. Add the Worker secret first."},503);
+  const x=await body<{text:string,voice_id:string,model_id?:string}>(req),text=String(x.text||"").trim(),voiceId=String(x.voice_id||"").trim();
+  if(!text||text.length>500)return json({error:"TTS text must contain 1-500 characters"},400);
+  if(!/^[A-Za-z0-9_-]{5,80}$/.test(voiceId))return json({error:"Select a valid ElevenLabs voice ID in Settings"},400);
+  const daily=await env.DB.prepare("SELECT COALESCE(SUM(CAST(outcome AS INTEGER)),0) AS n FROM actions WHERE user_id=? AND action='voice_tts_chars' AND created_at>=?").bind(uid,now()-86400).first<{n:number}>();
+  const monthly=await env.DB.prepare("SELECT COALESCE(SUM(CAST(outcome AS INTEGER)),0) AS n FROM actions WHERE user_id=? AND action='voice_tts_chars' AND created_at>=?").bind(uid,now()-2592000).first<{n:number}>();
+  if((daily?.n||0)+text.length>300)return json({error:"Daily TTS guard reached (300 characters/user/day). Try again tomorrow."},429);
+  if((monthly?.n||0)+text.length>9000)return json({error:"Monthly TTS guard reached (9,000 characters/user/30 days; below the advertised 10,000-credit free allowance). Try again next month."},429);
+  const response=await fetch("https://api.elevenlabs.io/v1/text-to-speech/"+encodeURIComponent(voiceId),{method:"POST",headers:{"xi-api-key":env.ELEVENLABS_API_KEY,"content-type":"application/json","accept":"audio/mpeg"},body:JSON.stringify({text,model_id:x.model_id||"eleven_multilingual_v2",language_code:"ta",output_format:"mp3_44100_128"})});
+  if(!response.ok){const detail=safeError(await response.text(),180);return json({error:"ElevenLabs TTS request failed",detail,status:response.status,latency_ms:Date.now()-started},502);}
+  await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,"voice_tts_chars",String(text.length),now()).run();
+  return new Response(response.body,{headers:{"content-type":"audio/mpeg","cache-control":"no-store","x-jarvis-voice-provider":"elevenlabs","x-jarvis-latency-ms":String(Date.now()-started)}});
+ }
  if(path==="/internal/quality-probe"&&method==="POST"){
   const supplied=req.headers.get("x-jarvis-ingest-token")||"";
   if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Quality-probe authorization failed"},401);
