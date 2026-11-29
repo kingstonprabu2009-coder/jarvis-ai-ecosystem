@@ -36,6 +36,7 @@ import com.kingston.jarvis.media.VideoSegment
 import com.kingston.jarvis.security.SafetyPolicy
 import com.kingston.jarvis.ui.OrbView
 import com.kingston.jarvis.voice.VoiceAvailability
+import com.kingston.jarvis.voice.SelectableTtsEngine
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -90,11 +91,15 @@ class MainActivity:ComponentActivity(){
     var modelChoice by remember{mutableStateOf(settingsPrefs.getString("model","Cloud")?:"Cloud")}
     var themeChoice by remember{mutableStateOf(settingsPrefs.getString("theme","Dark")?:"Dark")}
     var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
-    var voiceChoice by remember{mutableStateOf(settingsPrefs.getString("voice","Kuyil · unavailable")?:"Kuyil · unavailable")}
+    var selectedTtsEngine by remember{mutableStateOf(settingsPrefs.getString("tts_engine_package","")?:"")}
+    var ttsEngineStatus by remember{mutableStateOf("No alternative engine selected. Kuyil remains unavailable until its own model is installed.")}
     var apiKeyDraft by remember{mutableStateOf("")}
     val cloud=remember{CloudBrainClient(context)}
     val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
+    val ttsController=remember{SelectableTtsEngine(context)}
+    val installedTtsEngines=remember{voice.installedTtsEngines()}
+    DisposableEffect(ttsController){onDispose{ttsController.release()}}
     var authenticated by remember{mutableStateOf(cloud.isLoggedIn())}
     var tab by remember{mutableStateOf(if(authenticated)"LIVE" else "LOGIN")}
     var mode by remember{mutableIntStateOf(0)}
@@ -126,6 +131,15 @@ class MainActivity:ComponentActivity(){
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
     val keyboard=LocalSoftwareKeyboardController.current
+    LaunchedEffect(selectedTtsEngine) {
+        if(selectedTtsEngine.isNotBlank()) {
+            if(installedTtsEngines.any{it.packageName==selectedTtsEngine}) {
+                ttsController.select(selectedTtsEngine){status->main.post{ttsEngineStatus=status}}
+            } else {
+                ttsEngineStatus="UNAVAILABLE: previously selected engine is no longer installed. No fallback was used."
+            }
+        }
+    }
     LaunchedEffect(Unit){
         if(endpoint.isNotBlank())cloud.check{ok,s->main.post{
             connectionStatus=s
@@ -292,10 +306,24 @@ class MainActivity:ComponentActivity(){
                         Text("TAMIL VOICE SYSTEM",color=cyan,fontSize=18.sp)
                         Text("STT: ${voice.tamilStt().message}",color=muted)
                         Text("TTS: ${voice.tamilTts().message}",color=muted)
-                        Text("Installed Android TTS engines: ${voice.installedTtsEngines().joinToString().ifBlank{"None detected"}}",color=muted,fontSize=10.sp)
+                        Text("Kuyil male: UNAVAILABLE · Kuyil female: UNAVAILABLE · Shruti STT: ${voice.tamilStt().message}",color=Color(0xFFFFC36A),fontSize=10.sp)
+                        Text("SELECT AN INSTALLED ENGINE",color=cyan,fontSize=12.sp)
+                        if(installedTtsEngines.isEmpty()) Text("No Android TTS engines detected on this device.",color=muted,fontSize=11.sp)
+                        installedTtsEngines.forEach { option ->
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                                Column(Modifier.weight(1f)){Text(option.label,color=Color.White,fontSize=11.sp);Text(option.packageName,color=muted,fontSize=9.sp)}
+                                Button(onClick={
+                                    selectedTtsEngine=option.packageName
+                                    settingsPrefs.edit().putString("tts_engine_package",option.packageName).apply()
+                                }){Text(if(selectedTtsEngine==option.packageName)"SELECTED" else "SELECT")}
+                            }
+                        }
+                        Text("Selected engine: ${selectedTtsEngine.ifBlank{"None"}}",color=muted,fontSize=10.sp)
+                        Text(ttsEngineStatus,color=if(ttsEngineStatus.startsWith("READY"))green else Color(0xFFFFC36A),fontSize=10.sp)
+                        OutlinedButton(onClick={ttsController.speakTamilSample{status->main.post{ttsEngineStatus=status}}},modifier=Modifier.fillMaxWidth(),enabled=selectedTtsEngine.isNotBlank()){Text("TEST SELECTED TAMIL VOICE")}
                         OutlinedButton(onClick={context.startActivity(android.content.Intent("android.settings.TTS_SETTINGS"))},modifier=Modifier.fillMaxWidth()){Text("OPEN ANDROID TTS ENGINE SETTINGS")}
-                        Text("Kuyil voice is not silently replaced. Pick an alternative yourself in Android settings if desired.",color=muted,fontSize=10.sp)
-                        Text("Live Tamil STT/TTS streaming is not connected yet. No Google TTS and no silent voice substitution.",color=muted,fontSize=12.sp)
+                        Text("Only the engine you explicitly select is initialized. Unsupported Tamil is marked unavailable; JARVIS never silently switches to Google or another voice.",color=muted,fontSize=10.sp)
+                        Text("Live Tamil STT/TTS streaming and Kuyil/Shruti models are still UNFINISHED.",color=muted,fontSize=11.sp)
                     }
                     "TASKS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Text("TASK CONTROL",color=cyan,fontSize=18.sp)
@@ -311,11 +339,10 @@ class MainActivity:ComponentActivity(){
                         Text("Account",color=cyan,fontSize=14.sp)
                         Text(if(authenticated)"Signed in · cloud account active" else "Signed out",color=Color.White,fontSize=11.sp)
                         Text("Voice",color=cyan,fontSize=14.sp)
-                        Text("Kuyil male: Unavailable · Kuyil female: Unavailable · Google engine installed; Tamil voice not confirmed",color=Color(0xFFFFC36A),fontSize=10.sp)
-                        SettingChoice("Voice selection",voiceChoice){voiceChoice=if(voiceChoice.contains("female"))"Kuyil · unavailable" else "Kuyil female · Unavailable";settingsPrefs.edit().putString("voice",voiceChoice).apply()}
-                        OutlinedButton(onClick={context.startActivity(android.content.Intent("android.settings.TTS_SETTINGS"))},modifier=Modifier.fillMaxWidth()){Text("CHOOSE AN ALTERNATIVE TTS ENGINE")}
-                        Text("Installed engines: ${voice.installedTtsEngines().joinToString().ifBlank{"None detected"}}. Engine selection is NOT CONNECTED inside JARVIS; choose manually in Android settings.",color=muted,fontSize=9.sp)
-                        Text("Kuyil is not silently replaced. Choose another engine yourself in Android settings if you want.",color=muted,fontSize=9.sp)
+                        Text("Kuyil male: UNAVAILABLE · Kuyil female: UNAVAILABLE · Shruti STT: ${voice.tamilStt().message}",color=Color(0xFFFFC36A),fontSize=10.sp)
+                        Text("Installed TTS engines: ${installedTtsEngines.joinToString{it.label}.ifBlank{"None detected"}}",color=muted,fontSize=9.sp)
+                        Text("Selected engine: ${selectedTtsEngine.ifBlank{"None"}}",color=muted,fontSize=9.sp)
+                        Text("Engine selection and Tamil voice test are available in the VOICE tab. Kuyil is not replaced automatically.",color=muted,fontSize=9.sp)
                         Text("Language",color=cyan,fontSize=14.sp)
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
                         Text("Model",color=cyan,fontSize=14.sp)
