@@ -88,3 +88,31 @@ jobs:
             app/build/test-results/testDebugUnitTest/
           if-no-files-found: warn
           retention-days: 30
+
+  tamil-rag-ingest:
+    needs: [brain-tests, cloud-worker-check]
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    env:
+      JARVIS_WORKER_URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev
+      JARVIS_INGEST_TOKEN: ${{ secrets.JARVIS_INGEST_TOKEN }}
+      JARVIS_INGEST: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install public dataset collector
+        run: pip install 'datasets==3.3.2' requests
+      - name: Collect licensed Tamil and Tanglish text and ingest RAG
+        run: python data_pipeline/collect_tamil.py
+      - name: Probe Tamil, Tanglish and edit-plan JSON routes
+        run: python data_pipeline/cloud_eval.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-tamil-rag-quality-report
+          path: |
+            data_pipeline/output/counts.json
+            data_pipeline/output/cloud_eval.json
+          if-no-files-found: error
+          retention-days: 30

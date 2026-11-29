@@ -61,3 +61,11 @@ This is a simple source list. Collection is optional, chunked, deduplicated and 
 - Cloudflare R2 pricing — https://developers.cloudflare.com/r2/pricing/
 - Qwen3.5-0.8B GGUF — https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF
 - llama.cpp Android — https://github.com/ggml-org/llama.cpp/blob/master/docs/android.md
+
+## JARVIS Tamil / Tanglish RAG corpus (actually used)
+- **Mozhi AI Tamil Corpus** — https://huggingface.co/datasets/mozhi-ai/tamil-corpus — CC BY-SA 4.0 dataset card; used as public Tamil text.
+- **Tanglish-Corpus-185k** — https://huggingface.co/datasets/vishnu-n/Tanglish-Corpus-185k — CC BY 4.0 dataset card; public romanized Tamil-English sentences. Obvious email addresses, phone-number patterns, URLs and social handles are excluded before indexing.
+- **Tamil Wikipedia** — https://dumps.wikimedia.org/tawiki/ — Wikimedia text licensing applies (CC BY-SA / GFDL); listed as a future/optional source, not ingested by this run.
+- **Tamil Wikisource** — https://ta.wikisource.org/ — works must be public domain or CC BY-SA; only works with an explicit compatible source license may be used.
+
+Only source-authored corpus text is collected. The pipeline does not call any LLM, create synthetic answers, or use ChatGPT/Claude/commercial-AI outputs. No login-only or gated dataset is configured.

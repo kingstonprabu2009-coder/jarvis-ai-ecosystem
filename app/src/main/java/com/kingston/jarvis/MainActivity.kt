@@ -56,6 +56,19 @@ private fun saveChatHistory(context:android.content.Context,items:List<Pair<Stri
     context.getSharedPreferences("jarvis_chat_history_v1",android.content.Context.MODE_PRIVATE).edit().putString("messages",a.toString()).apply()
 }
 
+@Composable private fun SettingToggle(label:String,detail:String,checked:Boolean,onChecked:(Boolean)->Unit){
+    Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+        Column(Modifier.weight(1f)){Text(label,color=Color.White,fontSize=12.sp);Text(detail,color=muted,fontSize=9.sp)}
+        Switch(checked=checked,onCheckedChange=onChecked)
+    }
+}
+
+@Composable private fun SettingChoice(label:String,value:String,onClick:()->Unit){
+    Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+        Text(label,color=Color.White,fontSize=12.sp);TextButton(onClick=onClick){Text(value,color=cyan,fontSize=11.sp)}
+    }
+}
+
 class MainActivity:ComponentActivity(){
     private var renderStatus by mutableStateOf("No render started")
     private val pickVideo=registerForActivityResult(ActivityResultContracts.GetMultipleContents()){uris:List<Uri>->
@@ -66,6 +79,19 @@ class MainActivity:ComponentActivity(){
 
 @Composable private fun JarvisApp(onPickVideo:()->Unit,renderStatus:String){
     val context=androidx.compose.ui.platform.LocalContext.current
+    val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
+    var notificationsOn by remember{mutableStateOf(settingsPrefs.getBoolean("notifications",true))}
+    var batterySaver by remember{mutableStateOf(settingsPrefs.getBoolean("battery_saver",false))}
+    var soundsOn by remember{mutableStateOf(settingsPrefs.getBoolean("sounds",true))}
+    var hapticsOn by remember{mutableStateOf(settingsPrefs.getBoolean("haptics",true))}
+    var autoUpdate by remember{mutableStateOf(settingsPrefs.getBoolean("auto_update",false))}
+    var privateMode by remember{mutableStateOf(settingsPrefs.getBoolean("private_mode",false))}
+    var languageChoice by remember{mutableStateOf(settingsPrefs.getString("language","Auto detect")?:"Auto detect")}
+    var modelChoice by remember{mutableStateOf(settingsPrefs.getString("model","Cloud")?:"Cloud")}
+    var themeChoice by remember{mutableStateOf(settingsPrefs.getString("theme","Dark")?:"Dark")}
+    var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
+    var voiceChoice by remember{mutableStateOf(settingsPrefs.getString("voice","Kuyil · unavailable")?:"Kuyil · unavailable")}
+    var apiKeyDraft by remember{mutableStateOf("")}
     val cloud=remember{CloudBrainClient(context)}
     val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
@@ -121,7 +147,10 @@ class MainActivity:ComponentActivity(){
         Column(Modifier.fillMaxSize().background(bg).imePadding().padding(horizontal=16.dp, vertical=10.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                 Column { Text("J A R V I S",color=cyan,fontSize=23.sp); if(authenticated) Text(cloudStatus,color=muted,fontSize=9.sp,maxLines=1) }
-                if(authenticated) Column(horizontalAlignment=Alignment.End){Text("● CLOUD SESSION",color=green,fontSize=9.sp);Text(modelLabel,color=muted,fontSize=8.sp,maxLines=1)}
+                if(authenticated) Row(verticalAlignment=Alignment.CenterVertically){
+                    Column(horizontalAlignment=Alignment.End){Text("● CLOUD SESSION",color=green,fontSize=9.sp);Text(modelLabel,color=muted,fontSize=8.sp,maxLines=1)}
+                    TextButton(onClick={tab="SET"}){Text("⚙",color=cyan,fontSize=23.sp)}
+                }
             }
             Spacer(Modifier.height(6.dp))
             Box(Modifier.weight(1f).fillMaxWidth()){
@@ -236,7 +265,7 @@ class MainActivity:ComponentActivity(){
                                             if(ok){
                                                 val steps=plan?.optJSONArray("steps")
                                                 taskPlan=if(steps!=null)buildList{for(i in 0 until steps.length()){val step=steps.optJSONObject(i)?:continue;add(step.optString("description").ifBlank{"Step ${i+1}"})}}else listOf("Understand request","Send to shared Cloud Brain","Check the real response")
-                                                chatMessages=chatMessages+(prompt to answer);saveChatHistory(context,chatMessages);reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";taskStatus="Completed · real cloud response received";mode=3
+                                                chatMessages=chatMessages+(prompt to answer);if(!privateMode)saveChatHistory(context,chatMessages);reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";taskStatus="Completed · real cloud response received";mode=3
                                                 cloud.loadMemory{saved,items->if(saved)main.post{memoryItems=items}}
                                             }else{reply=answer;taskStatus="Failed · $answer";modelLabel="CLOUD ERROR";cloudStatus="CLOUD ERROR";mode=5}
                                         }}
@@ -280,6 +309,46 @@ class MainActivity:ComponentActivity(){
                         Text("PLAN",color=cyan,fontSize=12.sp)
                         taskPlan.forEachIndexed{i,step->Text("${i+1}. $step",color=Color.White,fontSize=11.sp)}
                         Text("Task execution is limited to real supported cloud responses. External device actions are not claimed.",color=muted,fontSize=10.sp)
+                    }
+                    "SET"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        Text("SETTINGS",color=cyan,fontSize=20.sp)
+                        Text("Account",color=cyan,fontSize=14.sp)
+                        Text(if(authenticated)"Signed in · cloud account active" else "Signed out",color=Color.White,fontSize=11.sp)
+                        Text("Voice",color=cyan,fontSize=14.sp)
+                        Text("Kuyil male: Unavailable · Kuyil female: Unavailable · Tamil TTS engine: not installed",color=Color(0xFFFFC36A),fontSize=10.sp)
+                        SettingChoice("Voice selection",voiceChoice){voiceChoice=if(voiceChoice.contains("female"))"Kuyil · unavailable" else "Kuyil female · Unavailable";settingsPrefs.edit().putString("voice",voiceChoice).apply()}
+                        Text("Language",color=cyan,fontSize=14.sp)
+                        SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
+                        Text("Model",color=cyan,fontSize=14.sp)
+                        SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
+                        Text("Memory",color=cyan,fontSize=14.sp)
+                        Text("Cloud memory is account-scoped. Eligible chat interactions are saved; sensitive prompts are excluded by the Worker. Manage saved entries in MEMORY.",color=muted,fontSize=10.sp)
+                        Text("Notifications",color=cyan,fontSize=14.sp)
+                        SettingToggle("Notifications","Local preference only; notification channel is not yet wired.",notificationsOn){notificationsOn=it;settingsPrefs.edit().putBoolean("notifications",it).apply()}
+                        Text("Permissions",color=cyan,fontSize=14.sp)
+                        Text("Microphone permission is requested only when voice capture is integrated. Open Android app permissions to review access.",color=muted,fontSize=10.sp)
+                        OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+context.packageName)))},modifier=Modifier.fillMaxWidth()){Text("OPEN ANDROID APP PERMISSIONS")}
+                        Text("Theme",color=cyan,fontSize=14.sp)
+                        SettingChoice("Appearance",themeChoice){themeChoice=if(themeChoice=="Dark")"System" else "Dark";settingsPrefs.edit().putString("theme",themeChoice).apply()}
+                        Text("Animation level",color=cyan,fontSize=14.sp)
+                        SettingChoice("Orb animation",animationChoice){animationChoice=when(animationChoice){"High"->"Balanced";"Balanced"->"Low";else->"High"};settingsPrefs.edit().putString("animation",animationChoice).apply()}
+                        Text("Battery saver",color=cyan,fontSize=14.sp)
+                        SettingToggle("Reduce background work","Preference saved; orb throttling is not yet connected.",batterySaver){batterySaver=it;settingsPrefs.edit().putBoolean("battery_saver",it).apply()}
+                        Text("Sounds and haptics",color=cyan,fontSize=14.sp)
+                        SettingToggle("UI sounds","Preference saved; sound effects are not yet wired.",soundsOn){soundsOn=it;settingsPrefs.edit().putBoolean("sounds",it).apply()}
+                        SettingToggle("Haptics","Preference saved; haptic events are not yet wired.",hapticsOn){hapticsOn=it;settingsPrefs.edit().putBoolean("haptics",it).apply()}
+                        Text("Auto-update",color=cyan,fontSize=14.sp)
+                        SettingToggle("Check for updates automatically","Preference saved; in-app updater is not yet implemented.",autoUpdate){autoUpdate=it;settingsPrefs.edit().putBoolean("auto_update",it).apply()}
+                        Text("Privacy",color=cyan,fontSize=14.sp)
+                        SettingToggle("Private mode","Stops local chat-history persistence on future sends only; cloud memory policy remains server-controlled.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply()}
+                        Text("API Options",color=cyan,fontSize=14.sp)
+                        Text("Optional provider key · masked input only · never written to logs or saved by this screen.",color=muted,fontSize=10.sp)
+                        OutlinedTextField(value=apiKeyDraft,onValueChange={apiKeyDraft=it},modifier=Modifier.fillMaxWidth(),label={Text("API key · optional")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+                        Text("Key is held only in this screen's memory and is not connected to a provider yet.",color=muted,fontSize=9.sp)
+                        Text("About",color=cyan,fontSize=14.sp)
+                        Text("JARVIS 1.0.0 · Cloud-first Android assistant · Local model runtime, live voice, updater and several settings integrations are unfinished.",color=muted,fontSize=10.sp)
+                        Button(onClick={cloud.setEndpoint(endpoint);verifyBusy=true;connectionStatus="CHECKING CLOUD CONNECTION…";cloud.check{ok,s->main.post{verifyBusy=false;connectionStatus=s;cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"}}},modifier=Modifier.fillMaxWidth(),enabled=!verifyBusy){if(verifyBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp);else Text("VERIFY CLOUD CONNECTION")}
+                        if(authenticated)OutlinedButton(onClick={cloud.logout();authenticated=false;tab="LOGIN";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
                     }
                     else->Column(Modifier.fillMaxSize().padding(bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text("CLOUD BRAIN CONNECTION",color=cyan,fontSize=18.sp)
