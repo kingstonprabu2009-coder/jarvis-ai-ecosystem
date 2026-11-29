@@ -114,7 +114,7 @@ class MainActivity:ComponentActivity(){
     var reply by remember{mutableStateOf("Use your account credentials or an owner-issued invite code.")}
     var cloudStatus by remember{mutableStateOf(if(authenticated)"CONNECTING TO CLOUD" else "SIGNED OUT")}
     var connectionStatus by remember{mutableStateOf("CLOUD URL NOT SET")}
-    var modelLabel by remember{mutableStateOf("NO MODEL RESPONSE")}
+    var modelLabel by remember{mutableStateOf("MODEL NOT CALLED YET")}
     var task by remember{mutableStateOf("No active task")}
     var chatMessages by remember{mutableStateOf(loadChatHistory(context))}
     var chatDraft by remember{mutableStateOf("")}
@@ -281,11 +281,16 @@ class MainActivity:ComponentActivity(){
             }
         }
     }
-    LaunchedEffect(Unit){
-        if(endpoint.isNotBlank())cloud.check{ok,s->main.post{
-            connectionStatus=s
-            if(authenticated)cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"
-        }}
+    LaunchedEffect(tab,authenticated){
+        if(authenticated && endpoint.isNotBlank()) {
+            while(tab=="LIVE") {
+                cloud.check{ok,status->main.post{
+                    connectionStatus=status
+                    cloudStatus=if(ok)"CLOUD CONNECTED" else if(status.contains("SESSION INVALID"))"SESSION INVALID" else if(status.contains("SIGNED OUT"))"SIGNED OUT" else "CONNECTION ERROR"
+                }}
+                delay(60_000)
+            }
+        }
     }
     LaunchedEffect(tab){
         while(tab=="LIVE") {
@@ -312,7 +317,7 @@ class MainActivity:ComponentActivity(){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                 Column { Text("J A R V I S",color=cyan,fontSize=23.sp); if(authenticated) Text(cloudStatus,color=muted,fontSize=9.sp,maxLines=1) }
                 if(authenticated) Row(verticalAlignment=Alignment.CenterVertically){
-                    Column(horizontalAlignment=Alignment.End){Text("● CLOUD SESSION",color=green,fontSize=9.sp);Text(modelLabel,color=muted,fontSize=8.sp,maxLines=1)}
+                    Column(horizontalAlignment=Alignment.End){Text("● $cloudStatus",color=if(cloudStatus=="CLOUD CONNECTED")green else Color(0xFFFFC36A),fontSize=9.sp);Text(modelLabel,color=muted,fontSize=8.sp,maxLines=1)}
                     TextButton(onClick={tab="SET"}){Text("⚙",color=cyan,fontSize=23.sp)}
                 }
             }
@@ -343,7 +348,7 @@ class MainActivity:ComponentActivity(){
                                         cloud.login(email.trim(),password){ok,msg->main.post{
                                             authBusy=false
                                             reply=if(ok)"Signed in successfully. Welcome to JARVIS." else when { msg.contains("Invalid credentials",true)->"Email or password is incorrect.";msg.contains("Unable to resolve",true)||msg.contains("timeout",true)->"No connection. Check your internet and try again.";else->"Sign-in failed: $msg" }
-                                            if(ok){authenticated=true;tab="LIVE";cloudStatus="CLOUD CONNECTED";modelLabel="CLOUD SESSION · READY"}
+                                            if(ok){authenticated=true;tab="LIVE";cloudStatus="VERIFYING SESSION";modelLabel="MODEL NOT CALLED YET"}
                                         }}
                                     }}
                                 }
@@ -358,7 +363,7 @@ class MainActivity:ComponentActivity(){
                                         cloud.register(email.trim(),name.trim(),password,invite){ok,msg->main.post{
                                             authBusy=false
                                             reply=if(ok)"Account created. Welcome to JARVIS." else when { msg.contains("Invite code",true)->"That invite code is invalid or expired.";msg.contains("already exist",true)->"That email is already registered.";msg.contains("timeout",true)||msg.contains("Unable to resolve",true)->"No connection. Check your internet and try again.";else->"Registration failed: $msg" }
-                                            if(ok){authenticated=true;tab="LIVE";cloudStatus="CLOUD CONNECTED";modelLabel="CLOUD SESSION · READY"}
+                                            if(ok){authenticated=true;tab="LIVE";cloudStatus="VERIFYING SESSION";modelLabel="MODEL NOT CALLED YET"}
                                         }}
                                     }}
                                 }
@@ -374,6 +379,7 @@ class MainActivity:ComponentActivity(){
                     "LIVE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Text("LIVE VOICE SESSION",color=cyan,fontSize=18.sp)
                         Text("Shared JARVIS cloud brain · same account memory and task system",color=muted,fontSize=11.sp)
+                        Text("CLOUD CHECK · $connectionStatus",color=if(cloudStatus=="CLOUD CONNECTED")green else Color(0xFFFFC36A),fontSize=9.sp)
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
                             val orbSize=minOf(maxWidth*0.82f,maxHeight*0.98f)
                             AndroidView(factory={ctx->OrbView(ctx).also{view->view.setFrameListener{ms,f->frameMs=ms;fps=f}}},modifier=Modifier.size(orbSize),update={it.setMode(mode)})
@@ -429,6 +435,7 @@ class MainActivity:ComponentActivity(){
                                         if(!privateMode)saveChatHistory(context,chatMessages)
                                         cloud.ask(prompt){ok,answer,model,plan->main.post{
                                             chatBusy=false
+                                            if(!ok && (answer.contains("Session expired",true)||answer.contains("Login required",true))) cloudStatus="SESSION INVALID"
                                             val updated=chatMessages.toMutableList()
                                             if(updated.isNotEmpty())updated[updated.lastIndex]=prompt to if(ok)answer else "Cloud error: $answer"
                                             chatMessages=updated

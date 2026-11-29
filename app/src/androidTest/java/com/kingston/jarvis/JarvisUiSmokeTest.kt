@@ -12,7 +12,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.rule.GrantPermissionRule
 import android.Manifest
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Before
@@ -30,12 +29,14 @@ class JarvisUiSmokeTest {
         bitmap.recycle()
     }
 
-    @get:Rule(order = 0) val microphonePermission: GrantPermissionRule =
-        GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO)
-
-    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Before fun enableIsolatedSmokeSession() {
+        // Grant only inside the GitHub emulator; this does not touch the physical phone.
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+            InstrumentationRegistry.getInstrumentation().targetContext.packageName,
+            Manifest.permission.RECORD_AUDIO
+        )
         // The first UI smoke test only needs a local authenticated shell; no network call is made.
         compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
             .edit().putString("token", "ci-ui-only-invalid-token").remove("email").apply()
