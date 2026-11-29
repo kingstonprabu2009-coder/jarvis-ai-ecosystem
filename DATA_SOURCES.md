@@ -21,3 +21,6 @@ No external training datasets imported. Add every future model, font, dataset, s
 
 ## Research and stack decision
 See [STEP0_RESEARCH.md](STEP0_RESEARCH.md) for model, hosting, Tamil speech, Media3, GLES/AGSL choices and current free-tier caveats.
+| JARVIS LoRA mini dataset | Synthetic training/evaluation examples authored specifically for this project | training/mini_dataset.jsonl | Original JARVIS content; no external dataset |
+| Qwen3-0.6B LoRA base | Optional Colab adapter experiment | https://huggingface.co/Qwen/Qwen3-0.6B | Apache-2.0 |
+| Hugging Face Transformers / PEFT / Datasets / bitsandbytes | Optional LoRA experiment dependencies | https://github.com/huggingface/transformers ; https://github.com/huggingface/peft ; https://github.com/huggingface/datasets ; https://github.com/bitsandbytes-foundation/bitsandbytes | Apache-2.0; verify exact dependency versions before distributing |
