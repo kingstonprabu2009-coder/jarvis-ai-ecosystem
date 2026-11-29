@@ -21,7 +21,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    packaging { resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}") }
+    packaging {
+        resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
+        jniLibs.pickFirsts += "**/libc++_shared.so"
+    }
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/piperRasaAssets"))
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
@@ -32,6 +36,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
+    implementation("com.github.csukuangfj.piper-phonemize:piper-phonemize:v1.6.1")
     implementation("androidx.media3:media3-common:1.5.1")
     implementation("androidx.media3:media3-transformer:1.5.1")
     implementation("androidx.media3:media3-effect:1.5.1")

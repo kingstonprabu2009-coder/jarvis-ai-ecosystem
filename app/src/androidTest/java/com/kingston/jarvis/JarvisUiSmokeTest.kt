@@ -17,6 +17,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import com.kingston.jarvis.voice.PiperRasaTamilTts
 
 @RunWith(AndroidJUnit4::class)
 class JarvisUiSmokeTest {
@@ -49,7 +50,6 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         compose.onNodeWithText("CHAT").assertIsDisplayed()
         compose.onNodeWithText("VOICE").assertIsDisplayed()
-        compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         compose.onNodeWithText("MIC: Permission granted · waiting for capture").assertIsDisplayed()
         compose.onNodeWithText("START").performClick()
         compose.onNodeWithText("MIC: Recording 4.5 seconds at 16 kHz mono…").assertIsDisplayed()
@@ -66,6 +66,23 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("versionCode 2", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("Diagnostics").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun piperRasaMaleGeneratesSampleAudio() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
+        outputDir.mkdirs()
+        val sample = File(outputDir, "piper-rasa-male-sample.wav")
+        val voice = PiperRasaTamilTts(context)
+        try {
+            val metrics = voice.synthesizeWavBlocking("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை.", sample)
+            check(sample.isFile && sample.length() > 10_000L) { "Piper Rasa WAV sample was not generated" }
+            check(metrics.sampleRate == 22050) { "Expected 22050 Hz audio, got ${metrics.sampleRate}" }
+            check(metrics.durationSeconds > 0.5f) { "Generated sample was unexpectedly short: ${metrics.durationSeconds}s" }
+            android.util.Log.i("JarvisPiperTtsTest", "Piper Rasa sample verified: ${metrics.sampleRate} Hz, ${metrics.durationSeconds}s, ${metrics.synthesisMs}ms")
+        } finally {
+            voice.release()
+        }
     }
 
     @Test fun temporaryInviteAccountLogsInAndGetsRealCloudReply() {

@@ -42,7 +42,7 @@ import com.kingston.jarvis.media.VideoSegment
 import com.kingston.jarvis.security.SafetyPolicy
 import com.kingston.jarvis.ui.OrbView
 import com.kingston.jarvis.voice.VoiceAvailability
-import com.kingston.jarvis.voice.SelectableTtsEngine
+import com.kingston.jarvis.voice.PiperRasaTamilTts
 import com.kingston.jarvis.voice.MicrophoneCapture
 import org.json.JSONArray
 import org.json.JSONObject
@@ -98,14 +98,12 @@ class MainActivity:ComponentActivity(){
     var modelChoice by remember{mutableStateOf(settingsPrefs.getString("model","Cloud")?:"Cloud")}
     var themeChoice by remember{mutableStateOf(settingsPrefs.getString("theme","Dark")?:"Dark")}
     var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
-    var selectedTtsEngine by remember{mutableStateOf(settingsPrefs.getString("tts_engine_package","")?:"")}
-    var ttsEngineStatus by remember{mutableStateOf("No alternative engine selected. Kuyil remains unavailable until its own model is installed.")}
+    var ttsEngineStatus by remember{mutableStateOf("Piper Rasa Male · preparing offline Tamil voice.")}
     var apiKeyDraft by remember{mutableStateOf("")}
     val cloud=remember{CloudBrainClient(context)}
     val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
-    val ttsController=remember{SelectableTtsEngine(context)}
-    val installedTtsEngines=remember{voice.installedTtsEngines()}
+    val ttsController=remember{PiperRasaTamilTts(context)}
     var authenticated by remember{mutableStateOf(cloud.isLoggedIn())}
     var tab by remember{mutableStateOf(if(authenticated)"LIVE" else "LOGIN")}
     var mode by remember{mutableIntStateOf(0)}
@@ -124,7 +122,7 @@ class MainActivity:ComponentActivity(){
     var micStepStatus by remember{mutableStateOf(if(micPermissionGranted)"MIC: Permission granted · waiting for capture" else "MIC: Permission not granted")}
     var sttStepStatus by remember{mutableStateOf("STT: Not started · Cloudflare Whisper Tamil selected")}
     var brainStepStatus by remember{mutableStateOf("CLOUD BRAIN: Waiting for transcript")}
-    var ttsStepStatus by remember{mutableStateOf("TTS: No selected engine" )}
+    var ttsStepStatus by remember{mutableStateOf("TTS: Piper Rasa Male · offline") }
     var audioOutputStatus by remember{mutableStateOf("AUDIO OUTPUT: Idle")}
     var liveSessionActive by remember{mutableStateOf(false)}
     var liveSessionId by remember{mutableIntStateOf(0)}
@@ -215,19 +213,14 @@ class MainActivity:ComponentActivity(){
                                         liveTranscript=liveTranscript.dropLast(1)+(transcript to answer)
                                         modelLabel="MODEL RESPONSE · $model"
                                         mode=3
-                                        if(selectedTtsEngine.isBlank()) {
-                                            ttsStepStatus="TTS BLOCKED: Select an installed Tamil-capable engine in Settings · Voice."
-                                            audioOutputStatus="AUDIO OUTPUT: No voice selected; no substitute used."
-                                            mode=5
-                                        } else {
-                                            ttsController.speakTamil(answer){status->main.post{
-                                                if(liveSessionActive && liveSessionId==sessionId) {
-                                                    ttsStepStatus=status
-                                                    audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Sent to selected Android TTS engine" else "AUDIO OUTPUT: $status"
-                                                    mode=if(status.startsWith("Speaking"))0 else 5
-                                                }
-                                            }}
-                                        }
+                                        ttsStepStatus="TTS: Piper Rasa Male · synthesizing offline Tamil audio"
+                                        ttsController.speakTamil(answer){status->main.post{
+                                            if(liveSessionActive && liveSessionId==sessionId) {
+                                                ttsStepStatus=status
+                                                audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa Male · 22.05 kHz" else "AUDIO OUTPUT: $status"
+                                                mode=if(status.startsWith("Speaking"))0 else 5
+                                            }
+                                        }}
                                     }
                                     }
                                 }}
@@ -257,15 +250,6 @@ class MainActivity:ComponentActivity(){
             startVoiceCapture()
         } else {
             micStepStatus="MIC BLOCKED: Android denied RECORD_AUDIO permission. Open App info → Permissions → Microphone and allow it."
-        }
-    }
-    LaunchedEffect(selectedTtsEngine) {
-        if(selectedTtsEngine.isNotBlank()) {
-            if(installedTtsEngines.any{it.packageName==selectedTtsEngine}) {
-                ttsController.select(selectedTtsEngine){status->main.post{ttsEngineStatus=status}}
-            } else {
-                ttsEngineStatus="UNAVAILABLE: previously selected engine is no longer installed. No fallback was used."
-            }
         }
     }
     DisposableEffect(tab) {
@@ -473,36 +457,18 @@ class MainActivity:ComponentActivity(){
                     }
                     "VOICE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("TAMIL VOICE SYSTEM",color=cyan,fontSize=18.sp)
-                        Text("STT: ${voice.tamilStt().message}",color=muted)
-                        Text("TTS: ${voice.tamilTts().message}",color=muted)
-                        Text("Kuyil male: UNAVAILABLE · Kuyil female: UNAVAILABLE · Shruti STT: ${voice.tamilStt().message}",color=Color(0xFFFFC36A),fontSize=10.sp)
-                        Text("SELECT AN INSTALLED ENGINE",color=cyan,fontSize=12.sp)
-                        if(installedTtsEngines.isEmpty()) Text("No Android TTS engines detected on this device.",color=muted,fontSize=11.sp)
-                        installedTtsEngines.forEach { option ->
-                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-                                Column(Modifier.weight(1f)){Text(option.label,color=Color.White,fontSize=11.sp);Text(option.packageName,color=muted,fontSize=9.sp)}
-                                Button(onClick={
-                                    selectedTtsEngine=option.packageName
-                                    settingsPrefs.edit().putString("tts_engine_package",option.packageName).apply()
-                                }){Text(if(selectedTtsEngine==option.packageName)"SELECTED" else "SELECT")}
-                            }
-                        }
-                        Text("Selected engine: ${selectedTtsEngine.ifBlank{"None"}}",color=muted,fontSize=10.sp)
-                        Text(ttsEngineStatus,color=if(ttsEngineStatus.startsWith("READY"))green else Color(0xFFFFC36A),fontSize=10.sp)
-                        OutlinedButton(onClick={ttsController.speakTamilSample{status->main.post{ttsEngineStatus=status}}},modifier=Modifier.fillMaxWidth(),enabled=selectedTtsEngine.isNotBlank()){Text("TEST SELECTED TAMIL VOICE")}
+                        Text("DEFAULT · PIPER RASA MALE (MEDIUM)",color=green,fontSize=12.sp)
+                        Text("Offline neural TTS · sherpa-onnx 2.0.3 · 22,050 Hz · CPU",color=muted,fontSize=11.sp)
+                        Text("Status: $ttsEngineStatus",color=muted,fontSize=10.sp)
                         OutlinedButton(onClick={
-                            val intent=android.content.Intent("android.settings.TTS_SETTINGS")
-                            val handler=intent.resolveActivity(context.packageManager)
-                            if(handler!=null){
-                                runCatching{context.startActivity(intent)}.onFailure{
-                                    ttsEngineStatus="Android TTS settings could not be opened on this device. Choose an installed engine above."
-                                }
-                            }else{
-                                ttsEngineStatus="Android TTS settings are unavailable on this device. Choose an installed engine above."
-                            }
-                        },modifier=Modifier.fillMaxWidth()){Text("OPEN ANDROID TTS ENGINE SETTINGS")}
-                        Text("Only the engine you explicitly select is initialized. Unsupported Tamil is marked unavailable; JARVIS never silently switches to Google or another voice.",color=muted,fontSize=10.sp)
-                        Text("Live Tamil STT/TTS streaming and Kuyil/Shruti models are still UNFINISHED.",color=muted,fontSize=11.sp)
+                            ttsEngineStatus="Generating offline Tamil voice sample…"
+                            ttsController.speakTamil("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை."){status->main.post{ttsEngineStatus=status}}
+                        },modifier=Modifier.fillMaxWidth()){Text("TEST MALE TAMIL VOICE")}
+                        Text("Voice model: tinisoft · Piper Tamil Rasa Male medium · CC-BY-4.0",color=muted,fontSize=10.sp)
+                        Text("Attribution: AI4Bharat Rasa expressive speech dataset; Varadhan et al., INTERSPEECH 2024. Full credit is recorded in SOURCES.md.",color=muted,fontSize=9.sp)
+                        Text("Phonemizer: piper-phonemize v1.6.1 (GPL-3.0-or-later). JARVIS source and corresponding notices are included in this repository.",color=muted,fontSize=9.sp)
+                        Text("Tamil STT: ${voice.tamilStt().message}",color=muted,fontSize=10.sp)
+                        Text("No Android/Google TTS fallback or voice selector is used.",color=green,fontSize=10.sp)
                     }
                     "TASKS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Text("TASK CONTROL",color=cyan,fontSize=18.sp)
@@ -518,11 +484,9 @@ class MainActivity:ComponentActivity(){
                         Text("Account",color=cyan,fontSize=14.sp)
                         Text(if(authenticated)"Signed in · cloud account active" else "Signed out",color=Color.White,fontSize=11.sp)
                         Text("Voice",color=cyan,fontSize=14.sp)
-                        Text("Kuyil male: UNAVAILABLE · Kuyil female: UNAVAILABLE · Shruti STT: ${voice.tamilStt().message}",color=Color(0xFFFFC36A),fontSize=10.sp)
-                        Text("Installed TTS engines: ${installedTtsEngines.joinToString{it.label}.ifBlank{"None detected"}}",color=muted,fontSize=9.sp)
-                        Text("Selected engine: ${selectedTtsEngine.ifBlank{"None"}}",color=muted,fontSize=9.sp)
-                        Text("Voice output: explicitly selected Android TTS engine",color=muted,fontSize=9.sp)
-                        Text("Engine selection and Tamil voice test are available in the VOICE tab. Kuyil is not replaced automatically.",color=muted,fontSize=9.sp)
+                        Text("Default voice: Piper Rasa Male · sherpa-onnx offline TTS",color=muted,fontSize=9.sp)
+                        Text("Voice model credit: tinisoft · CC-BY-4.0 · AI4Bharat Rasa",color=muted,fontSize=9.sp)
+                        Text("Voice status: $ttsEngineStatus",color=muted,fontSize=9.sp)
                         Text("Language",color=cyan,fontSize=14.sp)
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
                         Text("Model",color=cyan,fontSize=14.sp)

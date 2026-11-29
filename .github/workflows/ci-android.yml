@@ -73,6 +73,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download verified sherpa-onnx Android runtime
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          curl -fL --retry 3 --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar -o app/libs/sherpa-onnx-2.0.3.aar
+          echo '4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  app/libs/sherpa-onnx-2.0.3.aar' | sha256sum -c -
+      - name: Download and convert CC-BY-4.0 Piper Rasa Male model
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'onnx==1.17.0'
+          MODEL_DIR=app/build/generated/piperRasaAssets/piper-rasa
+          mkdir -p "$MODEL_DIR"
+          MODEL_URL=https://huggingface.co/tinisoft/piper-ta_IN-rasa_male-medium/resolve/0b041f8e882b1e6f41f427169be25bcb0e94f352
+          curl -fL --retry 3 --max-time 240 "$MODEL_URL/ta_IN-rasa_male-medium.onnx" -o "$MODEL_DIR/ta_IN-rasa_male-medium.onnx"
+          curl -fL --retry 3 --max-time 60 "$MODEL_URL/ta_IN-rasa_male-medium.onnx.json" -o "$RUNNER_TEMP/ta_IN-rasa_male-medium.onnx.json"
+          test "$(stat -c '%s' "$MODEL_DIR/ta_IN-rasa_male-medium.onnx")" -gt 60000000
+          python scripts/prepare_piper_rasa.py "$MODEL_DIR/ta_IN-rasa_male-medium.onnx" "$RUNNER_TEMP/ta_IN-rasa_male-medium.onnx.json" "$MODEL_DIR/tokens.txt"
       - name: Prepare private release keystore
         env:
           JARVIS_RELEASE_KEYSTORE_BASE64: ${{ secrets.JARVIS_RELEASE_KEYSTORE_BASE64 }}
@@ -171,6 +191,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Download verified sherpa-onnx Android runtime for instrumentation build
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          curl -fL --retry 3 --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar -o app/libs/sherpa-onnx-2.0.3.aar
+          echo '4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  app/libs/sherpa-onnx-2.0.3.aar' | sha256sum -c -
       - name: Rebuild instrumentation APK
         run: gradle --no-daemon :app:assembleDebugAndroidTest
       - name: Sign instrumentation APK with permanent release certificate
@@ -293,6 +319,7 @@ jobs:
             emulator-instrumentation.log
             emulator-screenshot.png
             emulator-chat-screenshots/*.png
+            emulator-chat-screenshots/*.wav
             ${{ runner.temp }}/jarvis-ci-cleanup.txt
           if-no-files-found: warn
           retention-days: 30

@@ -16,7 +16,7 @@ if grep -Fq 'Cloud error:' emulator-instrumentation.log; then
   echo "Cloud error detected in instrumentation output." >&2
   TEST_STATUS=1
 fi
-if ! grep -Fq 'OK (2 tests)' emulator-instrumentation.log; then
+if ! grep -Fq 'OK (3 tests)' emulator-instrumentation.log; then
   echo "Instrumentation did not report a successful test run." >&2
   TEST_STATUS=1
 fi
@@ -28,6 +28,7 @@ adb pull /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/. emulator-chat
 if [ "$TEST_STATUS" -eq 0 ]; then
   test -s emulator-chat-screenshots/chat-message-bubble.png || TEST_STATUS=1
   test -s emulator-chat-screenshots/chat-cloud-ai-reply.png || TEST_STATUS=1
+  test -s emulator-chat-screenshots/piper-rasa-male-sample.wav || TEST_STATUS=1
 fi
 
 exit "$TEST_STATUS"

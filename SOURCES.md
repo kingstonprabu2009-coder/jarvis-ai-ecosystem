@@ -62,3 +62,14 @@ The daily collector now targets `community-datasets/offenseval_dravidian` / `tam
 | https://huggingface.co/sulabhkatiyar/indic-tiny-tts-tamil | Acoustic model CC-BY-4.0; vocoder MIT; code MIT per model card | Alternate Tamil TTS candidate for later benchmark; male-speaker suitability and sherpa-onnx compatibility must be established before use. |
 
 **Research constraints:** No commercial-AI generated outputs, scraped endpoints, private/gated data, or untrusted code were used. The MMS checkpoints are explicitly excluded because their CC-BY-NC-4.0 license does not permit the intended commercial use. No model has been downloaded or bundled in this research-only pass.
+
+## 2026-11-29 — Integrated offline Tamil male voice
+
+| Component | Pinned source | License / obligations | Integration |
+|---|---|---|---|
+| Piper Tamil Rasa Male medium | [tinisoft/piper-ta_IN-rasa_male-medium](https://huggingface.co/tinisoft/piper-ta_IN-rasa_male-medium/tree/0b041f8e882b1e6f41f427169be25bcb0e94f352) at revision `0b041f8e882b1e6f41f427169be25bcb0e94f352` | CC-BY-4.0; attribution required; commercial use allowed | Bundled as a CI-generated Android asset, converted to sherpa-onnx VITS metadata and `tokens.txt`; 22,050 Hz male Tamil voice. Model weights are not committed to Git. |
+| sherpa-onnx Android runtime | [k2-fsa/sherpa-onnx v2.0.3](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3) | Apache-2.0 | Official Android AAR; pinned SHA-256 `4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50`; CPU inference. |
+| Piper phonemizer | [csukuangfj/piper-phonemize v1.6.1](https://github.com/csukuangfj/piper-phonemize/tree/v1.6.1) | GPL-3.0-or-later; commercial use is permitted, but distribution of the linked app/runtime must satisfy GPL source and notice obligations | Android JitPack dependency; produces Tamil IPA codepoints passed to sherpa-onnx. Corresponding source and license are publicly available at the pinned upstream revision. |
+| Voice provenance | [AI4Bharat Rasa dataset](https://huggingface.co/datasets/ai4bharat/Rasa), [INTERSPEECH 2024 paper](https://arxiv.org/abs/2407.14056) | Dataset/model card attribution terms apply; raw dataset is not bundled | Credit: tinisoft, “Piper Tamil — Rasa Male (medium),” trained on the male speaker of AI4Bharat Rasa. Citation: Praveen Srinivasa Varadhan, Ashwin Sankar, Giri Raju, and Mitesh M. Khapra, “Rasa: Building Expressive Speech Synthesis Systems for Indian Languages in Low-resource Settings,” Proc. INTERSPEECH 2024. |
+
+The Android VOICE screen identifies the model and its license. No Android system TTS, Google TTS, or other voice fallback is selected. The CI emulator test synthesizes a WAV using the same bundled model and sherpa-onnx runtime; a sample WAV and synthesis metrics are uploaded as CI proof. Device playback latency and POCO M3 performance still require device measurement.
