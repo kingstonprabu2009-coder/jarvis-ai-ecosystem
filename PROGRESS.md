@@ -155,3 +155,8 @@ The current APK is a functional prototype, not the full commercial-grade assista
 ### GLM response diagnostic from Actions run 46243773202
 - Worker published successfully with D1 and `JARVIS_R2_ENABLED=false`; GET /health returned HTTP 200. Model call returned an OpenAI-compatible response envelope with `id, object, created, model, choices, usage`, but `choices[0].message.content` was empty. No model reply has been claimed.
 - Cloudflare's own provider examples document `chat_template_kwargs: { enable_thinking: false }` and `reasoning_effort: null` as explicit thinking-disable controls. Applied both to avoid the reasoning channel consuming the smoke-test output budget. Next CI run will expose finish_reason/usage/content length only if output remains empty.
+
+
+### Source/progress file-link correction
+- Actions run 46243919513 exposed a typecheck failure after a working-tree hard link caused appending progress notes to also append Markdown into `cloud/worker/src/index.ts`. Exact CI error began `src/index.ts(152,180): error TS1434` and cascaded through lines 155-157.
+- Restored the Worker source from the prior Git commit and atomically replaced the two paths to separate them. Reapplied the thinking-disable change to the TypeScript source only. The next Actions run will validate the correction; no local builds or tests were run.
