@@ -9,6 +9,7 @@ const json = (data: unknown, status=200, headers: HeadersInit={}) => {
  const h=new Headers(headers);h.set("content-type","application/json; charset=utf-8");h.set("cache-control","no-store");
  return new Response(JSON.stringify(data), {status,headers:h});
 };
+function safeError(value:any,max=180){return String(value?.message||value).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)\s*([=:])\s*[^\s,;]+/gi,"$1$2[redacted]").replace(/\b[A-Za-z0-9_-]{48,}\b/g,"[redacted]").slice(0,max);}
 async function sha(value:string){const b=await crypto.subtle.digest("SHA-256",encoder.encode(value));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");}
 function b64(b:ArrayBuffer){return btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");}
 const PBKDF2_ITERATIONS=100000; // Cloudflare Workers WebCrypto rejects values above 100,000.
@@ -93,7 +94,7 @@ async function route(req:Request,env:Env):Promise<Response>{
    const passed=registered.status===200&&signed.status===200&&wrong.status===401&&signedOut.status===200&&badInvite.status===403;
    return json({status:passed?"passed":"failed",results,temp_account_created:!!testUserId,cleanup:"completed"},passed?200:500);
   }catch(e:any){
-   const detail=String(e?.message||e).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)[=: ]+[^\s,;]+/gi,"$1=[redacted]").slice(0,180);
+   const detail=safeError(e);
    console.error("[auth.self-test] failed",{message:detail});
    return json({status:"failed",error:detail||"Unknown auth test error",temp_account_created:!!testUserId},503);
   }finally{
@@ -128,13 +129,13 @@ async function route(req:Request,env:Env):Promise<Response>{
    await env.DB.prepare("UPDATE invites SET uses_left=MAX(0,uses_left-1),revoked=CASE WHEN ?='owner' THEN 1 ELSE revoked END WHERE code_hash=? AND uses_left>0").bind(role,inviteHash).run();
   }catch(e:any){
    const message=String(e?.message||e),code=String(e?.code||"");
-   console.error("[auth.register] database operation failed",{code,message:message.slice(0,180)});
+   console.error("[auth.register] database operation failed",{code,message:safeError(message)});
    if(/unique constraint/i.test(message))return json({error:"An account with this email already exists."},409);
    return json({error:"Registration database operation failed. Please retry; support diagnostics are recorded without credentials."},503);
   }
   const session=token();
   try{await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)").bind(await sha(session),id,now()+2592000,now()).run();}
-  catch(e:any){console.error("[auth.register] session creation failed",{message:String(e?.message||e).slice(0,180)});await env.DB.prepare("DELETE FROM users WHERE id=?").bind(id).run();return json({error:"Account was not activated because session creation failed. Please retry."},503);}
+  catch(e:any){console.error("[auth.register] session creation failed",{message:safeError(e)});await env.DB.prepare("DELETE FROM users WHERE id=?").bind(id).run();return json({error:"Account was not activated because session creation failed. Please retry."},503);}
   return json({user_id:id,access_token:session,token_type:"Bearer",expires_in:2592000,role});
  }
  if(path==="/v1/auth/login"&&method==="POST"){
@@ -218,4 +219,4 @@ async function route(req:Request,env:Env):Promise<Response>{
  if(path==="/v1/actions"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT action,outcome,created_at FROM actions WHERE user_id=? ORDER BY created_at DESC LIMIT 100").bind(uid).all();return json({items:rows.results||[]});}
  return json({error:"Not found"},404);
 }
-export default {async fetch(req:Request,env:Env){try{await init(env);const response=await route(req,env);const headers=new Headers(response.headers);headers.set("access-control-allow-origin",env.JARVIS_ALLOWED_ORIGIN||"*");headers.set("vary","Origin");return new Response(response.body,{status:response.status,headers});}catch(e:any){const msg=String(e?.message||e),path=new URL(req.url).pathname;console.error("[worker.request] failed",{path,code:String(e?.code||""),message:msg.slice(0,220)});if(msg==="AUTH_REQUIRED")return json({error:"Login required"},401);if(msg==="SESSION_EXPIRED")return json({error:"Session expired"},401);if(msg==="ADMIN_REQUIRED")return json({error:"Admin authorization required"},403);if(/no such table|no such column/i.test(msg))return json({error:"Cloud database schema is not ready. Apply the JARVIS D1 migrations and retry."},503);if(path==="/v1/auth/register")return json({error:"Registration service temporarily unavailable. Please retry shortly."},503);return json({error:"Cloud brain temporarily unavailable. Please retry."},503);}}};
+export default {async fetch(req:Request,env:Env){try{await init(env);const response=await route(req,env);const headers=new Headers(response.headers);headers.set("access-control-allow-origin",env.JARVIS_ALLOWED_ORIGIN||"*");headers.set("vary","Origin");return new Response(response.body,{status:response.status,headers});}catch(e:any){const msg=String(e?.message||e),path=new URL(req.url).pathname;console.error("[worker.request] failed",{path,code:String(e?.code||""),message:safeError(msg,220)});if(msg==="AUTH_REQUIRED")return json({error:"Login required"},401);if(msg==="SESSION_EXPIRED")return json({error:"Session expired"},401);if(msg==="ADMIN_REQUIRED")return json({error:"Admin authorization required"},403);if(/no such table|no such column/i.test(msg))return json({error:"Cloud database schema is not ready. Apply the JARVIS D1 migrations and retry."},503);if(path==="/v1/auth/register")return json({error:"Registration service temporarily unavailable. Please retry shortly."},503);return json({error:"Cloud brain temporarily unavailable. Please retry."},503);}}};
