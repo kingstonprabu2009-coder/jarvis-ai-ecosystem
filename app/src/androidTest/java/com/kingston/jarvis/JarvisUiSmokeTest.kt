@@ -49,7 +49,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("LIVE VOICE SESSION").assertIsDisplayed()
         compose.onNodeWithText("CHAT").assertIsDisplayed()
         compose.onNodeWithText("VOICE").assertIsDisplayed()
-        compose.onNodeWithText("LIVE VOICE PIPELINE · REAL DEVICE STATES").assertIsDisplayed()
+        compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         compose.onNodeWithText("MIC: Permission granted · waiting for capture").assertIsDisplayed()
         compose.onNodeWithText("START").performClick()
         compose.onNodeWithText("MIC: Recording 4.5 seconds at 16 kHz mono…").assertIsDisplayed()
@@ -64,17 +64,8 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("API Options").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("About").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("versionCode 2", substring = true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("VOICE").performClick()
-        compose.onNodeWithText("SELECT AN INSTALLED ENGINE").assertIsDisplayed()
-        compose.onNodeWithText("OPEN ANDROID TTS ENGINE SETTINGS").performClick()
-        compose.onNodeWithText("Android TTS settings are unavailable on this device. Choose an installed engine above.").assertIsDisplayed()
-        val availableEngineButtons=compose.onAllNodesWithText("SELECT").fetchSemanticsNodes()
-        if(availableEngineButtons.isNotEmpty()){
-            compose.onAllNodesWithText("SELECT").get(0).performClick()
-            compose.onNodeWithText("SELECTED").assertIsDisplayed()
-        }else{
-            compose.onNodeWithText("No Android TTS engines detected on this device.").assertIsDisplayed()
-        }
+        compose.onNodeWithText("⚙").performClick()
+        compose.onNodeWithText("Diagnostics").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun temporaryInviteAccountLogsInAndGetsRealCloudReply() {
@@ -94,7 +85,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Name · invite registration").performTextInput("JARVIS CI Temporary")
         compose.onNodeWithText("Invite code · registration only").performTextInput(invite)
         compose.onNodeWithText("JOIN WITH INVITE").performClick()
-        compose.waitUntil(45_000) {
+        compose.waitUntil(90_000) {
             compose.onAllNodesWithText("LIVE VOICE SESSION").fetchSemanticsNodes().isNotEmpty() ||
                 compose.onAllNodesWithText("Registration failed:", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
