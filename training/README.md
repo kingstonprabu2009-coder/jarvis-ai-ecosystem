@@ -1,8 +1,7 @@
-# JARVIS LoRA experiment (Colab)
+# JARVIS Colab training
 
-1. Open a new Google Colab notebook and select a free GPU runtime if one is available.
-2. Clone the private JARVIS repository in that notebook (or upload this `training/` folder).
-3. Install dependencies: `pip install -U transformers datasets peft bitsandbytes accelerate`
-4. Run `python training/finetune_lora_colab.py` from the repository root.
+Open training/JARVIS_Cloud_Data_and_LoRA.ipynb in Google Colab. Store the named values in Colab Secrets first, choose a free GPU runtime if available, then tap Runtime → Run all once.
 
-The script uses the Apache-2.0 Qwen3-0.6B base model and the small, hand-authored JSONL examples in `mini_dataset.jsonl`. It reports before/after exact-match and valid-JSON rates on a held-out split, then saves a local adapter. It does not train on commercial assistant outputs, upload data, or require API keys. The tiny dataset is only a pipeline smoke experiment; it is not sufficient evidence of general Tamil quality or production performance. Colab GPU access is variable and not guaranteed.
+The notebook retrieves this private GitHub repository using a read-only GITHUB_TOKEN, runs the chunked data pipeline, uploads only cleaned outputs to a private Hugging Face dataset repo named jarvis-data, runs a Qwen3-0.6B LoRA experiment, and uploads the adapter to a private model repo named jarvis-brain-lora. The notebook never downloads model weights to the phone. All model downloads/training occur inside Colab's temporary VM.
+
+Free Colab GPU access is variable and not guaranteed. The training dataset currently contains a small hand-authored pilot set; the pipeline does not invent task labels from raw public text. The resulting metrics are pilot metrics, not proof of broad Tamil quality. A future cloud adapter serving integration still requires matching a Cloudflare Workers AI LoRA-capable base model and validating the adapter format.

@@ -1,0 +1,106 @@
+export interface Env {
+  DB: D1Database; AI: Ai; PROJECTS: R2Bucket; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string;
+  JARVIS_BOOTSTRAP_INVITE?: string; JARVIS_OWNER_EMAIL?: string; JARVIS_ALLOWED_ORIGIN?: string; JARVIS_INGEST_TOKEN?: string;
+}
+const MODEL_DEFAULT = "@cf/zai-org/glm-4.7-flash";
+const encoder = new TextEncoder();
+const now = () => Math.floor(Date.now()/1000);
+const json = (data: unknown, status=200, headers: HeadersInit={}) => {
+ const h=new Headers(headers);h.set("content-type","application/json; charset=utf-8");h.set("cache-control","no-store");
+ return new Response(JSON.stringify(data), {status,headers:h});
+};
+async function sha(value:string){const b=await crypto.subtle.digest("SHA-256",encoder.encode(value));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");}
+function b64(b:ArrayBuffer){return btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");}
+async function passwordHash(password:string,salt:string){const key=await crypto.subtle.importKey("raw",encoder.encode(password),"PBKDF2",false,["deriveBits"]);return b64(await crypto.subtle.deriveBits({name:"PBKDF2",salt:encoder.encode(salt),iterations:210000,hash:"SHA-256"},key,256));}
+function token(){const b=new Uint8Array(32);crypto.getRandomValues(b);return b64(b);}
+async function body<T>(r:Request):Promise<T>{return await r.json() as T;}
+async function userId(req:Request,env:Env){const t=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");if(!t)throw new Error("AUTH_REQUIRED");const row=await env.DB.prepare("SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?").bind(await sha(t),now()).first<{user_id:string}>();if(!row)throw new Error("SESSION_EXPIRED");return row.user_id;}
+async function requireAdmin(uid:string,env:Env){const row=await env.DB.prepare("SELECT role FROM users WHERE id=?").bind(uid).first<{role:string}>();if(!row||!["owner","admin"].includes(row.role))throw new Error("ADMIN_REQUIRED");return row.role;}
+function isBlocked(s:string){return /\b(pay|payment|upi|banking|bank account|transfer money|send money|withdraw|deposit money|trade stocks|buy stocks|sell stocks|wire transfer)\b/i.test(s);}
+function plan(prompt:string){const bits=prompt.split(/\bthen\b|[,;]+/i).map(x=>x.trim()).filter(Boolean);const descriptions=bits.length>1?bits:["Understand: "+prompt,"Prepare a safe plan","Verify the result"];return {goal:prompt,steps:descriptions.map((description,i)=>({id:i+1,description,status:"pending"}))};}
+async function init(env:Env){if(!env.JARVIS_BOOTSTRAP_INVITE)return;const h=await sha(env.JARVIS_BOOTSTRAP_INVITE);await env.DB.prepare("INSERT OR IGNORE INTO invites(code_hash,role,uses_left,expires_at) VALUES(?,?,1,?)").bind(h,"owner",now()+31536000).run();}
+async function route(req:Request,env:Env):Promise<Response>{
+ const u=new URL(req.url),path=u.pathname,method=req.method;
+ if(method==="OPTIONS")return new Response(null,{status:204,headers:{"access-control-allow-origin":env.JARVIS_ALLOWED_ORIGIN||"*","access-control-allow-methods":"GET,POST,DELETE,OPTIONS","access-control-allow-headers":"authorization,content-type"}});
+ if(path==="/health"&&method==="GET")return json({status:"ok",service:"jarvis-cloud-brain",provider:"cloudflare_workers_ai",model:env.JARVIS_MODEL||MODEL_DEFAULT,mode:"cloud"});
+ if(path==="/v1/auth/register"&&method==="POST"){
+  const x=await body<{email:string,name:string,password:string,invite_code:string}>(req);
+  if(!x.email||!x.name||!x.password||x.password.length<10||!x.invite_code)return json({error:"Email, name, invite code and password (10+ characters) required"},400);
+  const codeHash=await sha(x.invite_code),invite=await env.DB.prepare("SELECT role,uses_left,expires_at,revoked FROM invites WHERE code_hash=?").bind(codeHash).first<any>();
+  if(!invite||invite.revoked||invite.uses_left<1||invite.expires_at<now())return json({error:"Invite code invalid or expired"},403);
+  const count=await env.DB.prepare("SELECT COUNT(*) n FROM users").first<{n:number}>();if((count?.n||0)>=11)return json({error:"JARVIS account limit reached"},403);
+  const email=x.email.trim().toLowerCase(),id=crypto.randomUUID(),salt=token(),hash=await passwordHash(x.password,salt);
+  try{await env.DB.batch([env.DB.prepare("INSERT INTO users(id,email,name,password_salt,password_hash,role,created_at) VALUES(?,?,?,?,?,?,?)").bind(id,email,x.name.trim(),salt,hash,invite.role,now()),env.DB.prepare("UPDATE invites SET uses_left=uses_left-1 WHERE code_hash=? AND uses_left>0").bind(codeHash)]);}catch{return json({error:"Account could not be created; email may already exist"},409);}
+  const session=token();await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)").bind(await sha(session),id,now()+2592000,now()).run();
+  return json({user_id:id,access_token:session,token_type:"Bearer",expires_in:2592000,role:invite.role});
+ }
+ if(path==="/v1/auth/login"&&method==="POST"){
+  const x=await body<{email:string,password:string}>(req),row=await env.DB.prepare("SELECT id,password_salt,password_hash,role FROM users WHERE email=?").bind((x.email||"").toLowerCase()).first<any>();
+  if(!row||await passwordHash(x.password||"",row.password_salt)!==row.password_hash)return json({error:"Invalid credentials"},401);
+  const session=token();await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)").bind(await sha(session),row.id,now()+2592000,now()).run();
+  return json({user_id:row.id,access_token:session,token_type:"Bearer",expires_in:2592000,role:row.role});
+ }
+ if(path==="/v1/auth/logout"&&method==="POST"){const uid=await userId(req,env),t=(req.headers.get("authorization")||"").slice(7);await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha(t)).run();return json({logged_out:true,user_id:uid});}
+ if(path==="/v1/profile"&&method==="GET"){const uid=await userId(req,env),row=await env.DB.prepare("SELECT id,email,name,role,created_at FROM users WHERE id=?").bind(uid).first();return json(row);}
+ if(path==="/v1/brain/ask"&&method==="POST"){
+  const uid=await userId(req,env),x=await body<{prompt:string}>(req),prompt=(x.prompt||"").trim();if(!prompt||prompt.length>8000)return json({error:"Prompt must contain 1-8000 characters"},400);
+  if(isBlocked(prompt)){await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"blocked_financial_action",now()).run();return json({status:"blocked",answer:"Banking, payment and financial transactions are blocked in JARVIS.",route:{provider:"none",model:"none"}});}
+  const memories=await env.DB.prepare("SELECT kind,content FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 8").bind(uid).all();
+  const terms=prompt.split(/\s+/).filter(x=>x.length>2).slice(0,6).map(x=>'"'+x.replace(/"/g,'')+'"').join(" OR ");
+  let docs:any={results:[]};if(terms){try{docs=await env.DB.prepare("SELECT k.title,k.content,k.source FROM knowledge_fts f JOIN knowledge k ON k.id=f.rowid WHERE knowledge_fts MATCH ? LIMIT 5").bind(terms).all();}catch{}}
+  const context=[...(memories.results||[]).map((m:any)=>"Memory ("+m.kind+"): "+m.content),...(docs.results||[]).map((d:any)=>"Knowledge ("+d.source+"/"+d.title+"): "+d.content.slice(0,1800))].join("\n\n");
+  const model=env.JARVIS_MODEL||MODEL_DEFAULT;
+  try{
+   const out:any=await env.AI.run(model,{messages:[{role:"system",content:"You are JARVIS, a truthful assistant. Follow the user language; use Tanglish when requested. Use retrieved context only when relevant. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions."},{role:"user",content:"Context:\n"+(context||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt}],max_tokens:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200))),temperature:0.35});
+   const answer=String(out?.response||out?.choices?.[0]?.message?.content||"").trim();if(!answer)throw new Error("empty_model_response");
+   await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"cloud_model_success:"+model,now()).run();
+   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},sources:docs.results||[],memory_used:(memories.results||[]).length,plan:plan(prompt),self_check:{success:true,check:"non-empty model response"}});
+  }catch(e:any){const msg=String(e?.message||e);const limited=/limit|quota|neurons|429|rate/i.test(msg);await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,limited?"cloud_limit":"cloud_inference_error",now()).run();return json({status:limited?"limit_reached":"cloud_error",answer:limited?"Cloud AI free daily allowance reached. Try again after the daily reset, or enable your downloaded Local model in Settings.":"Cloud AI is temporarily unavailable. No reply was generated. Check connection and retry; Local model is used only if you explicitly enabled it.",route:{provider:"Cloudflare Workers AI",model},error_code:limited?"CLOUD_LIMIT":"CLOUD_INFERENCE_ERROR"},limited?429:503);}
+ }
+ if(path==="/v1/memory"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT id,kind,content,created_at FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 200").bind(uid).all();return json({items:rows.results||[]});}
+ if(path==="/v1/memory"&&method==="POST"){const uid=await userId(req,env),x=await body<{kind:string,content:string}>(req);if(!x.content||x.content.length>4000)return json({error:"Memory content length invalid"},400);await env.DB.prepare("INSERT INTO memories(user_id,kind,content,created_at) VALUES(?,?,?,?)").bind(uid,x.kind||"preference",x.content,now()).run();return json({saved:true});}
+ if(path.startsWith("/v1/memory/")&&method==="DELETE"){const uid=await userId(req,env),id=Number(path.split("/").pop());const r=await env.DB.prepare("DELETE FROM memories WHERE id=? AND user_id=?").bind(id,uid).run();return json({deleted:(r.meta.changes||0)>0});}
+ if(path==="/v1/admin/invites"&&method==="POST"){const uid=await userId(req,env);await requireAdmin(uid,env);const x=await body<{role:"user"|"admin",uses:number}>(req);if(!["user","admin"].includes(x.role))return json({error:"Invalid invite role"},400);const code=token();await env.DB.prepare("INSERT INTO invites(code_hash,role,uses_left,expires_at) VALUES(?,?,?,?)").bind(await sha(code),x.role,Math.min(10,Math.max(1,x.uses||1)),now()+604800).run();return json({invite_code:code,role:x.role});}
+ if(path==="/v1/ingest/knowledge"&&method==="POST"){
+  const supplied=req.headers.get("x-jarvis-ingest-token")||"";
+  if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Ingest authorization failed"},401);
+  const x=await body<{documents:Array<{source:string,title:string,content:string}>}>(req);
+  const docs=(x.documents||[]).slice(0,20).filter(d=>d.title&&d.content&&d.content.length<=8000);
+  if(!docs.length)return json({error:"No valid documents; send up to 20 documents per request"},400);
+  const statements=docs.map(d=>env.DB.prepare("INSERT INTO knowledge(source,title,content,created_at) VALUES(?,?,?,?)").bind(String(d.source||"dataset").slice(0,180),String(d.title).slice(0,240),String(d.content),now()));
+  await env.DB.batch(statements);return json({inserted:docs.length});
+ }
+ if(path==="/v1/admin/knowledge"&&method==="POST"){
+  const uid=await userId(req,env);await requireAdmin(uid,env);
+  const x=await body<{documents:Array<{source:string,title:string,content:string}>}>(req);
+  const docs=(x.documents||[]).slice(0,20).filter(d=>d.title&&d.content&&d.content.length<=8000);
+  if(!docs.length)return json({error:"No valid documents; send up to 20 documents per request"},400);
+  const statements=docs.map(d=>env.DB.prepare("INSERT INTO knowledge(source,title,content,created_at) VALUES(?,?,?,?)").bind(String(d.source||"dataset").slice(0,180),String(d.title).slice(0,240),String(d.content),now()));
+  await env.DB.batch(statements);return json({inserted:docs.length});
+ }
+ if(path==="/v1/admin/users"&&method==="GET"){const uid=await userId(req,env);await requireAdmin(uid,env);const rows=await env.DB.prepare("SELECT id,email,name,role,created_at FROM users ORDER BY created_at LIMIT 11").all();return json({users:rows.results||[],limit:11});}
+ if(path==="/v1/projects"&&method==="GET"){
+  const uid=await userId(req,env),objects=await env.PROJECTS.list({prefix:uid+"/",limit:500});
+  return json({items:objects.objects.map(o=>({id:o.key.slice(uid.length+1),size:o.size,uploaded:o.uploaded.toISOString()}))});
+ }
+ if(path.startsWith("/v1/projects/")){
+  const uid=await userId(req,env),id=decodeURIComponent(path.slice("/v1/projects/".length));
+  if(!/^[a-zA-Z0-9._-]{1,120}$/.test(id))return json({error:"Invalid project id"},400);
+  const key=uid+"/"+id;
+  if(method==="PUT"){
+   const contentType=req.headers.get("content-type")||"application/octet-stream";
+   if(!req.body)return json({error:"Project body is empty"},400);
+   const object=await env.PROJECTS.put(key,req.body,{httpMetadata:{contentType},customMetadata:{owner:uid}});
+   return json({saved:true,id,size:object.size,etag:object.etag});
+  }
+  if(method==="GET"){
+   const object=await env.PROJECTS.get(key);if(!object)return json({error:"Project not found"},404);
+   const headers=new Headers();object.writeHttpMetadata(headers);headers.set("etag",object.httpEtag);headers.set("cache-control","private, no-store");
+   return new Response(object.body,{headers});
+  }
+  if(method==="DELETE"){await env.PROJECTS.delete(key);return json({deleted:true,id});}
+ }
+ if(path==="/v1/actions"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT action,outcome,created_at FROM actions WHERE user_id=? ORDER BY created_at DESC LIMIT 100").bind(uid).all();return json({items:rows.results||[]});}
+ return json({error:"Not found"},404);
+}
+export default {async fetch(req:Request,env:Env){try{await init(env);const response=await route(req,env);const headers=new Headers(response.headers);headers.set("access-control-allow-origin",env.JARVIS_ALLOWED_ORIGIN||"*");headers.set("vary","Origin");return new Response(response.body,{status:response.status,headers});}catch(e:any){const msg=String(e?.message||e);return json({error:msg==="AUTH_REQUIRED"?"Login required":msg==="SESSION_EXPIRED"?"Session expired":msg==="ADMIN_REQUIRED"?"Admin authorization required":"Cloud brain internal error"},msg==="AUTH_REQUIRED"||msg==="SESSION_EXPIRED"?401:msg==="ADMIN_REQUIRED"?403:500);}}};

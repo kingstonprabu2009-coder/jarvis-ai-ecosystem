@@ -24,3 +24,10 @@ The current editor exports sequential multi-clip montages and supports per-segme
 
 ## Safety boundary
 The Android and Python safety policies block known Indian payment/banking package IDs and reject financial transaction intents. The accessibility service refuses to tap while a blocked app or credential/password screen is active. These are guardrails, not a claim that all possible financial apps or screen types are exhaustively detected; the denylist must be maintained.
+
+## Cloud-first brain (new architecture)
+The Android client now expects a Cloudflare Workers AI brain. It does not fabricate offline answers. Deploy the Worker from cloud/worker via the conditional GitHub Actions job, set the resulting HTTPS Worker URL in the app's Settings, then register the owner using the one-time bootstrap invite. The Worker uses D1 for accounts, sessions, memory, action logs and RAG documents; R2 for per-user project objects; Workers AI for cloud inference.
+
+The optional local Qwen3.5-0.8B Q4_0 download is not bundled and remains OFF. The current APK can download the model only after an explicit tap, but local llama.cpp inference is not yet integrated; the switch is disabled until that engine is added and validated.
+
+See training/JARVIS_Cloud_Data_and_LoRA.ipynb for the Colab pipeline. No raw datasets are committed to this repository.

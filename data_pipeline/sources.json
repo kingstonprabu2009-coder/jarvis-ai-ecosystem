@@ -1,0 +1,65 @@
+{
+  "huggingface_datasets": [
+    {
+      "id": "wikimedia/wikipedia",
+      "config": "20231101.ta",
+      "kind": "tamil_wikipedia"
+    },
+    {
+      "id": "ai4bharat/IndicCorp",
+      "config": null,
+      "kind": "tamil_corpus"
+    },
+    {
+      "id": "ai4bharat/samanantar",
+      "config": null,
+      "kind": "tamil_parallel"
+    },
+    {
+      "id": "mozilla-foundation/common_voice_17_0",
+      "config": "ta",
+      "kind": "tamil_speech_metadata"
+    },
+    {
+      "id": "ai4bharat/IndicVoices",
+      "config": null,
+      "kind": "tamil_speech"
+    }
+  ],
+  "github_repository_searches": [
+    "Android Media3 Transformer Kotlin video editor",
+    "OpenGL ES GLSL holographic particle shader",
+    "Lottie motion graphics animation templates",
+    "FFmpeg video editing filter graph examples",
+    "Remotion motion graphics templates"
+  ],
+  "stock_media_queries": [
+    "cinematic",
+    "motion graphics",
+    "abstract technology",
+    "particle background",
+    "travel aerial"
+  ],
+  "kaggle_queries": [
+    "Tamil language dataset",
+    "video action recognition",
+    "video editing dataset",
+    "motion graphics"
+  ],
+  "arxiv_queries": [
+    "video editing",
+    "motion graphics",
+    "video understanding",
+    "shader graphics",
+    "Tamil speech recognition",
+    "Tamil text to speech",
+    "Android UI automation"
+  ],
+  "semantic_scholar_queries": [
+    "video editing motion graphics",
+    "video action recognition",
+    "Tamil speech recognition",
+    "multilingual text to speech",
+    "Android UI automation"
+  ]
+}

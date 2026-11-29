@@ -48,3 +48,13 @@ Research sources:
 - Media3 Transformer: https://developer.android.com/media/implement/editing-app
 - Media3 Composition: https://developer.android.com/media/media3/transformer/composition
 - Android AGSL: https://developer.android.com/develop/ui/views/graphics/agsl
+
+## Cloud-first revision — 29 Nov 2026
+- Selected hosted brain: Cloudflare Workers + Workers AI + D1 + R2. Primary free-tier chat candidate: @cf/zai-org/glm-4.7-flash (multilingual, 131,072-token context, reasoning and function calling; listed in the current Workers AI model catalog and not marked deprecated). Do not assume unlimited inference: Workers AI free allocation is 10,000 Neurons/day, resets at 00:00 UTC; requests fail when quota is exhausted. The 27B Qwen3.8 model is not the default; the older Qwen3-30B-A3B model is marked deprecated in the current catalog.
+- Workers Free plan: 100,000 requests/day, 10 ms CPU time per invocation, 128 MB memory and 50 subrequests per invocation. This is suitable for a thin authenticated API and routing, not for running a custom large model inside the Worker.
+- D1 Free: 5 million rows read/day, 100,000 rows written/day and 5 GB total account storage; current D1 limits list a 500 MB maximum size per free database. Daily limits reset at 00:00 UTC and operations fail when exceeded.
+- R2 Standard free tier: 10 GB-month storage, 1 million Class A operations/month, 10 million Class B operations/month, and no egress charges. R2 storage and operation quotas are separate from Workers AI quota.
+- Hugging Face Inference Providers is not selected as the production fallback: current official pricing docs say Free accounts receive no included credits. Older pages showed $0.10; rely on the current pricing page, not the stale figure.
+- Colab free tier: GPU availability is dynamic and not guaranteed; Google says free notebooks run for at most 12 hours depending on availability and usage. Training must be best-effort and report skipped/no-GPU honestly.
+- Optional phone model candidate: ggml-org/Qwen3.5-0.8B-GGUF, Apache-2.0. Q4_0 file is 563 MB. llama.cpp documents Android builds and Android inference. This is a small fallback, not comparable to the cloud model. The model is not bundled; it is offered as a user-triggered download. The current APK has not integrated the inference runtime, so its enable switch remains disabled.
+- Cloudflare AI routing and cloud quota errors are surfaced explicitly. No fake offline reply and no silent switch to local.

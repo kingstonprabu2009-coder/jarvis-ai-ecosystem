@@ -17,7 +17,38 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: pip install -r backend/requirements.txt
-      - run: PYTHONPATH=backend pytest -q backend/tests
+      - run: PYTHONPATH=backend pytest -q backend/tests data_pipeline/test_pipeline.py
+  cloud-worker-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloud/worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm run typecheck
+  deploy-cloud-brain:
+    needs: [brain-tests, cloud-worker-check]
+    if: ${{ vars.CLOUDFLARE_DEPLOY == 'true' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloud/worker
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      JARVIS_BOOTSTRAP_INVITE: ${{ secrets.JARVIS_BOOTSTRAP_INVITE }}
+      JARVIS_INGEST_TOKEN: ${{ secrets.JARVIS_INGEST_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: bash ./deploy.sh
   android-build:
     runs-on: ubuntu-latest
     steps:

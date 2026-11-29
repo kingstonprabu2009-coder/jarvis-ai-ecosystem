@@ -7,12 +7,16 @@ from transformers import AutoTokenizer, AutoModelForCausalLM, BitsAndBytesConfig
 from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
 
 MODEL = os.getenv("JARVIS_BASE_MODEL", "Qwen/Qwen3-0.6B")
-DATA = Path(os.getenv("JARVIS_DATA", "training/mini_dataset.jsonl"))
+DATA = Path(os.getenv("JARVIS_DATA", "data_pipeline/output/sft/train.jsonl"))
+EVAL_DATA = Path(os.getenv("JARVIS_EVAL_DATA", "data_pipeline/output/eval/heldout.jsonl"))
 OUT = Path("/content/jarvis-lora-adapter")
-rows = [json.loads(line) for line in DATA.read_text(encoding="utf-8").splitlines() if line.strip()]
-train_rows = [x for x in rows if x["split"] == "train"]
-eval_rows = [x for x in rows if x["split"] == "eval"]
-assert train_rows and eval_rows, "Need non-empty train and eval splits"
+if not DATA.exists(): DATA = Path("training/mini_dataset.jsonl")
+if not EVAL_DATA.exists(): EVAL_DATA = DATA
+train_rows = [json.loads(line) for line in DATA.read_text(encoding="utf-8").splitlines() if line.strip()]
+eval_rows = [json.loads(line) for line in EVAL_DATA.read_text(encoding="utf-8").splitlines() if line.strip()]
+train_rows = [x for x in train_rows if x.get("split", "train") == "train"]
+eval_rows = [x for x in eval_rows if x.get("split", "eval") == "eval"]
+assert train_rows and eval_rows, "Need non-empty train and held-out eval splits"
 
 tokenizer = AutoTokenizer.from_pretrained(MODEL)
 if tokenizer.pad_token is None: tokenizer.pad_token = tokenizer.eos_token

@@ -1,7 +1,13 @@
 package com.kingston.jarvis.ui
+
 import android.content.Context
-import android.opengl.GLSurfaceView
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.opengl.GLES20
+import android.opengl.GLSurfaceView
+import android.view.MotionEvent
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -11,37 +17,337 @@ import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
-class OrbView(context:Context):GLSurfaceView(context){
- private val r=OrbRenderer()
- private var lastX=0f
- init{setEGLContextClientVersion(2);setRenderer(r);renderMode=RENDERMODE_CONTINUOUSLY}
- fun setMode(m:Int){r.mode=m}
- override fun onTouchEvent(e:android.view.MotionEvent):Boolean{when(e.action){android.view.MotionEvent.ACTION_DOWN->{lastX=e.x;r.pulse=1f;return true};android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->{r.pulse=0f;return true};android.view.MotionEvent.ACTION_MOVE->{r.drag+=(e.x-lastX)*.004f;lastX=e.x;return true}};return true}
+
+class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
+    private val renderer = OrbRenderer()
+    private val sensors = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    private val tiltSensor = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private var lastX = 0f
+    private var lastY = 0f
+    init {
+        setEGLContextClientVersion(2)
+        setRenderer(renderer)
+        renderMode = RENDERMODE_CONTINUOUSLY
+        preserveEGLContextOnPause = true
+    }
+    fun setMode(mode: Int) { renderer.mode = mode.coerceIn(0, 5) }
+    fun setVoiceAmplitude(value: Float) { renderer.voiceAmplitude = value.coerceIn(0f, 1f) }
+    fun setFrameListener(listener: (Float, Int) -> Unit) { renderer.frameListener = listener }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        tiltSensor?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+    }
+    override fun onDetachedFromWindow() {
+        sensors.unregisterListener(this)
+        super.onDetachedFromWindow()
+    }
+    override fun onSensorChanged(event: SensorEvent) {
+        if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) renderer.setTilt(event.values[0], event.values[1])
+    }
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { lastX=e.x; lastY=e.y; renderer.pulse=1f; return true }
+            MotionEvent.ACTION_MOVE -> {
+                renderer.dragX += (e.x-lastX)*0.006f
+                renderer.dragY += (e.y-lastY)*0.006f
+                lastX=e.x; lastY=e.y; return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { renderer.pulse=0f; return true }
+        }
+        return true
+    }
 }
-private class OrbRenderer:GLSurfaceView.Renderer{
- @Volatile var mode=0;@Volatile var pulse=0f;@Volatile var drag=0f
- private var program=0;private var ringProgram=0;private var sphereProgram=0;private lateinit var particles:FloatBuffer;private lateinit var rings:List<FloatBuffer>;private lateinit var sphere:FloatBuffer;private var sphereVertices=0
- private val count=1800;private var angle=0f
- private val vertex="attribute vec3 aPos; uniform float uTime; uniform float uSize; varying float vGlow; void main(){float a=uTime*.12;float x=aPos.x*cos(a)-aPos.z*sin(a);float z=aPos.x*sin(a)+aPos.z*cos(a);float k=2.6/(2.6+z);gl_Position=vec4(x*k,aPos.y*k,z/4.0,1.0);gl_PointSize=uSize*k;vGlow=1.0-abs(aPos.y)*.18;}"
- private val fragment="precision mediump float;uniform vec4 uColor;varying float vGlow;void main(){vec2 p=gl_PointCoord-.5;float d=length(p);float a=smoothstep(.5,.05,d);gl_FragColor=vec4(uColor.rgb,uColor.a*a*vGlow);}"
- private val rv="attribute vec3 aPos;uniform float uTime;uniform float uTilt;uniform float uRadius;void main(){float a=uTime*.08;float x=aPos.x*cos(a)-aPos.z*sin(a);float z=aPos.x*sin(a)+aPos.z*cos(a);float y=aPos.y*cos(uTilt)-z*sin(uTilt);float zz=aPos.y*sin(uTilt)+z*cos(uTilt);gl_Position=vec4(x*uRadius*1.65,y*uRadius*1.65,zz*uRadius/3.0,1.0);}"
- private val rf="precision mediump float;uniform vec4 uColor;void main(){gl_FragColor=uColor;}"
- private val sv="attribute vec3 aPos;uniform float uTime;varying vec3 vNormal;varying vec3 vPos;void main(){float a=uTime*.08;float x=aPos.x*cos(a)-aPos.z*sin(a);float z=aPos.x*sin(a)+aPos.z*cos(a);vNormal=normalize(vec3(x,aPos.y,z));vPos=vec3(x,aPos.y,z);gl_Position=vec4(x*1.25,aPos.y*1.25,z/3.0,1.0);}"
- private val sf="precision mediump float;varying vec3 vNormal;varying vec3 vPos;uniform vec4 uColor;void main(){float fres=pow(1.0-abs(normalize(vNormal).z),2.0);float core=exp(-dot(vPos,vPos)*4.0);float a=0.10+fres*.48+core*.24;vec3 c=mix(uColor.rgb,vec3(.15,.95,1.0),clamp(fres+core,0.0,1.0));gl_FragColor=vec4(c,a);}"
- override fun onSurfaceCreated(gl:GL10?,c:EGLConfig?){GLES20.glClearColor(.01f,.025f,.055f,1f);program=make(vertex,fragment);ringProgram=make(rv,rf);sphereProgram=make(sv,sf);GLES20.glEnable(GLES20.GL_BLEND);GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE)
-  val rand=Random(42);val a=FloatArray(count*3);for(i in 0 until count){val t=rand.nextFloat()*6.28318f;val z=rand.nextFloat()*2f-1f;val rr=sqrt(1-z*z);val rad=.72f+rand.nextFloat()*.34f;a[i*3]=cos(t)*rr*rad;a[i*3+1]=z*rad;a[i*3+2]=sin(t)*rr*rad};particles=buf(a)
-  rings=(0..2).map{idx->val q=FloatArray(720);for(i in 0 until 240){val t=i/239f*6.28318f;q[i*3]=cos(t);q[i*3+1]=0f;q[i*3+2]=sin(t)};buf(q)}
-  val lat=18;val lon=36;val mesh=ArrayList<Float>();for(y in 0 until lat){val p0=Math.PI*y/lat;val p1=Math.PI*(y+1)/lat;for(x in 0 until lon){val t0=2*Math.PI*x/lon;val t1=2*Math.PI*(x+1)/lon;val a=point(p0,t0);val b=point(p1,t0);val c=point(p1,t1);val d=point(p0,t1);mesh.addAll(a);mesh.addAll(b);mesh.addAll(c);mesh.addAll(a);mesh.addAll(c);mesh.addAll(d)}};sphereVertices=mesh.size/3;sphere=buf(mesh.toFloatArray())
- }
- override fun onSurfaceChanged(gl:GL10?,w:Int,h:Int){GLES20.glViewport(0,0,w,h)}
- override fun onDrawFrame(gl:GL10?){GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT);angle+=.016f
-  val col=when(mode){1->floatArrayOf(0f,.85f,1f,.85f);2->floatArrayOf(.65f,.25f,1f,.9f);3->floatArrayOf(1f,.68f,.2f,.9f);4->floatArrayOf(1f,.1f,.18f,.9f);else->floatArrayOf(.08f,.65f,1f,.8f)}
-  GLES20.glUseProgram(sphereProgram);val sa=GLES20.glGetAttribLocation(sphereProgram,"aPos");GLES20.glEnableVertexAttribArray(sa);GLES20.glVertexAttribPointer(sa,3,GLES20.GL_FLOAT,false,0,sphere);GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uTime"),angle+drag);GLES20.glUniform4fv(GLES20.glGetUniformLocation(sphereProgram,"uColor"),1,col,0);GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,sphereVertices);GLES20.glDisableVertexAttribArray(sa)
-  GLES20.glUseProgram(ringProgram);val ra=GLES20.glGetAttribLocation(ringProgram,"aPos");GLES20.glEnableVertexAttribArray(ra);GLES20.glUniform4fv(GLES20.glGetUniformLocation(ringProgram,"uColor"),1,col,0);GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTime"),angle+drag);GLES20.glLineWidth(2f);rings.forEachIndexed{idx,rb->GLES20.glVertexAttribPointer(ra,3,GLES20.GL_FLOAT,false,0,rb);GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTilt"),floatArrayOf(.15f,.82f,1.45f)[idx]);GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uRadius"),floatArrayOf(.76f,.94f,1.10f)[idx]);GLES20.glDrawArrays(GLES20.GL_LINE_LOOP,0,240)};GLES20.glDisableVertexAttribArray(ra)
-  GLES20.glUseProgram(program);val pa=GLES20.glGetAttribLocation(program,"aPos");GLES20.glEnableVertexAttribArray(pa);GLES20.glVertexAttribPointer(pa,3,GLES20.GL_FLOAT,false,0,particles);GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uTime"),angle+drag);GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uSize"),2.2f+8f*pulse);GLES20.glUniform4fv(GLES20.glGetUniformLocation(program,"uColor"),1,col,0);GLES20.glDrawArrays(GLES20.GL_POINTS,0,count);GLES20.glDisableVertexAttribArray(pa);GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE_MINUS_SRC_ALPHA)
- }
- private fun point(p:Double,t:Double):List<Float>{val sp=kotlin.math.sin(p);return listOf((sp*kotlin.math.cos(t)).toFloat(),kotlin.math.cos(p).toFloat(),(sp*kotlin.math.sin(t)).toFloat())}
- private fun buf(a:FloatArray)=ByteBuffer.allocateDirect(a.size*4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply{put(a);position(0)}
- private fun sh(type:Int,src:String):Int{val s=GLES20.glCreateShader(type);GLES20.glShaderSource(s,src);GLES20.glCompileShader(s);return s}
- private fun make(v:String,f:String):Int{val p=GLES20.glCreateProgram();GLES20.glAttachShader(p,sh(GLES20.GL_VERTEX_SHADER,v));GLES20.glAttachShader(p,sh(GLES20.GL_FRAGMENT_SHADER,f));GLES20.glLinkProgram(p);return p}
+
+private class OrbRenderer : GLSurfaceView.Renderer {
+    @Volatile var mode=0
+    @Volatile var pulse=0f
+    @Volatile var dragX=0f
+    @Volatile var dragY=0f
+    @Volatile var voiceAmplitude=0f
+    @Volatile var frameListener: ((Float,Int)->Unit)?=null
+    private var tiltX=0f
+    private var tiltY=0f
+    private var targetTiltX=0f
+    private var targetTiltY=0f
+    private var width=1
+    private var height=1
+    private var particleProgram=0
+    private var ringProgram=0
+    private var sphereProgram=0
+    private var lineProgram=0
+    private lateinit var particles: FloatBuffer
+    private lateinit var rings: List<FloatBuffer>
+    private lateinit var sphere: FloatBuffer
+    private lateinit var filaments: FloatBuffer
+    private lateinit var wireframe: FloatBuffer
+    private var wireVertices=0
+    private var sphereVertices=0
+    private val maxParticles=5600
+    private var activeParticles=maxParticles
+    private var angle=0f
+    private var lastFrameNs=0L
+    private var fpsFrames=0
+    private var fpsStartNs=0L
+    private val vertexParticles = """
+        attribute vec3 aPos;
+        attribute float aPhase;
+        uniform float uTime;
+        uniform float uSize;
+        uniform float uDragX;
+        uniform float uDragY;
+        uniform float uTiltX;
+        uniform float uTiltY;
+        uniform float uAmp;
+        varying float vGlow;
+        void main(){
+          float t=uTime*(0.25+0.18*sin(aPhase));
+          float radial=length(aPos.xz);
+          float flow=sin(t+aPhase)*0.035 + uAmp*0.08;
+          float x=aPos.x*cos(t)-aPos.z*sin(t);
+          float z=aPos.x*sin(t)+aPos.z*cos(t);
+          float y=aPos.y+sin(t*1.7+aPhase)*0.025;
+          float rr=1.0+flow;
+          x*=rr; z*=rr;
+          float yy=y*cos(uTiltX+uDragY)-z*sin(uTiltX+uDragY);
+          float zz=y*sin(uTiltX+uDragY)+z*cos(uTiltX+uDragY);
+          float xx=x*cos(uTiltY+uDragX)-zz*sin(uTiltY+uDragX);
+          float z2=x*sin(uTiltY+uDragX)+zz*cos(uTiltY+uDragX);
+          float persp=1.0/(1.8+z2*0.18);
+          gl_Position=vec4(xx*persp,yy*persp,z2*0.05,1.0);
+          gl_PointSize=uSize*(0.85+0.3*(1.0-radial))*persp;
+          vGlow=0.55+0.45*sin(t*2.0+aPhase);
+        }
+    """.trimIndent()
+    private val fragmentParticles = """
+        precision mediump float;
+        uniform vec4 uColor;
+        varying float vGlow;
+        void main(){
+          vec2 p=gl_PointCoord-0.5;
+          float d=length(p);
+          float core=smoothstep(0.18,0.0,d);
+          float halo=smoothstep(0.5,0.08,d);
+          float a=max(core,halo*0.65)*vGlow;
+          gl_FragColor=vec4(uColor.rgb,a*uColor.a);
+        }
+    """.trimIndent()
+    private val vertexRing = """
+        attribute vec3 aPos;
+        uniform float uTime; uniform float uTiltX; uniform float uTiltY;
+        uniform float uDragX; uniform float uDragY; uniform float uRadius;
+        uniform float uSpeed; uniform float uPerspective;
+        void main(){
+          float a=uTime*uSpeed;
+          float x=aPos.x*cos(a)-aPos.z*sin(a);
+          float z=aPos.x*sin(a)+aPos.z*cos(a);
+          float y=aPos.y*cos(uTiltX+uDragY)-z*sin(uTiltX+uDragY);
+          float zz=aPos.y*sin(uTiltX+uDragY)+z*cos(uTiltX+uDragY);
+          float xx=x*cos(uTiltY+uDragX)-zz*sin(uTiltY+uDragX);
+          float z2=x*sin(uTiltY+uDragX)+zz*cos(uTiltY+uDragX);
+          float k=1.0/(1.75+z2*uPerspective);
+          gl_Position=vec4(xx*uRadius*k, y*uRadius*k, z2*0.08,1.0);
+        }
+    """.trimIndent()
+    private val fragmentRing = """
+        precision mediump float; uniform vec4 uColor; uniform float uAlpha;
+        void main(){gl_FragColor=vec4(uColor.rgb,uColor.a*uAlpha);}
+    """.trimIndent()
+    private val vertexSphere = """
+        attribute vec3 aPos; uniform float uTime; uniform float uPulse;
+        uniform float uDragX; uniform float uDragY; uniform float uTiltX; uniform float uTiltY;
+        varying vec3 vN; varying vec3 vP;
+        void main(){
+          float s=1.0+uPulse*0.035+sin(uTime*1.5)*0.008;
+          float x=aPos.x*s*cos(uTime*0.09)-aPos.z*s*sin(uTime*0.09);
+          float z=aPos.x*s*sin(uTime*0.09)+aPos.z*s*cos(uTime*0.09);
+          float y=aPos.y*s;
+          float yy=y*cos(uTiltX+uDragY)-z*sin(uTiltX+uDragY);
+          float zz=y*sin(uTiltX+uDragY)+z*cos(uTiltX+uDragY);
+          float xx=x*cos(uTiltY+uDragX)-zz*sin(uTiltY+uDragX);
+          float z2=x*sin(uTiltY+uDragX)+zz*cos(uTiltY+uDragX);
+          vN=normalize(vec3(xx,yy,z2)); vP=vec3(xx,yy,z2);
+          gl_Position=vec4(xx*0.38,yy*0.38,z2*0.08,1.0);
+        }
+    """.trimIndent()
+    private val fragmentSphere = """
+        precision mediump float; varying vec3 vN; varying vec3 vP;
+        uniform vec4 uColor; uniform float uTime; uniform float uPulse; uniform float uAmp;
+        void main(){
+          vec3 n=normalize(vN);
+          float fres=pow(1.0-max(dot(n,vec3(0.0,0.0,1.0)),0.0),3.2);
+          float core=exp(-dot(vP.xy,vP.xy)*19.0);
+          float energy=0.5+0.5*sin(atan(vP.y,vP.x)*18.0+uTime*2.0);
+          float alpha=0.035+fres*0.42+core*0.25+uPulse*0.05+uAmp*0.12;
+          vec3 c=mix(uColor.rgb,vec3(0.35,0.98,1.0),clamp(fres+core*energy,0.0,1.0));
+          gl_FragColor=vec4(c,alpha);
+        }
+    """.trimIndent()
+    private val vertexLine = """
+        attribute vec3 aPos; uniform float uTime; uniform float uDragX; uniform float uDragY;
+        void main(){float a=uTime*0.18;float x=aPos.x*cos(a)-aPos.z*sin(a);float z=aPos.x*sin(a)+aPos.z*cos(a);float y=aPos.y*cos(uDragY)-z*sin(uDragY);float zz=aPos.y*sin(uDragY)+z*cos(uDragY);float xx=x*cos(uDragX)-zz*sin(uDragX);gl_Position=vec4(xx,y,z*0.05,1.0);}
+    """.trimIndent()
+    private val fragmentLine = """precision mediump float;uniform vec4 uColor;void main(){gl_FragColor=vec4(uColor.rgb,0.42);}"""
+
+    fun setTilt(x:Float,y:Float){targetTiltX=(y/9.8f).coerceIn(-0.18f,0.18f);targetTiltY=(x/9.8f).coerceIn(-0.18f,0.18f)}
+    override fun onSurfaceCreated(gl:GL10?,config:EGLConfig?){
+        GLES20.glClearColor(0.008f,0.018f,0.04f,1f)
+        particleProgram=make(vertexParticles,fragmentParticles)
+        ringProgram=make(vertexRing,fragmentRing)
+        sphereProgram=make(vertexSphere,fragmentSphere)
+        lineProgram=make(vertexLine,fragmentLine)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE)
+        val rand=Random(412)
+        val data=FloatArray(maxParticles*4)
+        for(i in 0 until maxParticles){
+            val theta=rand.nextFloat()*6.283185f
+            val z=rand.nextFloat()*2f-1f
+            val rr=sqrt(1f-z*z)
+            val shell=0.54f+rand.nextFloat()*0.34f
+            data[i*4]=cos(theta)*rr*shell
+            data[i*4+1]=z*shell
+            data[i*4+2]=sin(theta)*rr*shell
+            data[i*4+3]=rand.nextFloat()*6.283185f
+        }
+        particles=buf(data)
+        rings=(0 until 5).map{idx->
+            val q=FloatArray(3*241)
+            for(i in 0..240){val t=i/240f*6.283185f;q[i*3]=cos(t);q[i*3+1]=0f;q[i*3+2]=sin(t)}
+            buf(q)
+        }
+        val mesh=ArrayList<Float>()
+        val lat=22;val lon=44
+        for(y in 0 until lat){
+            val p0=Math.PI*y/lat;val p1=Math.PI*(y+1)/lat
+            for(x in 0 until lon){
+                val t0=2*Math.PI*x/lon;val t1=2*Math.PI*(x+1)/lon
+                val a=point(p0,t0);val b=point(p1,t0);val c=point(p1,t1);val d=point(p0,t1)
+                mesh.addAll(a);mesh.addAll(b);mesh.addAll(c);mesh.addAll(a);mesh.addAll(c);mesh.addAll(d)
+            }
+        }
+        sphereVertices=mesh.size/3;sphere=buf(mesh.toFloatArray())
+        val lines=FloatArray(120*2*3)
+        for(i in 0 until 120){
+            val t=i/120f*6.283185f
+            val r=0.36f
+            lines[i*6]=cos(t)*r;lines[i*6+1]=sin(t)*r;lines[i*6+2]=0f
+            lines[i*6+3]=cos(t)*(.56f);lines[i*6+4]=sin(t)*(.56f);lines[i*6+5]=0f
+        }
+        filaments=buf(lines)
+        val wire=ArrayList<Float>()
+        for(latIndex in 1..14){
+            val p=Math.PI*latIndex/15.0
+            for(i in 0 until 64){
+                val t0=2*Math.PI*i/64.0;val t1=2*Math.PI*(i+1)/64.0
+                wire.addAll(point(p,t0).map{it*.405f});wire.addAll(point(p,t1).map{it*.405f})
+            }
+        }
+        for(lonIndex in 0 until 24){
+            val t=2*Math.PI*lonIndex/24.0
+            for(i in 0 until 32){
+                val p0=Math.PI*i/32.0;val p1=Math.PI*(i+1)/32.0
+                wire.addAll(point(p0,t).map{it*.405f});wire.addAll(point(p1,t).map{it*.405f})
+            }
+        }
+        wireVertices=wire.size/3
+        wireframe=buf(wire.toFloatArray())
+    }
+    override fun onSurfaceChanged(gl:GL10?,w:Int,h:Int){width=w;height=h;GLES20.glViewport(0,0,w,h)}
+    override fun onDrawFrame(gl:GL10?){
+        val now=System.nanoTime()
+        if(lastFrameNs!=0L){
+            val ms=(now-lastFrameNs)/1_000_000f
+            fpsFrames++
+            if(now-fpsStartNs>1_000_000_000L){
+                val fps=fpsFrames*1_000_000_000f/(now-fpsStartNs).coerceAtLeast(1L)
+                frameListener?.let{listener->postFrame(listener,ms,fps.toInt())}
+                activeParticles=if(fps<48f)2800 else if(fps<55f)4200 else maxParticles
+                fpsFrames=0;fpsStartNs=now
+            }
+        }else fpsStartNs=now
+        lastFrameNs=now
+        angle+=0.014f
+        tiltX+=(targetTiltX-tiltX)*0.035f;tiltY+=(targetTiltY-tiltY)*0.035f
+        val amp=voiceAmplitude
+        val color=when(mode){
+            1->floatArrayOf(0.02f,0.82f,1f,0.94f)
+            2->floatArrayOf(0.68f,0.24f,1f,0.95f)
+            3->floatArrayOf(1f,0.68f,0.18f,0.95f)
+            4->floatArrayOf(0.12f,0.92f,0.64f,0.92f)
+            5->floatArrayOf(1f,0.12f,0.2f,0.96f)
+            else->floatArrayOf(0.05f,0.62f,1f,0.88f)
+        }
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE)
+        GLES20.glUseProgram(sphereProgram)
+        val sa=GLES20.glGetAttribLocation(sphereProgram,"aPos")
+        GLES20.glEnableVertexAttribArray(sa);GLES20.glVertexAttribPointer(sa,3,GLES20.GL_FLOAT,false,0,sphere)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uTime"),angle)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uPulse"),pulse)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uAmp"),amp)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uDragX"),dragX)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uDragY"),dragY)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uTiltX"),tiltX)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uTiltY"),tiltY)
+        GLES20.glUniform4fv(GLES20.glGetUniformLocation(sphereProgram,"uColor"),1,color,0)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,sphereVertices);GLES20.glDisableVertexAttribArray(sa)
+        GLES20.glUseProgram(lineProgram)
+        val la=GLES20.glGetAttribLocation(lineProgram,"aPos")
+        GLES20.glEnableVertexAttribArray(la)
+        GLES20.glVertexAttribPointer(la,3,GLES20.GL_FLOAT,false,0,wireframe)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(lineProgram,"uTime"),angle)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(lineProgram,"uDragX"),dragX+tiltY)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(lineProgram,"uDragY"),dragY+tiltX)
+        GLES20.glUniform4fv(GLES20.glGetUniformLocation(lineProgram,"uColor"),1,color,0)
+        GLES20.glLineWidth(1f)
+        GLES20.glDrawArrays(GLES20.GL_LINES,0,wireVertices)
+        GLES20.glVertexAttribPointer(la,3,GLES20.GL_FLOAT,false,0,filaments)
+        GLES20.glDrawArrays(GLES20.GL_LINES,0,240)
+        GLES20.glDisableVertexAttribArray(la)
+        GLES20.glUseProgram(ringProgram)
+        val ra=GLES20.glGetAttribLocation(ringProgram,"aPos");GLES20.glEnableVertexAttribArray(ra)
+        GLES20.glUniform4fv(GLES20.glGetUniformLocation(ringProgram,"uColor"),1,color,0)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTime"),angle)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uDragX"),dragX)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uDragY"),dragY)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltX"),tiltX)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltY"),tiltY)
+        GLES20.glLineWidth(1.5f)
+        val radii=floatArrayOf(.58f,.67f,.74f,.81f,.86f)
+        val tilts=floatArrayOf(.18f,.66f,1.14f,1.72f,2.2f)
+        val speeds=floatArrayOf(.5f,-.38f,.28f,-.22f,.16f)
+        for(i in rings.indices){
+            GLES20.glVertexAttribPointer(ra,3,GLES20.GL_FLOAT,false,0,rings[i])
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uRadius"),radii[i])
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltX"),tilts[i])
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltY"),tilts[(i+2)%5]*.65f)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uSpeed"),speeds[i])
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uPerspective"),.16f)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uAlpha"),.55f+(i%2)*.18f)
+            GLES20.glDrawArrays(GLES20.GL_LINE_LOOP,0,241)
+        }
+        GLES20.glDisableVertexAttribArray(ra)
+        GLES20.glUseProgram(particleProgram)
+        val pa=GLES20.glGetAttribLocation(particleProgram,"aPos")
+        val phase=GLES20.glGetAttribLocation(particleProgram,"aPhase")
+        GLES20.glEnableVertexAttribArray(pa);GLES20.glVertexAttribPointer(pa,3,GLES20.GL_FLOAT,false,16,particles)
+        GLES20.glEnableVertexAttribArray(phase);GLES20.glVertexAttribPointer(phase,1,GLES20.GL_FLOAT,false,16,particles.position(3));particles.position(0)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uTime"),angle*(if(mode==2)2.8f else 1f))
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uSize"),if(mode==1)4.8f else 3.6f)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uDragX"),dragX)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uDragY"),dragY)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uTiltX"),tiltX)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uTiltY"),tiltY)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uAmp"),amp)
+        GLES20.glUniform4fv(GLES20.glGetUniformLocation(particleProgram,"uColor"),1,color,0)
+        GLES20.glDrawArrays(GLES20.GL_POINTS,0,activeParticles)
+        GLES20.glDisableVertexAttribArray(pa);GLES20.glDisableVertexAttribArray(phase)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE_MINUS_SRC_ALPHA)
+    }
+    private fun postFrame(listener:(Float,Int)->Unit,ms:Float,fps:Int){android.os.Handler(android.os.Looper.getMainLooper()).post{listener(ms,fps)}}
+    private fun point(p:Double,t:Double)=listOf((sin(p)*cos(t)).toFloat(),cos(p).toFloat(),(sin(p)*sin(t)).toFloat())
+    private fun buf(a:FloatArray)=ByteBuffer.allocateDirect(a.size*4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply{put(a);position(0)}
+    private fun shader(type:Int,src:String):Int{val s=GLES20.glCreateShader(type);GLES20.glShaderSource(s,src);GLES20.glCompileShader(s);return s}
+    private fun make(v:String,f:String):Int{val p=GLES20.glCreateProgram();GLES20.glAttachShader(p,shader(GLES20.GL_VERTEX_SHADER,v));GLES20.glAttachShader(p,shader(GLES20.GL_FRAGMENT_SHADER,f));GLES20.glLinkProgram(p);return p}
 }

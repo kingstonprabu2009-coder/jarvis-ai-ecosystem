@@ -1,0 +1,73 @@
+package com.kingston.jarvis.brain
+
+import android.content.Context
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+class CloudBrainClient(context: Context) {
+    private val prefs=context.getSharedPreferences("jarvis_cloud_v1",Context.MODE_PRIVATE)
+    private val executor=Executors.newSingleThreadExecutor()
+    fun endpoint()=prefs.getString("endpoint","")?.trim().orEmpty().trimEnd('/')
+    fun token()=prefs.getString("token","").orEmpty()
+    fun model()=prefs.getString("model","").orEmpty()
+    fun setEndpoint(value:String){prefs.edit().putString("endpoint",value.trim().trimEnd('/')).apply()}
+    fun isLoggedIn()=token().isNotBlank()
+    fun logout(){prefs.edit().remove("token").apply()}
+    fun check(callback:(Boolean,String)->Unit){
+        executor.execute { try {
+            val result=request("/health","GET",null,false)
+            val ok=result.optString("status")=="ok"
+            val model=result.optString("model","Cloud model unavailable")
+            callback(ok,if(ok)"CLOUD CONNECTED · $model" else "CLOUD ERROR")
+        } catch(e:Exception){callback(false,"OFFLINE · "+(e.message?: "Connection failed"))} }
+    }
+    fun login(email:String,password:String,callback:(Boolean,String)->Unit){
+        executor.execute { try {
+            val r=request("/v1/auth/login","POST",JSONObject().put("email",email).put("password",password),false)
+            val t=r.optString("access_token")
+            if(t.isBlank())throw IllegalStateException(r.optString("error","Login failed"))
+            prefs.edit().putString("token",t).putString("email",email).apply()
+            callback(true,"Signed in to Cloud Brain")
+        }catch(e:Exception){callback(false,e.message?: "Login failed")} }
+    }
+    fun register(email:String,name:String,password:String,invite:String,callback:(Boolean,String)->Unit){
+        executor.execute { try {
+            val r=request("/v1/auth/register","POST",JSONObject().put("email",email).put("name",name).put("password",password).put("invite_code",invite),false)
+            val t=r.optString("access_token")
+            if(t.isBlank())throw IllegalStateException(r.optString("error","Registration failed"))
+            prefs.edit().putString("token",t).putString("email",email).apply()
+            callback(true,"Owner/user account created and signed in")
+        }catch(e:Exception){callback(false,e.message?: "Registration failed")} }
+    }
+    fun ask(prompt:String,callback:(Boolean,String,String)->Unit){
+        executor.execute { try {
+            if(token().isBlank())throw IllegalStateException("Sign in to the cloud brain in Settings first.")
+            val r=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt),true)
+            val status=r.optString("status")
+            if(status!="ok")throw IllegalStateException(r.optString("answer",r.optString("error","Cloud did not generate a reply")))
+            val answer=r.optString("answer")
+            if(answer.isBlank())throw IllegalStateException("Cloud returned an empty response; no answer shown.")
+            val route=r.optJSONObject("route")
+            callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model")
+        }catch(e:Exception){callback(false,e.message?:"Cloud error","")} }
+    }
+    private fun request(path:String,method:String,payload:JSONObject?,authenticated:Boolean):JSONObject{
+        val base=endpoint()
+        if(base.isBlank())throw IllegalStateException("Set the Cloud Brain URL in Settings.")
+        val c=(URL(base+path).openConnection() as HttpURLConnection)
+        try{
+            c.requestMethod=method;c.connectTimeout=9000;c.readTimeout=45000
+            c.setRequestProperty("Accept","application/json")
+            if(payload!=null){c.doOutput=true;c.setRequestProperty("Content-Type","application/json");c.outputStream.use{it.write(payload.toString().toByteArray(Charsets.UTF_8))}}
+            if(authenticated){val t=token();if(t.isBlank())throw IllegalStateException("Cloud login required.");c.setRequestProperty("Authorization","Bearer $t")}
+            val code=c.responseCode
+            val stream=if(code in 200..299)c.inputStream else c.errorStream
+            val text=stream?.bufferedReader()?.use{it.readText()}?: "{}"
+            val obj=JSONObject(text)
+            if(code !in 200..299)throw IllegalStateException(obj.optString("error",obj.optString("answer","Cloud request failed ($code)")))
+            return obj
+        }finally{c.disconnect()}
+    }
+}
