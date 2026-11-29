@@ -255,6 +255,16 @@ jobs:
           test "$APP_CERT" = "$TEST_CERT"
           rm -f "$ALIGNED_APK"
           echo "Instrumentation APK signer matches release APK."
+      - name: Reclaim build-only cache space for emulator
+        run: |
+          set -euo pipefail
+          echo "Disk before cleanup:"
+          df -h / /home/runner
+          du -sh "$HOME/.gradle/caches" "$HOME/.gradle/wrapper/dists" "$HOME/.cache/pip" "$RUNNER_TEMP" 2>/dev/null || true
+          # Gradle work is complete; the signed APKs and test reports are already in explicit paths.
+          rm -rf "$HOME/.gradle/caches" "$HOME/.cache/pip"
+          echo "Disk after cleanup:"
+          df -h / /home/runner
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
