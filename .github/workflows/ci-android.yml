@@ -193,20 +193,6 @@ jobs:
         with:
           name: JARVIS-release-APK
           path: release-apk
-      - uses: actions/download-artifact@v4
-        with:
-          name: JARVIS-voice-latency-report
-          path: voice-latency-report
-      - name: Verify measured voice first-audio target
-        run: |
-          python - <<'PY'
-          import json,sys
-          report=json.load(open('voice-latency-report/cloud_eval.json',encoding='utf-8'))
-          latency=report['voice_latency']
-          print(json.dumps(latency,indent=2))
-          if not latency.get('target_met'):
-              raise SystemExit('Approximate p95 first-audio time is not below 2000 ms; release checkpoint remains unfinished.')
-          PY
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -472,6 +458,20 @@ jobs:
         with:
           name: JARVIS-release-APK
           path: release-apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: JARVIS-voice-latency-report
+          path: voice-latency-report
+      - name: Verify measured voice first-audio target
+        run: |
+          python - <<'PY'
+          import json,sys
+          report=json.load(open('voice-latency-report/cloud_eval.json',encoding='utf-8'))
+          latency=report['voice_latency']
+          print(json.dumps(latency,indent=2))
+          if not latency.get('target_met'):
+              raise SystemExit('Approximate p95 first-audio time is not below 2000 ms; release checkpoint remains unfinished.')
+          PY
       - name: Verify final release APK and publish hashes
         run: |
           set -euo pipefail
