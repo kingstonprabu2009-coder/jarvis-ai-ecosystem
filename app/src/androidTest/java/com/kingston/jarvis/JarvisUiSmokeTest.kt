@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Before
@@ -45,9 +46,9 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("SETTINGS").assertIsDisplayed()
         compose.onNodeWithText("Account").assertIsDisplayed()
-        compose.onNodeWithText("API Options").assertIsDisplayed()
-        compose.onNodeWithText("About").assertIsDisplayed()
-        compose.onNodeWithText("versionCode 2", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("API Options").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("About").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("versionCode 2", substring = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun temporaryInviteAccountLogsInAndGetsRealCloudReply() {

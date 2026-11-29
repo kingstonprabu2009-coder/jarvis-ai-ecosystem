@@ -266,14 +266,8 @@ jobs:
             set +e
             timeout --signal=TERM --kill-after=20s 12m adb shell am instrument -w -r com.kingston.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee emulator-instrumentation.log
             TEST_STATUS=$?
-            if grep -Fq 'Cloud error:' emulator-instrumentation.log; then
-              echo "Cloud error detected in instrumentation output." >&2
-              TEST_STATUS=1
-            fi
-            if ! grep -Eq 'OK \([0-9]+ tests?\)' emulator-instrumentation.log; then
-              echo "Instrumentation did not report a successful test run." >&2
-              TEST_STATUS=1
-            fi
+            grep -Fq 'Cloud error:' emulator-instrumentation.log && { echo "Cloud error detected in instrumentation output." >&2; TEST_STATUS=1; }
+            grep -Eq 'OK \([0-9]+ tests?\)' emulator-instrumentation.log || { echo "Instrumentation did not report a successful test run." >&2; TEST_STATUS=1; }
             adb shell screencap -p /sdcard/jarvis-emulator-final.png || TEST_STATUS=1
             adb pull /sdcard/jarvis-emulator-final.png emulator-screenshot.png || TEST_STATUS=1
             adb pull /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/. emulator-chat-screenshots/ || true
