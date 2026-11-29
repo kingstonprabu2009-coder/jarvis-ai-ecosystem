@@ -1,0 +1,11 @@
+# JARVIS Progress
+## Current checkpoint
+- Independent repository: kingstonprabu2009-coder/jarvis-ai-ecosystem (private, main).
+- Package ID: com.kingston.jarvis.
+- Source authored: Android Compose app, GLES orb/particle renderer, Media3 export path, local memory/planner, accessibility safety gate, voice model availability checks, Python FastAPI brain, SQLite invite/login/session/memory primitives, tests and GitHub Actions workflow.
+- User constraint: NEVER build or test on phone/Termux. Termux used only to edit files and perform git operations. All build/test/APK operations occur in GitHub Actions.
+- CI workflow: .github/workflows/ci-android.yml; push to main triggers cloud build/test and signed debug APK artifact.
+- Pending: push source to private repository, inspect GitHub Actions logs, fix cloud build failures and rerun. APK signing uses per-run debug key; persistent release signing requires private signing key in GitHub Actions secrets.
+- Scope not yet complete: advanced multi-layer video editor, on-device model inference, actual Shruti/Kuyil inference integration, hosted cloud sync/R2, complete account/profile UX, app update installer, final icon/logo asset integration, extensive accessibility workflows.
+## Resume
+Check GitHub Actions for latest commit, read failed logs, fix source and push again. Never run builds/tests locally.
