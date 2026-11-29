@@ -123,6 +123,8 @@ class MainActivity:ComponentActivity(){
     var brainStepStatus by remember{mutableStateOf("CLOUD BRAIN: Waiting for transcript")}
     var ttsStepStatus by remember{mutableStateOf("TTS: No selected engine" )}
     var audioOutputStatus by remember{mutableStateOf("AUDIO OUTPUT: Idle")}
+    var liveSessionActive by remember{mutableStateOf(false)}
+    var liveSessionId by remember{mutableIntStateOf(0)}
     val micCapture=remember{MicrophoneCapture()}
     DisposableEffect(ttsController,micCapture){onDispose{ttsController.release();micCapture.shutdown()}}
     var taskSource by remember{mutableStateOf("None")}
@@ -143,7 +145,22 @@ class MainActivity:ComponentActivity(){
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
     val keyboard=LocalSoftwareKeyboardController.current
+    val stopVoiceSession:()->Unit = {
+        liveSessionId += 1
+        liveSessionActive=false
+        micCapture.cancel()
+        cloud.cancelVoiceRequests()
+        ttsController.stopSpeaking()
+        mode=0
+        micStepStatus="MIC: Session stopped"
+        sttStepStatus="STT: Stopped"
+        brainStepStatus="CLOUD BRAIN: Stopped"
+        ttsStepStatus="TTS: Stopped"
+        audioOutputStatus="AUDIO OUTPUT: Stopped"
+    }
     val startVoiceCapture:()->Unit = {
+        val sessionId=liveSessionId
+        if(liveSessionActive) {
         val granted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
         micPermissionGranted=granted
         if(!granted) {
@@ -156,11 +173,12 @@ class MainActivity:ComponentActivity(){
             ttsStepStatus="TTS: Waiting for cloud answer"
             audioOutputStatus="AUDIO OUTPUT: Idle"
             micCapture.captureWav { captured -> main.post {
-                captured.fold(
+                if(liveSessionActive && liveSessionId==sessionId) captured.fold(
                     onSuccess={ wav ->
                         micStepStatus="MIC: Captured ${wav.size} WAV bytes · 16 kHz mono"
                         sttStepStatus="STT: Sending audio to Cloudflare Whisper large-v3-turbo (Tamil hint)…"
                         cloud.transcribeAudio(wav){ok,transcript,detail->main.post {
+                            if(liveSessionActive && liveSessionId==sessionId) {
                             if(!ok) {
                                 sttStepStatus="STT FAILED: $detail"
                                 brainStepStatus="CLOUD BRAIN: BLOCKED · no transcript"
@@ -172,7 +190,8 @@ class MainActivity:ComponentActivity(){
                                 liveTranscript=liveTranscript+(transcript to "Thinking…")
                                 brainStepStatus="CLOUD BRAIN: Sending authenticated transcript…"
                                 mode=2
-                                cloud.ask(transcript){brainOk,answer,model,_->main.post {
+                                cloud.askVoice(transcript){brainOk,answer,model,_->main.post {
+                                    if(liveSessionActive && liveSessionId==sessionId) {
                                     if(!brainOk) {
                                         brainStepStatus="CLOUD BRAIN FAILED: $answer"
                                         liveTranscript=liveTranscript.dropLast(1)+(transcript to "Cloud error: $answer")
@@ -191,31 +210,38 @@ class MainActivity:ComponentActivity(){
                                             mode=5
                                         } else {
                                             ttsController.speakTamil(answer){status->main.post{
-                                                ttsStepStatus=status
-                                                audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Sent to selected Android TTS engine" else "AUDIO OUTPUT: $status"
-                                                mode=if(status.startsWith("Speaking"))0 else 5
+                                                if(liveSessionActive && liveSessionId==sessionId) {
+                                                    ttsStepStatus=status
+                                                    audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Sent to selected Android TTS engine" else "AUDIO OUTPUT: $status"
+                                                    mode=if(status.startsWith("Speaking"))0 else 5
+                                                }
                                             }}
                                         }
                                     }
+                                    }
                                 }}
+                            }
                             }
                         }}
                     },
                     onFailure={error->
-                        micStepStatus="MIC CAPTURE FAILED: ${error.message?:error.javaClass.simpleName}"
-                        sttStepStatus="STT: Not started"
-                        brainStepStatus="CLOUD BRAIN: Not started"
-                        ttsStepStatus="TTS: Not started"
-                        audioOutputStatus="AUDIO OUTPUT: Not started"
-                        mode=5
+                        if(liveSessionActive && liveSessionId==sessionId) {
+                            micStepStatus="MIC CAPTURE FAILED: ${error.message?:error.javaClass.simpleName}"
+                            sttStepStatus="STT: Not started"
+                            brainStepStatus="CLOUD BRAIN: Not started"
+                            ttsStepStatus="TTS: Not started"
+                            audioOutputStatus="AUDIO OUTPUT: Not started"
+                            mode=5
+                        }
                     }
                 )
             }}
         }
+        }
     }
     val micPermissionLauncher=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
         micPermissionGranted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
-        if(granted&&micPermissionGranted) {
+        if(granted&&micPermissionGranted && liveSessionActive) {
             micStepStatus="MIC: Permission granted · starting capture"
             startVoiceCapture()
         } else {
@@ -228,6 +254,18 @@ class MainActivity:ComponentActivity(){
                 ttsController.select(selectedTtsEngine){status->main.post{ttsEngineStatus=status}}
             } else {
                 ttsEngineStatus="UNAVAILABLE: previously selected engine is no longer installed. No fallback was used."
+            }
+        }
+    }
+    DisposableEffect(tab) {
+        onDispose {
+            if(tab=="LIVE") {
+                liveSessionId += 1
+                liveSessionActive=false
+                micCapture.cancel()
+                cloud.cancelVoiceRequests()
+                ttsController.stopSpeaking()
+                mode=0
             }
         }
     }
@@ -345,16 +383,23 @@ class MainActivity:ComponentActivity(){
                         Text("SESSION TRANSCRIPT",color=cyan,fontSize=11.sp)
                         Text("You: ${liveTranscript.lastOrNull()?.first?:"Tap microphone to begin"}",color=Color.White,fontSize=12.sp)
                         Text("JARVIS: ${liveTranscript.lastOrNull()?.second?:"No cloud response requested yet"}",color=muted,fontSize=12.sp)
-                        Button(onClick={
-                            if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) startVoiceCapture()
-                            else showMicExplanation=true
-                        },modifier=Modifier.fillMaxWidth(),enabled=mode!=1&&mode!=2&&mode!=3){Text(if(micPermissionGranted)"● START MICROPHONE · 4.5 SEC" else "ALLOW MICROPHONE & START")}
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            Button(onClick={
+                                if(!liveSessionActive){
+                                    liveSessionId += 1
+                                    liveSessionActive=true
+                                    if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) startVoiceCapture()
+                                    else showMicExplanation=true
+                                }
+                            },modifier=Modifier.weight(1f),enabled=!liveSessionActive){Text("START")}
+                            OutlinedButton(onClick=stopVoiceSession,modifier=Modifier.weight(1f),enabled=liveSessionActive){Text("STOP")}
+                        }
                         if(showMicExplanation) AlertDialog(
-                            onDismissRequest={showMicExplanation=false},
+                            onDismissRequest={showMicExplanation=false;stopVoiceSession()},
                             title={Text("Microphone permission")},
                             text={Text("JARVIS records a short 4.5-second voice clip and sends it securely to its Cloudflare Whisper Tamil STT endpoint. Audio is not saved to the phone by this feature. Allow microphone access to continue.")},
                             confirmButton={TextButton(onClick={showMicExplanation=false;micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)}){Text("CONTINUE")}},
-                            dismissButton={TextButton(onClick={showMicExplanation=false}){Text("CANCEL")}}
+                            dismissButton={TextButton(onClick={showMicExplanation=false;stopVoiceSession()}){Text("CANCEL")}}
                         )
                     }
                     "CHAT"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){

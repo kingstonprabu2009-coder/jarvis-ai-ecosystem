@@ -5,11 +5,23 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.CancellationException
 
 class CloudBrainClient(context: Context) {
     private val prefs=context.getSharedPreferences("jarvis_cloud_v1",Context.MODE_PRIVATE)
     companion object { const val DEFAULT_ENDPOINT = "https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev" }
     private val executor=Executors.newSingleThreadExecutor()
+    private val voiceLock=Any()
+    @Volatile private var voiceGeneration=0L
+    @Volatile private var activeVoiceConnection:HttpURLConnection?=null
+    fun cancelVoiceRequests(){
+        synchronized(voiceLock){
+            voiceGeneration++
+            activeVoiceConnection?.disconnect()
+            activeVoiceConnection=null
+        }
+    }
+    private fun voiceRequestCurrent(epoch:Long)=epoch==voiceGeneration
     fun endpoint()=prefs.getString("endpoint",DEFAULT_ENDPOINT)?.trim().orEmpty().ifBlank{DEFAULT_ENDPOINT}.trimEnd('/')
     fun token()=prefs.getString("token","").orEmpty()
     fun model()=prefs.getString("model","").orEmpty()
@@ -31,16 +43,35 @@ class CloudBrainClient(context: Context) {
         } catch(e:Exception){callback(false,"HEALTH FAILED · "+(e.message?: "Connection failed"))} }
     }
     fun transcribeAudio(wav:ByteArray,callback:(Boolean,String,String)->Unit){
+        val epoch=voiceGeneration
         executor.execute { try {
+            if(!voiceRequestCurrent(epoch)) return@execute
             if(token().isBlank()) throw IllegalStateException("Cloud session token is missing")
-            val result=requestAudio("/v1/voice/stt",wav)
+            val result=requestAudio("/v1/voice/stt",wav,epoch)
             val transcript=result.optString("transcript").trim()
             if(result.optString("status")!="ok"||transcript.isBlank())throw IllegalStateException(result.optString("error","STT returned no transcript")+" "+result.optString("detail",""))
-            callback(true,transcript,"Whisper Tamil · ${result.optLong("latency_ms",-1)} ms")
-        } catch(e:Exception){callback(false,"",e.message?:"Tamil STT request failed")} }
+            if(voiceRequestCurrent(epoch)) callback(true,transcript,"Whisper Tamil · ${result.optLong("latency_ms",-1)} ms")
+        } catch(e:Exception){if(voiceRequestCurrent(epoch)) callback(false,"",e.message?:"Tamil STT request failed")} }
     }
-    private fun requestAudio(path:String,audio:ByteArray):JSONObject{
+    fun askVoice(prompt:String,callback:(Boolean,String,String,JSONObject?)->Unit){
+        val epoch=voiceGeneration
+        executor.execute { try {
+            if(!voiceRequestCurrent(epoch)) return@execute
+            if(token().isBlank()) throw IllegalStateException("Sign in to the cloud brain in Settings first.")
+            val r=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt),true,epoch)
+            if(!voiceRequestCurrent(epoch)) return@execute
+            val status=r.optString("status")
+            if(status!="ok")throw IllegalStateException(r.optString("answer",r.optString("error","Cloud did not generate a reply")))
+            val answer=r.optString("answer")
+            if(answer.isBlank())throw IllegalStateException("Cloud returned an empty response; no answer shown.")
+            val route=r.optJSONObject("route")
+            callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"))
+        }catch(e:Exception){if(voiceRequestCurrent(epoch)) callback(false,e.message?:"Cloud error","",null)} }
+    }
+    private fun requestAudio(path:String,audio:ByteArray,epoch:Long):JSONObject{
+        if(!voiceRequestCurrent(epoch)) throw CancellationException("Voice session stopped")
         val c=(URL(endpoint()+path).openConnection() as HttpURLConnection)
+        synchronized(voiceLock){if(!voiceRequestCurrent(epoch))throw CancellationException("Voice session stopped");activeVoiceConnection=c}
         try {
             c.requestMethod="POST";c.connectTimeout=9000;c.readTimeout=60000;c.doOutput=true;c.useCaches=false
             c.setRequestProperty("Accept","application/json");c.setRequestProperty("Content-Type","audio/wav")
@@ -51,7 +82,10 @@ class CloudBrainClient(context: Context) {
             val obj=JSONObject(stream?.bufferedReader()?.use{it.readText()}?:"{}")
             if(code !in 200..299)throw IllegalStateException(obj.optString("error","STT request failed ($code)")+" "+obj.optString("detail",""))
             return obj
-        } finally { c.disconnect() }
+        } finally {
+            synchronized(voiceLock){if(activeVoiceConnection===c)activeVoiceConnection=null}
+            c.disconnect()
+        }
     }
     fun login(email:String,password:String,callback:(Boolean,String)->Unit){
         executor.execute { try {
@@ -101,10 +135,11 @@ class CloudBrainClient(context: Context) {
             callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"))
         }catch(e:Exception){callback(false,e.message?:"Cloud error","",null)} }
     }
-    private fun request(path:String,method:String,payload:JSONObject?,authenticated:Boolean):JSONObject{
+    private fun request(path:String,method:String,payload:JSONObject?,authenticated:Boolean,voiceEpoch:Long?=null):JSONObject{
         val base=endpoint()
         if(base.isBlank())throw IllegalStateException("Set the Cloud Brain URL in Settings.")
         val c=(URL(base+path).openConnection() as HttpURLConnection)
+        if(voiceEpoch!=null)synchronized(voiceLock){if(!voiceRequestCurrent(voiceEpoch))throw CancellationException("Voice session stopped");activeVoiceConnection=c}
         try{
             // Configure every request property before connect(), getOutputStream(), or any other I/O.
             // HttpURLConnection implicitly connects when outputStream is opened; changing headers
@@ -134,6 +169,9 @@ class CloudBrainClient(context: Context) {
             val obj=JSONObject(text)
             if(code !in 200..299)throw IllegalStateException(obj.optString("error",obj.optString("answer","Cloud request failed ($code)")))
             return obj
-        }finally{c.disconnect()}
+        }finally{
+            if(voiceEpoch!=null)synchronized(voiceLock){if(activeVoiceConnection===c)activeVoiceConnection=null}
+            c.disconnect()
+        }
     }
 }

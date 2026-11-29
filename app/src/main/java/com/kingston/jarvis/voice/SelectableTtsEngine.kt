@@ -68,6 +68,11 @@ class SelectableTtsEngine(private val context: Context) {
     }
 
     @Synchronized
+    fun stopSpeaking() {
+        try { engine?.stop() } catch (_: Exception) {}
+    }
+
+    @Synchronized
     fun release() {
         ready = false
         languageAvailable = false
