@@ -4,7 +4,7 @@ set -euo pipefail
 mkdir -p emulator-chat-screenshots
 adb install -r release-apk/jarvis-release.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest-signed.apk
-adb shell mkdir -p /sdcard/Android/data/com.kingston.jarvis/files
+adb shell mkdir -p /sdcard/Android/data/com.kingston.jarvis/files/ci-proof
 adb push "$RUNNER_TEMP/jarvis-ci-auth/credentials.json" /sdcard/Android/data/com.kingston.jarvis/files/jarvis-ci-auth.json
 
 set +e

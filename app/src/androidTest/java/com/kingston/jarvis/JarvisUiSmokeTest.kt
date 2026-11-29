@@ -16,6 +16,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import android.Manifest
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Before
+import org.junit.FixMethodOrder
+import org.junit.runners.MethodSorters
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,6 +26,7 @@ import java.nio.ByteOrder
 import com.kingston.jarvis.voice.PiperRasaTamilTts
 
 @RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class JarvisUiSmokeTest {
     private fun saveChatScreenshot(name: String) {
         val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: error("Screenshot capture failed: $name")
@@ -41,9 +44,7 @@ class JarvisUiSmokeTest {
             InstrumentationRegistry.getInstrumentation().targetContext.packageName,
             Manifest.permission.RECORD_AUDIO
         )
-        // The first UI smoke test only needs a local authenticated shell; no network call is made.
-        compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
-            .edit().putString("token", "ci-ui-only-invalid-token").remove("email").apply()
+        // The first ordered test creates a temporary account; later UI tests reuse that session.
         compose.activity.getSharedPreferences("jarvis_chat_history_v1", android.content.Context.MODE_PRIVATE)
             .edit().clear().apply()
         compose.activityRule.scenario.recreate()
@@ -54,7 +55,7 @@ class JarvisUiSmokeTest {
         compose.waitForIdle()
     }
 
-    @Test fun liveIsLandingAndSettingsShowsBuildMetadata() {
+    @Test fun test02LiveIsLandingAndSettingsShowsBuildMetadata() {
         compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         compose.onNodeWithText("CHAT").assertIsDisplayed()
         compose.onNodeWithText("VOICE").assertIsDisplayed()
@@ -78,7 +79,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Diagnostics").performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun backgroundingStopsTheLiveSession() {
+    @Test fun test03BackgroundingStopsTheLiveSession() {
         compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         compose.onNodeWithText("START").performClick()
         compose.onNodeWithText("STOP").assertIsEnabled()
@@ -89,7 +90,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("START").assertIsEnabled()
     }
 
-    @Test fun orbRendersEveryShapeAndVoiceState() {
+    @Test fun test04OrbRendersEveryShapeAndVoiceState() {
         compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         val orb = requireNotNull(compose.activity.debugOrbView) { "Live orb view was not created" }
         val frameSamples = mutableListOf<Float>()
@@ -125,7 +126,7 @@ class JarvisUiSmokeTest {
         compose.runOnIdle { orb.setMode(0); orb.clearShapeOverride(); orb.setVoiceAmplitude(0f) }
     }
 
-    @Test fun piperRasaMaleGeneratesSampleAudio() {
+    @Test fun test05PiperRasaMaleGeneratesSampleAudio() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
         outputDir.mkdirs()
@@ -153,7 +154,7 @@ class JarvisUiSmokeTest {
         }
     }
 
-    @Test fun sherpaTamilStreamingAsrTranscribesAndBenchmarks20Runs() {
+    @Test fun test06SherpaTamilStreamingAsrTranscribesAndBenchmarks20Runs() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
         outputDir.mkdirs()
@@ -197,7 +198,7 @@ class JarvisUiSmokeTest {
         android.util.Log.i("JarvisSherpaAsrTest", "20-run Tamil ASR: first partial p95=${p95(partial)}ms; finalization p95=${p95(finalization)}ms; Tamil-script=$tamilRuns/20")
     }
 
-    @Test fun temporaryInviteAccountLogsInAndGetsRealCloudReply() {
+    @Test fun test01TemporaryInviteAccountLogsInAndGetsRealCloudReply() {
         compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
             .edit().remove("token").remove("email").apply()
         compose.activityRule.scenario.recreate()
@@ -214,12 +215,20 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Name · invite registration").performTextInput("JARVIS CI Temporary")
         compose.onNodeWithText("Invite code · registration only").performTextInput(invite)
         compose.onNodeWithText("JOIN WITH INVITE").performClick()
+        val registrationErrors = listOf(
+            "Registration failed:",
+            "That invite code is invalid or expired.",
+            "That email is already registered.",
+            "No connection. Check your internet and try again."
+        )
         compose.waitUntil(90_000) {
             compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty() ||
-                compose.onAllNodesWithText("Registration failed:", substring = true).fetchSemanticsNodes().isNotEmpty()
+                registrationErrors.any { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() }
         }
-        check(compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty()) {
-            "Temporary CI account registration failed; credentials are never logged"
+        val registrationSucceeded = compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty()
+        if (!registrationSucceeded) {
+            val visibleError = registrationErrors.firstOrNull { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() } ?: "no registration result was rendered"
+            error("Temporary CI account registration failed: $visibleError; credential values are suppressed")
         }
         compose.onNodeWithText("CHAT").performClick()
         val expected = "JARVIS LIVE CLOUD REPLY VERIFIED"
