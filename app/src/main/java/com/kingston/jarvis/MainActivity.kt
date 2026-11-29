@@ -421,7 +421,7 @@ class MainActivity:ComponentActivity(){
                     "LIVE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
                             val orbSize=minOf(maxWidth*0.78f,maxHeight*0.92f)
-                            AndroidView(factory={ctx->OrbView(ctx).also{view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->onFrameMetrics(ms,f);frameMs=ms;fps=f}}},modifier=Modifier.size(orbSize),update={it.setMode(mode)})
+                            AndroidView(factory={ctx->OrbView(ctx).also{view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->onFrameMetrics(ms,f);frameMs=ms;fps=f}}},modifier=Modifier.size(orbSize),update={it.setMode(mode);it.setBatterySaver(batterySaver);it.setQualityLevel(when(animationChoice){"Low"->0;"Balanced"->1;else->2})})
                         }
                         Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=if(mode==5)Color(0xFFFF6675) else cyan,fontSize=12.sp)
                         if(mode==5) Text("Voice session needs attention. See Settings > Diagnostics.",color=Color(0xFFFFA6A6),fontSize=10.sp)
@@ -565,9 +565,9 @@ class MainActivity:ComponentActivity(){
                         Text("Theme",color=cyan,fontSize=14.sp)
                         SettingChoice("Appearance",themeChoice){themeChoice=if(themeChoice=="Dark")"System" else "Dark";settingsPrefs.edit().putString("theme",themeChoice).apply()}
                         Text("Animation level",color=cyan,fontSize=14.sp)
-                        SettingChoice("Orb animation",animationChoice){animationChoice=when(animationChoice){"High"->"Balanced";"Balanced"->"Low";else->"High"};settingsPrefs.edit().putString("animation",animationChoice).apply()}
+                        SettingChoice("Orb animation",animationChoice){animationChoice=when(animationChoice){"High"->"Balanced";"Balanced"->"Low";else->"High"};settingsPrefs.edit().putString("animation",animationChoice).apply();orbView?.setQualityLevel(when(animationChoice){"Low"->0;"Balanced"->1;else->2})}
                         Text("Battery saver",color=cyan,fontSize=14.sp)
-                        SettingToggle("Reduce background work","Preference saved; orb throttling is not yet connected.",batterySaver){batterySaver=it;settingsPrefs.edit().putBoolean("battery_saver",it).apply()}
+                        SettingToggle("Reduce background work","Caps the orb at a lower particle count to reduce GPU work.",batterySaver){batterySaver=it;settingsPrefs.edit().putBoolean("battery_saver",it).apply();orbView?.setBatterySaver(it)}
                         Text("Sounds and haptics",color=cyan,fontSize=14.sp)
                         SettingToggle("UI sounds","Preference saved; sound effects are not yet wired.",soundsOn){soundsOn=it;settingsPrefs.edit().putBoolean("sounds",it).apply()}
                         SettingToggle("Haptics","Preference saved; haptic events are not yet wired.",hapticsOn){hapticsOn=it;settingsPrefs.edit().putBoolean("haptics",it).apply()}

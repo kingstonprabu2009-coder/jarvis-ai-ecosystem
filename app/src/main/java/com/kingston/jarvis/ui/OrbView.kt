@@ -36,6 +36,8 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
     }
     fun setMode(mode: Int) { renderer.mode = mode.coerceIn(0, 5) }
     fun setShapeIndex(index: Int) { renderer.shapeOverride = index.coerceIn(0, 4).toFloat() }
+    fun setBatterySaver(enabled: Boolean) { renderer.batterySaver = enabled }
+    fun setQualityLevel(level: Int) { renderer.qualityLevel = level.coerceIn(0, 2) }
     fun clearShapeOverride() { renderer.shapeOverride = -1f }
     fun setVoiceAmplitude(value: Float) { renderer.voiceAmplitude = value.coerceIn(0f, 1f) }
     fun setFrameListener(listener: (Float, Int) -> Unit) { renderer.frameListener = listener }
@@ -72,6 +74,8 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     @Volatile var dragY=0f
     @Volatile var voiceAmplitude=0f
     @Volatile var shapeOverride=-1f
+    @Volatile var batterySaver=false
+    @Volatile var qualityLevel=2
     @Volatile var frameListener: ((Float,Int)->Unit)?=null
     private var tiltX=0f
     private var tiltY=0f
@@ -317,7 +321,9 @@ private class OrbRenderer : GLSurfaceView.Renderer {
             if(now-fpsStartNs>1_000_000_000L){
                 val fps=fpsFrames*1_000_000_000f/(now-fpsStartNs).coerceAtLeast(1L)
                 frameListener?.let{listener->postFrame(listener,ms,fps.toInt())}
-                activeParticles=if(fps<48f)2800 else if(fps<55f)4200 else maxParticles
+                val fpsCap=if(fps<48f)2800 else if(fps<55f)4200 else maxParticles
+                val qualityCap=if(batterySaver)1200 else when(qualityLevel){0->1800;1->3200;else->maxParticles}
+                activeParticles=minOf(fpsCap,qualityCap)
                 fpsFrames=0;fpsStartNs=now
             }
         }else fpsStartNs=now
