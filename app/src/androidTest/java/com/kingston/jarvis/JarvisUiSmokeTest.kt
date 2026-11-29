@@ -3,6 +3,7 @@ package com.kingston.jarvis
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -43,7 +44,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("CI cloud error probe").assertIsDisplayed()
         // The invalid CI-only bearer token must produce the actual HTTP authentication error.
         compose.waitUntil(20_000) {
-            compose.onNodeWithText("Cloud error:", substring = true).fetchSemanticsNodeOrNull() != null
+            compose.onAllNodesWithText("Cloud error:", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Cloud error:", substring = true).assertIsDisplayed()
     }
