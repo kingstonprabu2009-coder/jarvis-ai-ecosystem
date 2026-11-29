@@ -3,8 +3,6 @@ package com.kingston.jarvis
 import android.net.Uri
 import android.Manifest
 import android.content.pm.PackageManager
-import android.media.MediaPlayer
-import java.io.File
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -99,8 +97,6 @@ class MainActivity:ComponentActivity(){
     var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
     var selectedTtsEngine by remember{mutableStateOf(settingsPrefs.getString("tts_engine_package","")?:"")}
     var ttsEngineStatus by remember{mutableStateOf("No alternative engine selected. Kuyil remains unavailable until its own model is installed.")}
-    var voiceOutputProvider by remember{mutableStateOf(settingsPrefs.getString("voice_output_provider","Android TTS")?:"Android TTS")}
-    var elevenLabsVoiceId by remember{mutableStateOf(settingsPrefs.getString("elevenlabs_voice_id","")?:"")}
     var apiKeyDraft by remember{mutableStateOf("")}
     val cloud=remember{CloudBrainClient(context)}
     val localModel=remember{LocalModelManager(context)}
@@ -147,34 +143,6 @@ class MainActivity:ComponentActivity(){
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
     val keyboard=LocalSoftwareKeyboardController.current
-    val playElevenLabsAudio:(ByteArray)->Unit = { audio ->
-        try {
-            val file=File(context.cacheDir,"jarvis-elevenlabs-output.mp3")
-            file.writeBytes(audio)
-            val player=MediaPlayer()
-            player.setDataSource(file.absolutePath)
-            player.setOnPreparedListener { media ->
-                media.start()
-                audioOutputStatus="AUDIO OUTPUT: ElevenLabs MP3 playback started"
-            }
-            player.setOnCompletionListener { media ->
-                media.release();file.delete()
-                audioOutputStatus="AUDIO OUTPUT: ElevenLabs playback completed"
-                mode=0
-            }
-            player.setOnErrorListener { media,what,extra ->
-                media.release();file.delete()
-                audioOutputStatus="AUDIO OUTPUT FAILED: MediaPlayer what=$what extra=$extra"
-                mode=5
-                true
-            }
-            player.prepareAsync()
-            audioOutputStatus="AUDIO OUTPUT: Preparing ElevenLabs audio…"
-        } catch(e:Exception) {
-            audioOutputStatus="AUDIO OUTPUT FAILED: ${e.message?:"MediaPlayer error"}"
-            mode=5
-        }
-    }
     val startVoiceCapture:()->Unit = {
         val granted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
         micPermissionGranted=granted
@@ -217,25 +185,7 @@ class MainActivity:ComponentActivity(){
                                         liveTranscript=liveTranscript.dropLast(1)+(transcript to answer)
                                         modelLabel="MODEL RESPONSE · $model"
                                         mode=3
-                                        if(voiceOutputProvider=="ElevenLabs") {
-                                            if(elevenLabsVoiceId.isBlank()) {
-                                                ttsStepStatus="TTS BLOCKED: Enter an ElevenLabs voice ID in Settings · Voice."
-                                                audioOutputStatus="AUDIO OUTPUT: No voice selected; no substitute used."
-                                                mode=5
-                                            } else {
-                                                ttsStepStatus="TTS: Requesting ElevenLabs multilingual-v2 Tamil audio…"
-                                                cloud.synthesizeSpeech(answer,elevenLabsVoiceId){ttsOk,audio,detail->main.post{
-                                                    if(ttsOk&&audio!=null) {
-                                                        ttsStepStatus="TTS OK: $detail"
-                                                        playElevenLabsAudio(audio)
-                                                    } else {
-                                                        ttsStepStatus="TTS FAILED: $detail"
-                                                        audioOutputStatus="AUDIO OUTPUT: Not started; no substitute used."
-                                                        mode=5
-                                                    }
-                                                }}
-                                            }
-                                        } else if(selectedTtsEngine.isBlank()) {
+                                        if(selectedTtsEngine.isBlank()) {
                                             ttsStepStatus="TTS BLOCKED: Select an installed Tamil-capable engine in Settings · Voice."
                                             audioOutputStatus="AUDIO OUTPUT: No voice selected; no substitute used."
                                             mode=5
@@ -489,15 +439,6 @@ class MainActivity:ComponentActivity(){
                                     settingsPrefs.edit().putString("tts_engine_package",option.packageName).apply()
                                 }){Text(if(selectedTtsEngine==option.packageName)"SELECTED" else "SELECT")}
                             }
-                        }
-                        Text("VOICE OUTPUT PROVIDER",color=cyan,fontSize=12.sp)
-                        SettingChoice("Output provider",voiceOutputProvider){
-                            voiceOutputProvider=if(voiceOutputProvider=="Android TTS")"ElevenLabs" else "Android TTS"
-                            settingsPrefs.edit().putString("voice_output_provider",voiceOutputProvider).apply()
-                        }
-                        if(voiceOutputProvider=="ElevenLabs") {
-                            OutlinedTextField(value=elevenLabsVoiceId,onValueChange={elevenLabsVoiceId=it;settingsPrefs.edit().putString("elevenlabs_voice_id",it.trim()).apply()},modifier=Modifier.fillMaxWidth(),label={Text("ElevenLabs voice ID")},singleLine=true)
-                            Text("Uses Worker proxy only; API key remains in Cloudflare secret. Tamil model: eleven_multilingual_v2. Daily 300 / rolling 30-day 9,000 character guard.",color=muted,fontSize=9.sp)
                         }
                         Text("Selected engine: ${selectedTtsEngine.ifBlank{"None"}}",color=muted,fontSize=10.sp)
                         Text(ttsEngineStatus,color=if(ttsEngineStatus.startsWith("READY"))green else Color(0xFFFFC36A),fontSize=10.sp)

@@ -22,21 +22,11 @@ for table in users invites sessions memories knowledge actions daily_ai_usage; d
 printf '%s' "$JARVIS_BOOTSTRAP_INVITE" | npx wrangler secret put JARVIS_BOOTSTRAP_INVITE --config wrangler.ci.toml
 [ -n "$JARVIS_INGEST_TOKEN" ] || { echo "Missing JARVIS_INGEST_TOKEN"; exit 2; }
 printf '%s' "$JARVIS_INGEST_TOKEN" | npx wrangler secret put JARVIS_INGEST_TOKEN --config wrangler.ci.toml
-if [ -n "${ELEVENLABS_API_KEY:-}" ]; then
-  set +x
-  printf '%s' "$ELEVENLABS_API_KEY" | npx wrangler secret put ELEVENLABS_API_KEY --config wrangler.ci.toml
-  echo "Worker secret configured: ELEVENLABS_API_KEY (value hidden)"
-else
-  echo "ElevenLabs Worker proxy disabled: ELEVENLABS_API_KEY secret is not configured."
-fi
 SECRET_NAMES="$(npx wrangler secret list --config wrangler.ci.toml)"
 for required in JARVIS_BOOTSTRAP_INVITE JARVIS_INGEST_TOKEN; do
   printf '%s' "$SECRET_NAMES" | grep -q "$required" || { echo "Missing required Worker secret: $required"; exit 4; }
   echo "Worker secret configured: $required (value hidden)"
 done
-if [ -n "${ELEVENLABS_API_KEY:-}" ]; then
-  printf '%s' "$SECRET_NAMES" | grep -q ELEVENLABS_API_KEY || { echo "ElevenLabs Worker secret was not registered"; exit 4; }
-fi
 npx wrangler deploy --config wrangler.ci.toml | tee /tmp/jarvis-deploy-output.txt
 WORKER_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' /tmp/jarvis-deploy-output.txt | tail -1)"
 [ -n "$WORKER_URL" ] || { echo "Worker deployed but Wrangler did not report a workers.dev URL"; exit 3; }

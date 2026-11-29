@@ -39,29 +39,6 @@ class CloudBrainClient(context: Context) {
             callback(true,transcript,"Whisper Tamil · ${result.optLong("latency_ms",-1)} ms")
         } catch(e:Exception){callback(false,"",e.message?:"Tamil STT request failed")} }
     }
-    fun synthesizeSpeech(text:String,voiceId:String,callback:(Boolean,ByteArray?,String)->Unit){
-        executor.execute { try {
-            if(token().isBlank())throw IllegalStateException("Cloud session token is missing")
-            val c=(URL(endpoint()+"/v1/voice/tts").openConnection() as HttpURLConnection)
-            val bytes=try {
-                c.requestMethod="POST";c.connectTimeout=9000;c.readTimeout=60000;c.doOutput=true;c.useCaches=false
-                c.setRequestProperty("Accept","audio/mpeg");c.setRequestProperty("Content-Type","application/json; charset=utf-8")
-                c.setRequestProperty("Authorization","Bearer ${token()}")
-                val payload=JSONObject().put("text",text.take(300)).put("voice_id",voiceId).put("model_id","eleven_multilingual_v2").toString().toByteArray(Charsets.UTF_8)
-                c.setFixedLengthStreamingMode(payload.size);c.outputStream.use{it.write(payload)}
-                val code=c.responseCode
-                if(code !in 200..299) {
-                    val error=JSONObject(c.errorStream?.bufferedReader()?.use{it.readText()}?:"{}")
-                    throw IllegalStateException(error.optString("error","ElevenLabs TTS failed ($code)")+" "+error.optString("detail",""))
-                }
-                val audio=c.inputStream.use{it.readBytes()}
-                check(audio.isNotEmpty()){"ElevenLabs returned an empty audio response"}
-                audio
-            } finally { c.disconnect() }
-            callback(true,bytes,"ElevenLabs multilingual-v2 · Tamil · ${bytes.size} audio bytes")
-        } catch(e:Exception){callback(false,null,e.message?:"ElevenLabs TTS request failed")} }
-    }
-
     private fun requestAudio(path:String,audio:ByteArray):JSONObject{
         val c=(URL(endpoint()+path).openConnection() as HttpURLConnection)
         try {
