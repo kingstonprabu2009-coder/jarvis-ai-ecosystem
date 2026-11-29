@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,7 +52,7 @@ class MainActivity:ComponentActivity(){
     }
    }
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){listOf("CORE","EDIT","VOICE","MEMORY","TASKS","SET").forEach{label->TextButton(onClick={tab=label;mode=when(label){"VOICE"->1;"TASKS"->2;"EDIT"->3;else->0}}){Text(label,color=if(tab==label)cyan else muted,fontSize=10.sp)}}}
-   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){Text("◈ ",color=cyan,fontSize=10.sp);Text("Made by Kingston",color=muted,fontSize=10.sp)}
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){Image(painterResource(R.drawable.kingston_logo),contentDescription="Kingston creator logo",modifier=Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Made by Kingston",color=muted,fontSize=10.sp)}
   }
  }
 }

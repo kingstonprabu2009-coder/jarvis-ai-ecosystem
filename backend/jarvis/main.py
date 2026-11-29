@@ -4,6 +4,10 @@ from fastapi import FastAPI,Header,HTTPException
 from pydantic import BaseModel,Field
 from jarvis.core import BrainDB,plan,authorize
 ROOT=Path(__file__).resolve().parents[1];db=BrainDB(os.getenv("JARVIS_DB",str(ROOT/"data"/"jarvis.sqlite3")))
+initial_invite=os.getenv("JARVIS_INITIAL_INVITE")
+if initial_invite:
+    try: db.create_invite(initial_invite,role="owner",uses=1,ttl=31536000)
+    except Exception: pass
 app=FastAPI(title="JARVIS Brain API",version="1.0.0")
 class PlanIn(BaseModel):goal:str=Field(min_length=1,max_length=4000)
 class InviteIn(BaseModel):role:str="user";uses:int=1
@@ -46,3 +50,22 @@ def remember(r:MemoryIn,authorization:str|None=Header(default=None)):
 def recall(authorization:str|None=Header(default=None)):return {"items":db.recall(current_user(authorization))}
 @app.get("/v1/knowledge/search")
 def knowledge(q:str):return {"results":db.search_knowledge(q)}
+
+@app.get("/v1/profile")
+def profile(authorization:str|None=Header(default=None)):
+    uid=current_user(authorization)
+    with db.db() as c:
+        row=c.execute("SELECT id,email,name,created FROM users WHERE id=?",(uid,)).fetchone()
+    if not row: raise HTTPException(404,"Profile not found")
+    return dict(row)
+@app.post("/v1/auth/logout")
+def logout(authorization:str|None=Header(default=None)):
+    uid=current_user(authorization)
+    with db.db() as c: c.execute("DELETE FROM sessions WHERE token_hash=?",(db.token_hash(authorization[7:]),))
+    return {"logged_out":True}
+@app.get("/v1/data/export")
+def export_data(authorization:str|None=Header(default=None)):
+    uid=current_user(authorization)
+    with db.db() as c:
+        user=c.execute("SELECT id,email,name,created FROM users WHERE id=?",(uid,)).fetchone()
+    return {"profile":dict(user) if user else {}, "memories":db.recall(uid)}

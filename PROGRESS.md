@@ -9,3 +9,7 @@
 - Scope not yet complete: advanced multi-layer video editor, on-device model inference, actual Shruti/Kuyil inference integration, hosted cloud sync/R2, complete account/profile UX, app update installer, final icon/logo asset integration, extensive accessibility workflows.
 ## Resume
 Check GitHub Actions for latest commit, read failed logs, fix source and push again. Never run builds/tests locally.
+
+## Cloud CI execution
+- Initial push reached private repository main and triggered workflow run 46235460547.
+- Source and logo files are being refined based on GitHub Actions feedback only. No Android/pytest build or test has been run on the phone.

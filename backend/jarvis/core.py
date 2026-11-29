@@ -3,7 +3,7 @@ import hashlib,hmac,re,secrets,sqlite3,time
 from pathlib import Path
 from dataclasses import dataclass
 BLOCKED_PREFIXES=("com.google.android.apps.wallet","com.google.android.apps.walletnfcrel","com.phonepe","com.paytm","net.one97.paytm","com.paypal.android.p2pmobile","com.sbi","com.icicibank","com.hdfcbank","com.axis.mobile")
-FINANCIAL=re.compile(r"\\b(pay|payment|upi|banking|transfer money|send money|withdraw|deposit money|trade stocks)\\b",re.I)
+FINANCIAL=re.compile(r"\b(pay|payment|upi|banking|transfer money|send money|withdraw|deposit money|trade stocks)\b",re.I)
 def blocked_package(name:str|None)->bool:
  p=(name or "").strip().lower();return any(p==x or p.startswith(x+".") for x in BLOCKED_PREFIXES)
 def authorize(action:str,package_name:str|None=None):
@@ -16,7 +16,7 @@ class Step:
 def plan(goal:str):
  goal=goal.strip()
  if not goal:raise ValueError("goal is required")
- parts=[p.strip(" .") for p in re.split(r"\\b(?:then|after that|next)\\b|[,;]",goal,flags=re.I) if p.strip(" .,;")]
+ parts=[p.strip(" .") for p in re.split(r"\b(?:then|after that|next)\b|[,;]",goal,flags=re.I) if p.strip(" .,;")]
  if len(parts)==1:parts=[f"Understand: {goal}","Prepare safe execution plan","Verify result"]
  return {"goal":goal,"steps":[Step(i+1,"analyze" if i==0 else "verify" if i==len(parts)-1 else "execute",p).__dict__ for i,p in enumerate(parts)],"requires_model":False}
 class BrainDB:
@@ -58,7 +58,7 @@ class BrainDB:
  def recall(self,user):
   with self.db() as c:return [dict(x) for x in c.execute("SELECT id,kind,content,created FROM memories WHERE user_id=? ORDER BY id DESC LIMIT 100",(user,))]
  def search_knowledge(self,q):
-  terms=[x for x in re.findall(r"[\\w]+",q.lower()) if len(x)>1][:8]
+  terms=[x for x in re.findall(r"[\w]+",q.lower()) if len(x)>1][:8]
   if not terms:return []
   where=" OR ".join(["lower(title || ' ' || body) LIKE ?" for _ in terms])
   with self.db() as c:return [dict(x) for x in c.execute(f"SELECT source,title,body FROM knowledge WHERE {where} LIMIT 5",[f"%{x}%" for x in terms])]
