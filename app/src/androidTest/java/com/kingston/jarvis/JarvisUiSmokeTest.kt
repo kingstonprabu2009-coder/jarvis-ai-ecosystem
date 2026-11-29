@@ -63,7 +63,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Android TTS settings are unavailable on this device. Choose an installed engine above.").assertIsDisplayed()
         val availableEngineButtons=compose.onAllNodesWithText("SELECT").fetchSemanticsNodes()
         if(availableEngineButtons.isNotEmpty()){
-            compose.onAllNodesWithText("SELECT").onFirst().performClick()
+            compose.onAllNodesWithText("SELECT").get(0).performClick()
             compose.onNodeWithText("SELECTED").assertIsDisplayed()
         }else{
             compose.onNodeWithText("No Android TTS engines detected on this device.").assertIsDisplayed()
