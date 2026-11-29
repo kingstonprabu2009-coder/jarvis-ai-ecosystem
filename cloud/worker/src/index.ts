@@ -84,9 +84,9 @@ async function route(req:Request,env:Env):Promise<Response>{
    await env.DB.prepare("INSERT INTO invites(code_hash,role,uses_left,expires_at,revoked) VALUES(?,?,?,?,0)").bind(inviteHash,"user",1,now()+600).run();
    const registered=await check("register","/v1/auth/register",{email:testEmail,name:"JARVIS CI Temporary",password:testPassword,invite_code:inviteCode});
    if(registered.status===200)testUserId=registered.data.user_id;
-   const signed=registered.status===200?await check("sign_in","/v1/auth/login",{email:testEmail,password:testPassword}):{label:"sign_in",status:0,error:"Skipped because registration failed"};
-   const wrong=registered.status===200?await check("wrong_password","/v1/auth/login",{email:testEmail,password:testPassword+"wrong"}):{label:"wrong_password",status:0,error:"Skipped"};
-   const signedOut=signed.status===200?await check("sign_out","/v1/auth/logout",{},signed.data.access_token):{label:"sign_out",status:0,error:"Skipped"};
+   const signed=registered.status===200?await check("sign_in","/v1/auth/login",{email:testEmail,password:testPassword}):{label:"sign_in",status:0,error:"Skipped because registration failed",data:{}};
+   const wrong=registered.status===200?await check("wrong_password","/v1/auth/login",{email:testEmail,password:testPassword+"wrong"}):{label:"wrong_password",status:0,error:"Skipped",data:{}};
+   const signedOut=signed.status===200?await check("sign_out","/v1/auth/logout",{},signed.data.access_token):{label:"sign_out",status:0,error:"Skipped",data:{}};
    const badInvite=await check("wrong_invite","/v1/auth/register",{email:"wrong-"+testEmail,name:"JARVIS CI",password:testPassword,invite_code:"invalid-test-invite"});
    const results=[registered,signed,wrong,signedOut,badInvite].map(x=>({test:x.label,http_status:x.status,error:x.error}));
    const passed=registered.status===200&&signed.status===200&&wrong.status===401&&signedOut.status===200&&badInvite.status===403;
