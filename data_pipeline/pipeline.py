@@ -119,7 +119,8 @@ def collect_research():
             for paper in r.json().get("data",[]):
                 add_doc("Semantic Scholar open metadata",paper.get("title",""),paper.get("abstract","") or "",paper.get("url",""))
         time.sleep(2)
-\ndef collect_kaggle():
+
+def collect_kaggle():
     user=os.getenv("KAGGLE_USERNAME");key=os.getenv("KAGGLE_KEY")
     if not(user and key):log("KAGGLE_SKIP missing optional KAGGLE_USERNAME/KAGGLE_KEY");return
     catalog=json.loads((ROOT/"data_pipeline"/"sources.json").read_text())
