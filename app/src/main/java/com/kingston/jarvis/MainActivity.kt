@@ -32,6 +32,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import com.kingston.jarvis.brain.CloudBrainClient
 import com.kingston.jarvis.brain.LocalModelManager
 import com.kingston.jarvis.media.VideoEditor
@@ -157,6 +160,14 @@ class MainActivity:ComponentActivity(){
         brainStepStatus="CLOUD BRAIN: Stopped"
         ttsStepStatus="TTS: Stopped"
         audioOutputStatus="AUDIO OUTPUT: Stopped"
+    }
+    DisposableEffect(context) {
+        val owner = context as? LifecycleOwner
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && liveSessionActive) stopVoiceSession()
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
     val startVoiceCapture:()->Unit = {
         val sessionId=liveSessionId
@@ -303,9 +314,9 @@ class MainActivity:ComponentActivity(){
     MaterialTheme(colorScheme=darkColorScheme(background=bg,surface=panel,primary=cyan,onBackground=Color.White,onSurface=Color.White)){
         Column(Modifier.fillMaxSize().background(bg).imePadding().padding(horizontal=16.dp, vertical=10.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-                Column { Text("J A R V I S",color=cyan,fontSize=23.sp); if(authenticated) Text(cloudStatus,color=muted,fontSize=9.sp,maxLines=1) }
+                Column { Text("J A R V I S",color=cyan,fontSize=23.sp) }
                 if(authenticated) Row(verticalAlignment=Alignment.CenterVertically){
-                    Column(horizontalAlignment=Alignment.End){Text("● $cloudStatus",color=if(cloudStatus=="CLOUD CONNECTED")green else Color(0xFFFFC36A),fontSize=9.sp);Text(modelLabel,color=muted,fontSize=8.sp,maxLines=1)}
+                    Text("● $cloudStatus",color=if(cloudStatus=="CLOUD CONNECTED")green else Color(0xFFFFC36A),fontSize=9.sp)
                     TextButton(onClick={tab="SET"}){Text("⚙",color=cyan,fontSize=23.sp)}
                 }
             }
@@ -365,21 +376,12 @@ class MainActivity:ComponentActivity(){
                         Spacer(Modifier.height(24.dp))
                     }
                     "LIVE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                        Text("LIVE VOICE SESSION",color=cyan,fontSize=18.sp)
-                        Text("Shared JARVIS cloud brain · same account memory and task system",color=muted,fontSize=11.sp)
-                        Text("CLOUD CHECK · $connectionStatus",color=if(cloudStatus=="CLOUD CONNECTED")green else Color(0xFFFFC36A),fontSize=9.sp)
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
-                            val orbSize=minOf(maxWidth*0.82f,maxHeight*0.98f)
+                            val orbSize=minOf(maxWidth*0.78f,maxHeight*0.92f)
                             AndroidView(factory={ctx->OrbView(ctx).also{view->view.setFrameListener{ms,f->frameMs=ms;fps=f}}},modifier=Modifier.size(orbSize),update={it.setMode(mode)})
                         }
                         Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=if(mode==5)Color(0xFFFF6675) else cyan,fontSize=12.sp)
-                        Text(if(fps>0)"LIVE GPU · $fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "LIVE GPU · FRAME METRICS WAITING",color=muted,fontSize=9.sp)
-                        Text("LIVE VOICE PIPELINE · REAL DEVICE STATES",color=cyan,fontSize=11.sp)
-                        Text(micStepStatus,color=if(micPermissionGranted)green else Color(0xFFFFC36A),fontSize=10.sp)
-                        Text(sttStepStatus,color=if(sttStepStatus.startsWith("STT OK"))green else Color(0xFFFFC36A),fontSize=10.sp)
-                        Text(brainStepStatus,color=if(brainStepStatus.startsWith("CLOUD BRAIN OK"))green else Color(0xFFFFC36A),fontSize=10.sp)
-                        Text(ttsStepStatus,color=if(ttsStepStatus.startsWith("Speaking"))green else Color(0xFFFFC36A),fontSize=10.sp)
-                        Text(audioOutputStatus,color=muted,fontSize=10.sp)
+                        if(mode==5) Text("Voice session needs attention. See Settings > Diagnostics.",color=Color(0xFFFFA6A6),fontSize=10.sp)
                         Text("SESSION TRANSCRIPT",color=cyan,fontSize=11.sp)
                         Text("You: ${liveTranscript.lastOrNull()?.first?:"Tap microphone to begin"}",color=Color.White,fontSize=12.sp)
                         Text("JARVIS: ${liveTranscript.lastOrNull()?.second?:"No cloud response requested yet"}",color=muted,fontSize=12.sp)
@@ -525,6 +527,8 @@ class MainActivity:ComponentActivity(){
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
                         Text("Model",color=cyan,fontSize=14.sp)
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
+                        Text("Diagnostics",color=cyan,fontSize=14.sp)
+                        Text("Connection: $connectionStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nRender: $renderStatus\nOrb frame rate: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "not measured"}",color=muted,fontSize=9.sp)
                         Text("Memory",color=cyan,fontSize=14.sp)
                         Text("Cloud memory is account-scoped. Eligible chat interactions are saved; sensitive prompts are excluded by the Worker. View and delete entries from your cloud account.",color=muted,fontSize=10.sp)
                         OutlinedButton(onClick={tab="MEMORY";if(authenticated){memoryStatus="SYNCING CLOUD MEMORY…";cloud.loadMemory{ok,items->main.post{memoryItems=items;memoryStatus=if(ok)"${items.size} saved interactions · cloud synced" else "Could not load cloud memory."}}}},modifier=Modifier.fillMaxWidth()){Text("MANAGE CLOUD MEMORY")}
