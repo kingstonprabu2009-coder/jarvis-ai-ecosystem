@@ -114,7 +114,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
           float xx=x*cos(uTiltY+uDragX)-zz*sin(uTiltY+uDragX);
           float z2=x*sin(uTiltY+uDragX)+zz*cos(uTiltY+uDragX);
           float persp=1.0/(1.8+z2*0.18);
-          gl_Position=vec4(xx*persp,yy*persp,z2*0.05,1.0);
+          gl_Position=vec4(xx*persp*1.9,yy*persp*1.9,z2*0.05,1.0);
           gl_PointSize=uSize*(0.85+0.3*(1.0-radial))*persp;
           vGlow=0.55+0.45*sin(t*2.0+aPhase);
         }
@@ -167,7 +167,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
           float xx=x*cos(uTiltY+uDragX)-zz*sin(uTiltY+uDragX);
           float z2=x*sin(uTiltY+uDragX)+zz*cos(uTiltY+uDragX);
           vN=normalize(vec3(xx,yy,z2)); vP=vec3(xx,yy,z2);
-          gl_Position=vec4(xx*0.38,yy*0.38,z2*0.08,1.0);
+          gl_Position=vec4(xx*0.92,yy*0.92,z2*0.08,1.0);
         }
     """.trimIndent()
     private val fragmentSphere = """
@@ -191,7 +191,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
 
     fun setTilt(x:Float,y:Float){targetTiltX=(y/9.8f).coerceIn(-0.18f,0.18f);targetTiltY=(x/9.8f).coerceIn(-0.18f,0.18f)}
     override fun onSurfaceCreated(gl:GL10?,config:EGLConfig?){
-        GLES20.glClearColor(0.008f,0.018f,0.04f,1f)
+        GLES20.glClearColor(3f/255f,8f/255f,17f/255f,1f)
         particleProgram=make(vertexParticles,fragmentParticles)
         ringProgram=make(vertexRing,fragmentRing)
         sphereProgram=make(vertexSphere,fragmentSphere)
@@ -231,8 +231,8 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         for(i in 0 until 120){
             val t=i/120f*6.283185f
             val r=0.36f
-            lines[i*6]=cos(t)*r;lines[i*6+1]=sin(t)*r;lines[i*6+2]=0f
-            lines[i*6+3]=cos(t)*(.56f);lines[i*6+4]=sin(t)*(.56f);lines[i*6+5]=0f
+            lines[i*6]=cos(t)*r*1.75f;lines[i*6+1]=sin(t)*r*1.75f;lines[i*6+2]=0f
+            lines[i*6+3]=cos(t)*(.56f)*1.75f;lines[i*6+4]=sin(t)*(.56f)*1.75f;lines[i*6+5]=0f
         }
         filaments=buf(lines)
         val wire=ArrayList<Float>()
@@ -240,14 +240,14 @@ private class OrbRenderer : GLSurfaceView.Renderer {
             val p=Math.PI*latIndex/15.0
             for(i in 0 until 64){
                 val t0=2*Math.PI*i/64.0;val t1=2*Math.PI*(i+1)/64.0
-                wire.addAll(point(p,t0).map{it*.405f});wire.addAll(point(p,t1).map{it*.405f})
+                wire.addAll(point(p,t0).map{it*.88f});wire.addAll(point(p,t1).map{it*.88f})
             }
         }
         for(lonIndex in 0 until 24){
             val t=2*Math.PI*lonIndex/24.0
             for(i in 0 until 32){
                 val p0=Math.PI*i/32.0;val p1=Math.PI*(i+1)/32.0
-                wire.addAll(point(p0,t).map{it*.405f});wire.addAll(point(p1,t).map{it*.405f})
+                wire.addAll(point(p0,t).map{it*.88f});wire.addAll(point(p1,t).map{it*.88f})
             }
         }
         wireVertices=wire.size/3
@@ -314,7 +314,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltX"),tiltX)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltY"),tiltY)
         GLES20.glLineWidth(1.5f)
-        val radii=floatArrayOf(.58f,.67f,.74f,.81f,.86f)
+        val radii=floatArrayOf(1.05f,1.2f,1.35f,1.5f,1.65f)
         val tilts=floatArrayOf(.18f,.66f,1.14f,1.72f,2.2f)
         val speeds=floatArrayOf(.5f,-.38f,.28f,-.22f,.16f)
         for(i in rings.indices){
@@ -334,7 +334,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         GLES20.glEnableVertexAttribArray(pa);GLES20.glVertexAttribPointer(pa,3,GLES20.GL_FLOAT,false,16,particles)
         GLES20.glEnableVertexAttribArray(phase);GLES20.glVertexAttribPointer(phase,1,GLES20.GL_FLOAT,false,16,particles.position(3));particles.position(0)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uTime"),angle*(if(mode==2)2.8f else 1f))
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uSize"),if(mode==1)4.8f else 3.6f)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uSize"),if(mode==1)6.2f else 5.2f)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uDragX"),dragX)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uDragY"),dragY)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uTiltX"),tiltX)

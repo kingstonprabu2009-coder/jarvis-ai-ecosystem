@@ -8,8 +8,9 @@ import java.util.concurrent.Executors
 
 class CloudBrainClient(context: Context) {
     private val prefs=context.getSharedPreferences("jarvis_cloud_v1",Context.MODE_PRIVATE)
+    companion object { const val DEFAULT_ENDPOINT = "https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev" }
     private val executor=Executors.newSingleThreadExecutor()
-    fun endpoint()=prefs.getString("endpoint","")?.trim().orEmpty().trimEnd('/')
+    fun endpoint()=prefs.getString("endpoint",DEFAULT_ENDPOINT)?.trim().orEmpty().ifBlank{DEFAULT_ENDPOINT}.trimEnd('/')
     fun token()=prefs.getString("token","").orEmpty()
     fun model()=prefs.getString("model","").orEmpty()
     fun setEndpoint(value:String){prefs.edit().putString("endpoint",value.trim().trimEnd('/')).apply()}
@@ -40,6 +41,20 @@ class CloudBrainClient(context: Context) {
             prefs.edit().putString("token",t).putString("email",email).apply()
             callback(true,"Owner/user account created and signed in")
         }catch(e:Exception){callback(false,e.message?: "Registration failed")} }
+    }
+    fun loadMemory(callback:(Boolean,List<String>)->Unit){
+        executor.execute { try {
+            val r=request("/v1/memory","GET",null,true)
+            val items=r.optJSONArray("items")
+            val result=buildList {
+                if(items!=null) for(i in 0 until items.length()){
+                    val row=items.optJSONObject(i)?:continue
+                    val content=row.optString("content").trim()
+                    if(content.isNotBlank())add(content)
+                }
+            }
+            callback(true,result)
+        }catch(_:Exception){callback(false,emptyList())} }
     }
     fun ask(prompt:String,callback:(Boolean,String,String)->Unit){
         executor.execute { try {

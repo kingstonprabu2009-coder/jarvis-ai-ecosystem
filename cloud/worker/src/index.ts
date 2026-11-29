@@ -23,6 +23,26 @@ async function route(req:Request,env:Env):Promise<Response>{
  const u=new URL(req.url),path=u.pathname,method=req.method;
  if(method==="OPTIONS")return new Response(null,{status:204,headers:{"access-control-allow-origin":env.JARVIS_ALLOWED_ORIGIN||"*","access-control-allow-methods":"GET,POST,PUT,DELETE,OPTIONS","access-control-allow-headers":"authorization,content-type,x-jarvis-ingest-token"}});
  if((path==="/health"||path==="/")&&method==="GET")return json({status:"ok",service:"jarvis-cloud-brain-v2-20261129",provider:"cloudflare_workers_ai",model:env.JARVIS_MODEL||MODEL_DEFAULT,mode:"cloud"});
+ if(path==="/internal/quality-probe"&&method==="POST"){
+  const supplied=req.headers.get("x-jarvis-ingest-token")||"";
+  if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Quality-probe authorization failed"},401);
+  const x=await body<{prompt:string}>(req),prompt=(x.prompt||"").trim();
+  if(!prompt||prompt.length>1200)return json({error:"Prompt must contain 1-1200 characters"},400);
+  const model=env.JARVIS_MODEL||MODEL_DEFAULT,started=Date.now();
+  try{
+   const out:any=await env.AI.run(model,{messages:[
+    {role:"system",content:"You are JARVIS. Answer accurately in the language and script requested by the user. For JSON-only requests, return valid JSON only, without Markdown fences. Do not claim external actions."},
+    {role:"user",content:prompt}
+   ],max_tokens:800,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}});
+   const raw=out?.response??out?.choices?.[0]?.message?.content??out?.result?.response??out?.output_text??"";
+   const answer=(typeof raw==="string"?raw:Array.isArray(raw)?raw.map((v:any)=>typeof v==="string"?v:v?.text||"").join(""):String(raw?.text||"")).trim();
+   if(!answer)throw new Error("empty_model_response");
+   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},worker_model_time_ms:Date.now()-started});
+  }catch(e:any){
+   const detail=String(e?.message||e).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)[=: ]+[^\s,;]+/gi,"$1=[redacted]").slice(0,240);
+   return json({status:"cloud_error",error_code:"QUALITY_PROBE_FAILED",message:"No model reply was generated.",model,upstream_error:detail,worker_model_time_ms:Date.now()-started},503);
+  }
+ }
  if(path==="/internal/smoke-test"&&method==="POST"){
   const supplied=req.headers.get("x-jarvis-ingest-token")||"";
   if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Smoke-test authorization failed"},401);
@@ -66,7 +86,13 @@ async function route(req:Request,env:Env):Promise<Response>{
    const out:any=await env.AI.run(model,{messages:[{role:"system",content:"You are JARVIS, a truthful assistant. Follow the user language; use Tanglish when requested. Use retrieved context only when relevant. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions."},{role:"user",content:"Context:\n"+(context||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt}],max_tokens:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200))),temperature:0.35});
    const answer=String(out?.response||out?.choices?.[0]?.message?.content||"").trim();if(!answer)throw new Error("empty_model_response");
    await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"cloud_model_success:"+model,now()).run();
-   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},sources:docs.results||[],memory_used:(memories.results||[]).length,plan:plan(prompt),self_check:{success:true,check:"non-empty model response"}});
+   const sensitive=/\b(password|passcode|one.time.password|otp|api[ _-]?key|token|secret|credit[ _-]?card|debit[ _-]?card|cvv|upi|bank(?:ing| account)?|payment|account number|phone number|email address|home address)\b/i.test(prompt);
+   if(!sensitive){
+    const memory=("User: "+prompt+"\nJARVIS: "+answer).slice(0,3800);
+    await env.DB.prepare("INSERT INTO memories(user_id,kind,content,created_at) VALUES(?,?,?,?)").bind(uid,"interaction",memory,now()).run();
+    await env.DB.prepare("DELETE FROM memories WHERE user_id=? AND id NOT IN (SELECT id FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 200)").bind(uid,uid).run();
+   }
+   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},sources:docs.results||[],memory_used:(memories.results||[]).length,memory_saved:!sensitive,plan:plan(prompt),self_check:{success:true,check:"non-empty model response"}});
   }catch(e:any){const msg=String(e?.message||e);const limited=/limit|quota|neurons|429|rate/i.test(msg);await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,limited?"cloud_limit":"cloud_inference_error",now()).run();return json({status:limited?"limit_reached":"cloud_error",answer:limited?"Cloud AI free daily allowance reached. Try again after the daily reset, or enable your downloaded Local model in Settings.":"Cloud AI is temporarily unavailable. No reply was generated. Check connection and retry; Local model is used only if you explicitly enabled it.",route:{provider:"Cloudflare Workers AI",model},error_code:limited?"CLOUD_LIMIT":"CLOUD_INFERENCE_ERROR"},limited?429:503);}
  }
  if(path==="/v1/memory"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT id,kind,content,created_at FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 200").bind(uid).all();return json({items:rows.results||[]});}

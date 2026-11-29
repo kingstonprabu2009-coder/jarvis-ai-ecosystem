@@ -64,6 +64,8 @@ class MainActivity:ComponentActivity(){
     var modelLabel by remember{mutableStateOf("NO MODEL RESPONSE")}
     var task by remember{mutableStateOf("No active task")}
     var messages by remember{mutableStateOf(emptyList<String>())}
+    var memoryItems by remember{mutableStateOf(emptyList<String>())}
+    var memoryStatus by remember{mutableStateOf("Memory is stored privately in your cloud account.")}
     var endpoint by remember{mutableStateOf(cloud.endpoint())}
     var email by remember{mutableStateOf("")}
     var name by remember{mutableStateOf("")}
@@ -81,6 +83,16 @@ class MainActivity:ComponentActivity(){
         }}
     }
     LaunchedEffect(tab){while(tab=="SET"){localModelStatus=localModel.status();useLocalModel=localModel.enabled();delay(1000)}}
+    LaunchedEffect(tab,authenticated){
+        if(tab=="MEMORY" && authenticated){
+            memoryStatus="SYNCING CLOUD MEMORY…"
+            cloud.loadMemory{ok,items->main.post{
+                memoryItems=items
+                memoryStatus=if(ok)if(items.isEmpty())"No saved interactions yet." else "${items.size} saved interactions · cloud synced" else "Could not load cloud memory. Check connection."
+            }}
+        }
+    }
+
     MaterialTheme(colorScheme=darkColorScheme(background=bg,surface=panel,primary=cyan,onBackground=Color.White,onSurface=Color.White)){
         Column(Modifier.fillMaxSize().background(bg).padding(horizontal=16.dp, vertical=10.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
@@ -128,7 +140,7 @@ class MainActivity:ComponentActivity(){
                                     else{
                                         mode=2;task=prompt;reply="Cloud Brain is preparing a response…"
                                         cloud.ask(prompt){ok,answer,model->main.post{
-                                            if(ok){reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";mode=3;messages=messages+listOf("YOU: $prompt","JARVIS: $answer")}
+                                            if(ok){reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";mode=3;messages=messages+listOf("YOU: $prompt","JARVIS: $answer");cloud.loadMemory{saved,items->if(saved)main.post{memoryItems=items}}}
                                             else{reply=answer;modelLabel="NO MODEL RESPONSE";cloudStatus=if(answer.contains("limit",true))"CLOUD LIMIT REACHED" else "CLOUD ERROR";mode=5}
                                         }}
                                     }
@@ -144,7 +156,16 @@ class MainActivity:ComponentActivity(){
                         Text("Current render: $renderStatus",color=Color.White)
                         Text("Implemented: sequential multi-clip montage and per-segment trim. Not implemented: multi-track compositing, animated overlays, transitions, masks, LUTs, speed ramps, captions, beat sync, stabilization and reference recreation.",color=muted,fontSize=12.sp)
                     }
-                    "MEMORY"->Column(Modifier.fillMaxSize()){Text("CLOUD MEMORY VAULT",color=cyan,fontSize=18.sp);Text("Memory is stored in the authenticated Cloud Brain account. Local app memory is not used as a substitute.",color=muted,fontSize=12.sp)}
+                    "MEMORY"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                        Text("CLOUD MEMORY VAULT",color=cyan,fontSize=18.sp)
+                        Text(memoryStatus,color=muted,fontSize=11.sp)
+                        memoryItems.forEachIndexed{index,item->
+                            Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp)){
+                                Text("INTERACTION ${memoryItems.size-index}",color=cyan,fontSize=9.sp)
+                                Text(item,color=Color.White,fontSize=11.sp)
+                            }
+                        }
+                    }
                     "VOICE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("TAMIL VOICE SYSTEM",color=cyan,fontSize=18.sp)
                         Text("STT: ${voice.tamilStt().message}",color=muted)

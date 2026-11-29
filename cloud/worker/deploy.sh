@@ -31,3 +31,17 @@ SMOKE_RESPONSE="$(curl --silent --show-error --retry 2 --retry-all-errors --retr
 printf '%s\n' "$SMOKE_RESPONSE"
 SMOKE_STATUS="$(printf '%s\n' "$SMOKE_RESPONSE" | tail -1 | cut -d= -f2)"
 case "$SMOKE_STATUS" in 2*) ;; *) echo "Cloud model smoke test failed with HTTP $SMOKE_STATUS"; exit 22 ;; esac
+
+echo "=== JARVIS Tamil/Tanglish/Edit-plan live quality probes ==="
+probe() {
+  local label="$1" payload="$2"
+  echo "--- $label ---"
+  local result status
+  result="$(curl --silent --show-error --retry 1 --retry-all-errors --retry-delay 2 -X POST "$WORKER_URL/internal/quality-probe" -H "content-type: application/json" -H "x-jarvis-ingest-token: $JARVIS_INGEST_TOKEN" --data-binary "$payload" -w '\nHTTP_STATUS=%{http_code} TOTAL_SECONDS=%{time_total}')"
+  printf '%s\n' "$result"
+  status="$(printf '%s\n' "$result" | tail -1 | sed -n 's/.*HTTP_STATUS=\([0-9][0-9][0-9]\).*/\1/p')"
+  case "$status" in 2*) ;; *) echo "Quality probe $label failed with HTTP $status"; exit 23 ;; esac
+}
+probe "Tamil script" '{"prompt":"வணக்கம் ஜார்விஸ். நீ என்ன செய்ய முடியும் என்பதை இரண்டு சுருக்கமான வாக்கியங்களில் தமிழில் விளக்கு."}'
+probe "Tanglish" '{"prompt":"Vanakkam JARVIS, nee enakku enna help panna mudiyum? Simple-a Tanglish-la rendu sentence sollu."}'
+probe "Edit-plan JSON" '{"prompt":"Return valid JSON only for a 15-second 9:16 reel from one source video. Include exactly 3 cuts, a 1-second opening title, a smooth zoom on the middle cut, and a 2-second ending fade. Use schema: {\"duration_seconds\":number,\"aspect_ratio\":string,\"tracks\":[{\"type\":string,\"clips\":[{\"start\":number,\"end\":number,\"effects\":[{\"type\":string,\"start\":number,\"end\":number}]}]}],\"validation\":{\"valid\":boolean}}. Values must be consistent and all times in seconds."}'
