@@ -9,6 +9,11 @@ on:
         required: false
         type: boolean
         default: true
+      ingest_tamil_data:
+        description: "Collect and ingest the public Tamil/Tanglish corpus (one-time/manual)"
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -91,7 +96,7 @@ jobs:
 
   tamil-rag-ingest:
     needs: [brain-tests, cloud-worker-check]
-    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.ingest_tamil_data) || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     env:
       JARVIS_WORKER_URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev
