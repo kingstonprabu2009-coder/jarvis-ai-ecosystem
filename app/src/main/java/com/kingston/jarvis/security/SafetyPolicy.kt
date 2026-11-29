@@ -8,7 +8,7 @@ object SafetyPolicy {
     }
     fun isPasswordScreen(className: CharSequence?, text: CharSequence?): Boolean {
         val c=className?.toString()?.lowercase().orEmpty(); val t=text?.toString()?.lowercase().orEmpty()
-        return c.contains("password") || t.contains("enter password") || t.contains("passcode") || t.contains("cvv")
+        return c.contains("password") || c.contains("cvv") || t.contains("enter password") || t.contains("passcode") || t.contains("cvv")
     }
     fun authorize(action:String,packageName:String?=null)=!isBlockedPackage(packageName) && !financial.containsMatchIn(action)
 }
