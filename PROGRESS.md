@@ -35,3 +35,18 @@ Check GitHub Actions for latest commit, read failed logs, fix source and push ag
 - Cloud run 46236294944 compiled the multi-clip Media3 timeline and Android app, but one new credential-screen unit test exposed that CVV was checked only in node text, not class names. Updated the guard to check both. Retest pending.
 - Added a Colab LoRA training script and original small train/evaluation JSONL for Tamil responses, edit-plan JSON and safe phone action plans. The script reports before/after exact-match and valid-JSON rates and saves a local adapter without uploading it. It has not been executed; free Colab GPU availability is variable.
 - Unified the Python safety package and tool-registry safety policy with the Android denylist and transaction-intent guard. Removed an obsolete duplicate module file that Python no longer imports.
+
+## Verified checkpoint — 29 Nov 2026, commit 5f0b23f
+- Latest verified GitHub Actions run: https://github.com/kingstonprabu2009-coder/jarvis-ai-ecosystem/actions/runs/46236535754 (success).
+- Backend: `19 passed in 0.92s`.
+- Android: `:app:assembleDebug` and `:app:testDebugUnitTest` completed successfully (`BUILD SUCCESSFUL in 50s`). APK signature verification passed using APK Signature Scheme v2. APK and test-report artifacts uploaded.
+- APK artifact ID: `15299619635` (`JARVIS-signed-debug-APK`); test report artifact ID: `15300352245`.
+- APK is a CI-signed DEBUG build using the runner's debug signing key, not a persistent release key. Do not use it as a production update channel. A persistent signing key must be supplied through protected GitHub Actions secrets before release builds can support in-place updates.
+- Current repository head at checkpoint: `5f0b23f Unify banking safety policy across brain and tool registry`; working tree clean.
+- Phone/Termux were not used to build or run tests. All tests and APK creation occurred on GitHub Actions.
+
+## Resume instructions
+Type `continue` in ChatGPT. Continue from this file and inspect the latest GitHub Actions run before editing. Do not rerun builds or tests on the phone or in Termux.
+
+## Still not complete
+The current APK is a functional prototype, not the full commercial-grade assistant requested. Major remaining work: connect an actual local LLM inference runtime/model; real Tamil STT/TTS and persistent interruptible voice session; advanced multi-track video editing/effects/reference reconstruction and rendered sample benchmark; complete production-grade 3D orb/HUD with gyroscope/voice-reactive particles and FPS profiling; full account/profile/session/reset/email-verification UI; production cloud deployment with Supabase/R2; reliable full phone automation and app workflows; stable release keystore and signed release APK; secure auto-update installer. The Colab LoRA script and dataset are authored but training/evaluation have not been run.
