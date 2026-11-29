@@ -23,7 +23,9 @@ WORKER_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' /tmp/jarvis-deploy
 [ -n "$WORKER_URL" ] || { echo "Worker deployed but Wrangler did not report a workers.dev URL"; exit 3; }
 echo "JARVIS_CLOUD_BRAIN_URL=$WORKER_URL"
 echo "JARVIS_CLOUD_BRAIN_URL=$WORKER_URL" >> "$GITHUB_STEP_SUMMARY"
-curl --fail --silent --show-error "$WORKER_URL/health"
+# Allow the workers.dev route to propagate before checking it; retry transient edge 404s.
+sleep 5
+curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$WORKER_URL/health"
 echo
-curl --fail --silent --show-error -X POST "$WORKER_URL/internal/smoke-test" -H "content-type: application/json" -H "x-jarvis-ingest-token: $JARVIS_INGEST_TOKEN" --data '{}'
+curl --fail --silent --show-error --retry 3 --retry-all-errors --retry-delay 2 -X POST "$WORKER_URL/internal/smoke-test" -H "content-type: application/json" -H "x-jarvis-ingest-token: $JARVIS_INGEST_TOKEN" --data '{}'
 echo

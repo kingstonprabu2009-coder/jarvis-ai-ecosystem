@@ -131,3 +131,9 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Actions run 46243092261: backend tests and Worker typecheck passed; the D1 list/create stage succeeded; deployment then failed at the R2 bucket list with exact Cloudflare error: `Please enable R2 through the Cloudflare Dashboard. [code: 10042]`.
 - This is an account entitlement/subscription activation issue, not a token permission issue. Cloudflare docs classify 10042 as NotEntitled and say an R2 subscription is required. Dashboard path: Storage & databases > R2 > Overview > complete the R2 subscription checkout. Cloudflare documents included free monthly usage, with usage billed monthly.
 - To avoid blocking the rest of the brain deployment, R2 project-storage binding has been made optional for this first cloud rollout. The Worker returns a clear 503 for project-storage routes until R2 is activated. No other Cloudflare resources are modified. Re-enable the dedicated R2 bucket binding only after the user activates R2.
+
+
+### Cloud Worker published; health verification follow-up
+- Actions run 46243242611: brain tests, Worker typecheck and Android signed APK build all passed. Cloudflare D1 database jarvis-brain-v2-20261129 was found/created, migration 0001_initial.sql applied successfully, both Worker secrets were uploaded successfully, and Worker jarvis-cloud-brain-v2-20261129 was published at https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev (version 98e5cfa2-b5f4-4204-a1df-99ec8d16790f).
+- The post-deploy health request returned HTTP 404 immediately after publishing (curl exit 22). This is not a token permission error. Health endpoint now also supports GET /, and deployment smoke checks wait for propagation and retry transient edge errors.
+- R2 remains unavailable until its account subscription activation; project storage endpoints return an explicit 503 in the interim.
