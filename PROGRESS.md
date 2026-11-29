@@ -13,3 +13,5 @@ Check GitHub Actions for latest commit, read failed logs, fix source and push ag
 ## Cloud CI execution
 - Initial push reached private repository main and triggered workflow run 46235460547.
 - Source and logo files are being refined based on GitHub Actions feedback only. No Android/pytest build or test has been run on the phone.
+- First cloud Android job passed: Gradle assembleDebug, Android unit tests, apksigner verification and APK artifact upload all succeeded on GitHub Actions run 46235460547.
+- First cloud brain job failed during Python test collection because both core.py and core/ package existed; Python imported the empty package. Moved the core service exports into core/__init__.py. Retest in next Actions run.
