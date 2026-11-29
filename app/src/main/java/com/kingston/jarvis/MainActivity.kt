@@ -231,9 +231,12 @@ class MainActivity:ComponentActivity(){
                                     if(!SafetyPolicy.authorize(prompt)){taskStatus="Blocked by safety policy";taskSource="Chat";mode=5}
                                     else{
                                         chatBusy=true;taskSource="Chat";taskStatus="Submitted · waiting for Cloud Brain";task=prompt;taskPlan=listOf("Understand request","Send to shared Cloud Brain","Check and display the real response");mode=2
-                                        cloud.ask(prompt){ok,answer,model->main.post{
+                                        cloud.ask(prompt){ok,answer,model,plan->main.post{
                                             chatBusy=false
-                                            if(ok){chatMessages=chatMessages+(prompt to answer);saveChatHistory(context,chatMessages);reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";taskStatus="Completed · real cloud response received";mode=3
+                                            if(ok){
+                                                val steps=plan?.optJSONArray("steps")
+                                                taskPlan=if(steps!=null)buildList{for(i in 0 until steps.length()){val step=steps.optJSONObject(i)?:continue;add(step.optString("description").ifBlank{"Step ${i+1}"})}}else listOf("Understand request","Send to shared Cloud Brain","Check the real response")
+                                                chatMessages=chatMessages+(prompt to answer);saveChatHistory(context,chatMessages);reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";taskStatus="Completed · real cloud response received";mode=3
                                                 cloud.loadMemory{saved,items->if(saved)main.post{memoryItems=items}}
                                             }else{reply=answer;taskStatus="Failed · $answer";modelLabel="CLOUD ERROR";cloudStatus="CLOUD ERROR";mode=5}
                                         }}

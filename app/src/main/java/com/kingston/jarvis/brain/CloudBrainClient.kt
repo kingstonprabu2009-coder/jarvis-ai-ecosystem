@@ -56,7 +56,7 @@ class CloudBrainClient(context: Context) {
             callback(true,result)
         }catch(_:Exception){callback(false,emptyList())} }
     }
-    fun ask(prompt:String,callback:(Boolean,String,String)->Unit){
+    fun ask(prompt:String,callback:(Boolean,String,String,JSONObject?)->Unit){
         executor.execute { try {
             if(token().isBlank())throw IllegalStateException("Sign in to the cloud brain in Settings first.")
             val r=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt),true)
@@ -65,8 +65,8 @@ class CloudBrainClient(context: Context) {
             val answer=r.optString("answer")
             if(answer.isBlank())throw IllegalStateException("Cloud returned an empty response; no answer shown.")
             val route=r.optJSONObject("route")
-            callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model")
-        }catch(e:Exception){callback(false,e.message?:"Cloud error","")} }
+            callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"))
+        }catch(e:Exception){callback(false,e.message?:"Cloud error","",null)} }
     }
     private fun request(path:String,method:String,payload:JSONObject?,authenticated:Boolean):JSONObject{
         val base=endpoint()
