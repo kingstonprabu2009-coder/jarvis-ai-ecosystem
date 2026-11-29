@@ -111,10 +111,7 @@ jobs:
             --ks-pass env:JARVIS_RELEASE_STORE_PASSWORD \
             --key-pass env:JARVIS_RELEASE_KEY_PASSWORD \
             --out "$OUTPUT_APK" "$ALIGNED_APK"
-          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUTPUT_APK"
-          echo "APK_SHA256=$(sha256sum "$OUTPUT_APK" | awk '{print $1}')" | tee -a "$GITHUB_STEP_SUMMARY"
-          "$BUILD_TOOLS/apksigner" verify --print-certs "$OUTPUT_APK" | grep -E 'Signer #1 certificate SHA-256 digest:' | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "APP_VERSION=1.0.1 (versionCode 2) · BUILD_NUMBER=${GITHUB_RUN_NUMBER}" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$BUILD_TOOLS/apksigner" verify --verbose "$OUTPUT_APK"
           rm -f "$ALIGNED_APK"
       - name: Remove temporary private keystore
         if: always()
@@ -152,6 +149,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Prepare private release keystore for instrumentation
+        env:
+          JARVIS_RELEASE_KEYSTORE_BASE64: ${{ secrets.JARVIS_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          set +x
+          test -n "$JARVIS_RELEASE_KEYSTORE_BASE64"
+          KEYSTORE="$RUNNER_TEMP/jarvis-release-signing.jks"
+          printf '%s' "$JARVIS_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
       - name: Enable KVM for Android emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -166,6 +173,34 @@ jobs:
           gradle-version: '8.9'
       - name: Rebuild instrumentation APK
         run: gradle --no-daemon :app:assembleDebugAndroidTest
+      - name: Sign instrumentation APK with permanent release certificate
+        env:
+          JARVIS_RELEASE_STORE_PASSWORD: ${{ secrets.JARVIS_RELEASE_STORE_PASSWORD }}
+          JARVIS_RELEASE_KEY_PASSWORD: ${{ secrets.JARVIS_RELEASE_KEY_PASSWORD }}
+          JARVIS_RELEASE_KEY_ALIAS: ${{ secrets.JARVIS_RELEASE_KEY_ALIAS }}
+        run: |
+          set +x
+          set -euo pipefail
+          test -n "$JARVIS_RELEASE_STORE_PASSWORD"
+          test -n "$JARVIS_RELEASE_KEY_PASSWORD"
+          test -n "$JARVIS_RELEASE_KEY_ALIAS"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          INPUT_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          ALIGNED_APK="$RUNNER_TEMP/jarvis-test-aligned.apk"
+          OUTPUT_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest-signed.apk"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$INPUT_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$RUNNER_TEMP/jarvis-release-signing.jks" \
+            --ks-key-alias "$JARVIS_RELEASE_KEY_ALIAS" \
+            --ks-pass env:JARVIS_RELEASE_STORE_PASSWORD \
+            --key-pass env:JARVIS_RELEASE_KEY_PASSWORD \
+            --out "$OUTPUT_APK" "$ALIGNED_APK"
+          APP_CERT="$("$BUILD_TOOLS/apksigner" verify --print-certs release-apk/jarvis-release.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          TEST_CERT="$("$BUILD_TOOLS/apksigner" verify --print-certs "$OUTPUT_APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          test -n "$APP_CERT"
+          test "$APP_CERT" = "$TEST_CERT"
+          rm -f "$ALIGNED_APK"
+          echo "Instrumentation APK signer matches release APK."
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -225,13 +260,26 @@ jobs:
             set -euo pipefail
             mkdir -p emulator-chat-screenshots
             adb install -r release-apk/jarvis-release.apk
-            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest-signed.apk
             adb shell mkdir -p /sdcard/Android/data/com.kingston.jarvis/files
             adb push "$RUNNER_TEMP/jarvis-ci-auth/credentials.json" /sdcard/Android/data/com.kingston.jarvis/files/jarvis-ci-auth.json
+            set +e
             timeout --signal=TERM --kill-after=20s 12m adb shell am instrument -w -r com.kingston.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee emulator-instrumentation.log
-            adb shell screencap -p /sdcard/jarvis-emulator-final.png
-            adb pull /sdcard/jarvis-emulator-final.png emulator-screenshot.png
-            adb pull /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/. emulator-chat-screenshots/
+            TEST_STATUS=$?
+            if grep -Fq 'Cloud error:' emulator-instrumentation.log; then
+              echo "Cloud error detected in instrumentation output." >&2
+              TEST_STATUS=1
+            fi
+            if ! grep -Eq 'OK \([0-9]+ tests?\)' emulator-instrumentation.log; then
+              echo "Instrumentation did not report a successful test run." >&2
+              TEST_STATUS=1
+            fi
+            adb shell screencap -p /sdcard/jarvis-emulator-final.png || TEST_STATUS=1
+            adb pull /sdcard/jarvis-emulator-final.png emulator-screenshot.png || TEST_STATUS=1
+            adb pull /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/. emulator-chat-screenshots/ || true
+            test -s emulator-chat-screenshots/chat-message-bubble.png || TEST_STATUS=1
+            test -s emulator-chat-screenshots/chat-cloud-ai-reply.png || TEST_STATUS=1
+            exit "$TEST_STATUS"
       - name: Delete temporary CI account and invite
         if: always()
         working-directory: cloud/worker
@@ -243,7 +291,7 @@ jobs:
           set -euo pipefail
           META_FILE="$RUNNER_TEMP/jarvis-ci-auth/cleanup.json"
           CLEANUP_REPORT="$RUNNER_TEMP/jarvis-ci-cleanup.txt"
-          trap 'rm -rf "$RUNNER_TEMP/jarvis-ci-auth"' EXIT
+          trap 'rm -rf "$RUNNER_TEMP/jarvis-ci-auth"; rm -f "$RUNNER_TEMP/jarvis-release-signing.jks" "$RUNNER_TEMP/jarvis-test-aligned.apk" wrangler.ci.toml' EXIT
           if [ -f "$META_FILE" ]; then
             JARVIS_CI_EMAIL="$(node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).email)' "$META_FILE")"
             JARVIS_CI_INVITE_HASH="$(node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).inviteHash)' "$META_FILE")"
