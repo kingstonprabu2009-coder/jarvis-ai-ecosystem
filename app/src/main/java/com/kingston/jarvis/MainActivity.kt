@@ -71,6 +71,8 @@ class MainActivity:ComponentActivity(){
     var name by remember{mutableStateOf("")}
     var password by remember{mutableStateOf("")}
     var invite by remember{mutableStateOf("")}
+    var authBusy by remember{mutableStateOf(false)}
+    var verifyBusy by remember{mutableStateOf(false)}
     var frameMs by remember{mutableFloatStateOf(0f)}
     var fps by remember{mutableIntStateOf(0)}
     var localModelStatus by remember{mutableStateOf(localModel.status())}
@@ -94,31 +96,65 @@ class MainActivity:ComponentActivity(){
     }
 
     MaterialTheme(colorScheme=darkColorScheme(background=bg,surface=panel,primary=cyan,onBackground=Color.White,onSurface=Color.White)){
-        Column(Modifier.fillMaxSize().background(bg).padding(horizontal=16.dp, vertical=10.dp)){
+        Column(Modifier.fillMaxSize().background(bg).imePadding().padding(horizontal=16.dp, vertical=10.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-                Column { Text("J A R V I S",color=cyan,fontSize=23.sp);Text(cloudStatus,color=muted,fontSize=9.sp,maxLines=1) }
-                Column(horizontalAlignment=Alignment.End){Text(if(authenticated)"● CLOUD SESSION" else "● SIGNED OUT",color=if(authenticated)green else muted,fontSize=9.sp);Text(modelLabel,color=muted,fontSize=8.sp,maxLines=1)}
+                Column { Text("J A R V I S",color=cyan,fontSize=23.sp); if(authenticated) Text(cloudStatus,color=muted,fontSize=9.sp,maxLines=1) }
+                if(authenticated) Column(horizontalAlignment=Alignment.End){Text("● CLOUD SESSION",color=green,fontSize=9.sp);Text(modelLabel,color=muted,fontSize=8.sp,maxLines=1)}
             }
             Spacer(Modifier.height(6.dp))
             Box(Modifier.weight(1f).fillMaxWidth()){
                 when(tab){
-                    "LOGIN"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+                    "LOGIN"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().animateContentSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Spacer(Modifier.height(24.dp))
                         Text("J A R V I S",color=cyan,fontSize=30.sp)
                         Text("CLOUD IDENTITY GATEWAY",color=muted,fontSize=11.sp)
                         Text("INVITE-ONLY ACCESS · MAXIMUM 10 INVITED USERS",color=green,fontSize=9.sp)
                         Text(connectionStatus,color=muted,fontSize=10.sp)
-                        OutlinedTextField(value=endpoint,onValueChange={endpoint=it},modifier=Modifier.fillMaxWidth(),label={Text("Cloud Brain URL")},singleLine=true)
-                        Button(onClick={cloud.setEndpoint(endpoint);cloud.check{ok,s->main.post{connectionStatus=s}}},modifier=Modifier.fillMaxWidth()){Text("VERIFY CLOUD CONNECTION")}
+                        Button(onClick={
+                            if(!verifyBusy){verifyBusy=true;connectionStatus="CHECKING CLOUD CONNECTION…";cloud.check{ok,s->main.post{verifyBusy=false;connectionStatus=if(ok)s else "Connection failed: $s"}}}
+                        },modifier=Modifier.fillMaxWidth(),enabled=!verifyBusy){
+                            if(verifyBusy){CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp);Spacer(Modifier.width(8.dp))}
+                            Text(if(verifyBusy)"VERIFYING…" else "VERIFY CLOUD CONNECTION")
+                        }
                         OutlinedTextField(value=email,onValueChange={email=it},modifier=Modifier.fillMaxWidth(),label={Text("Email")},singleLine=true)
                         OutlinedTextField(value=password,onValueChange={password=it},modifier=Modifier.fillMaxWidth(),label={Text("Password · 10+ characters")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
                         OutlinedTextField(value=name,onValueChange={name=it},modifier=Modifier.fillMaxWidth(),label={Text("Name · invite registration")},singleLine=true)
                         OutlinedTextField(value=invite,onValueChange={invite=it},modifier=Modifier.fillMaxWidth(),label={Text("Invite code · registration only")},singleLine=true)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            Button(onClick={cloud.setEndpoint(endpoint);cloud.login(email,password){ok,msg->main.post{reply=if(ok)"Cloud account authenticated. Send a message to JARVIS." else msg;if(ok){authenticated=true;tab="CORE";cloudStatus="CLOUD CONNECTED";modelLabel="CLOUD SESSION · READY"}else{authenticated=false;cloudStatus="SIGNED OUT"}}}},modifier=Modifier.weight(1f)){Text("SIGN IN")}
-                            Button(onClick={cloud.setEndpoint(endpoint);cloud.register(email,name,password,invite){ok,msg->main.post{reply=if(ok)"Cloud account authenticated. Send a message to JARVIS." else msg;if(ok){authenticated=true;tab="CORE";cloudStatus="CLOUD CONNECTED";modelLabel="CLOUD SESSION · READY"}else{authenticated=false;cloudStatus="SIGNED OUT"}}}},modifier=Modifier.weight(1f)){Text("JOIN WITH INVITE")}
+                            Button(onClick={
+                                if(!authBusy){
+                                    when { email.isBlank()->reply="Enter your email address.";password.isBlank()->reply="Enter your password.";else->{
+                                        authBusy=true;reply="Signing in securely…"
+                                        cloud.login(email.trim(),password){ok,msg->main.post{
+                                            authBusy=false
+                                            reply=if(ok)"Signed in successfully. Welcome to JARVIS." else when { msg.contains("Invalid credentials",true)->"Email or password is incorrect.";msg.contains("Unable to resolve",true)||msg.contains("timeout",true)->"No connection. Check your internet and try again.";else->"Sign-in failed: $msg" }
+                                            if(ok){authenticated=true;tab="CORE";cloudStatus="CLOUD CONNECTED";modelLabel="CLOUD SESSION · READY"}
+                                        }}
+                                    }}
+                                }
+                            },modifier=Modifier.weight(1f),enabled=!authBusy){
+                                if(authBusy){CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp);Spacer(Modifier.width(6.dp))}
+                                Text(if(authBusy)"PLEASE WAIT" else "SIGN IN")
+                            }
+                            Button(onClick={
+                                if(!authBusy){
+                                    when { email.isBlank()->reply="Enter your email address.";name.isBlank()->reply="Enter your name.";password.length<10->reply="Password must be at least 10 characters.";invite.isBlank()->reply="Enter your owner-issued invite code.";else->{
+                                        authBusy=true;reply="Creating your account securely…"
+                                        cloud.register(email.trim(),name.trim(),password,invite){ok,msg->main.post{
+                                            authBusy=false
+                                            reply=if(ok)"Account created. Welcome to JARVIS." else when { msg.contains("Invite code",true)->"That invite code is invalid or expired.";msg.contains("already exist",true)->"That email is already registered.";msg.contains("timeout",true)||msg.contains("Unable to resolve",true)->"No connection. Check your internet and try again.";else->"Registration failed: $msg" }
+                                            if(ok){authenticated=true;tab="CORE";cloudStatus="CLOUD CONNECTED";modelLabel="CLOUD SESSION · READY"}
+                                        }}
+                                    }}
+                                }
+                            },modifier=Modifier.weight(1f),enabled=!authBusy){
+                                if(authBusy){CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp);Spacer(Modifier.width(6.dp))}
+                                Text(if(authBusy)"PLEASE WAIT" else "JOIN WITH INVITE")
+                            }
                         }
-                        Text(reply,color=muted,fontSize=11.sp)
+                        TextButton(onClick={reply="Password reset is not enabled on this cloud account yet. Contact the JARVIS owner for account recovery."},enabled=!authBusy){Text("Forgot password?",color=cyan)}
+                        Text(reply,color=if(reply.contains("failed",true)||reply.contains("incorrect",true)||reply.contains("invalid",true)||reply.contains("not enabled",true))Color(0xFFFFA6A6) else muted,fontSize=11.sp)
+                        Spacer(Modifier.height(24.dp))
                     }
                     "CORE"->Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
@@ -176,8 +212,9 @@ class MainActivity:ComponentActivity(){
                     else->Column(Modifier.fillMaxSize().padding(bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text("CLOUD BRAIN CONNECTION",color=cyan,fontSize=18.sp)
                         Text("Cloud-first · Cloudflare Workers AI + D1. The app never invents offline replies.",color=muted,fontSize=11.sp)
+                        Text("ADVANCED",color=cyan,fontSize=14.sp)
                         OutlinedTextField(value=endpoint,onValueChange={endpoint=it},modifier=Modifier.fillMaxWidth(),label={Text("Cloud Brain URL")},singleLine=true)
-                        Button(onClick={cloud.setEndpoint(endpoint);cloud.check{ok,s->main.post{cloudStatus=s;if(!ok)mode=5}}},modifier=Modifier.fillMaxWidth()){Text("CHECK CLOUD CONNECTION")}
+                        Button(onClick={cloud.setEndpoint(endpoint);verifyBusy=true;connectionStatus="CHECKING CLOUD CONNECTION…";cloud.check{ok,s->main.post{verifyBusy=false;connectionStatus=s;cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"}}},modifier=Modifier.fillMaxWidth(),enabled=!verifyBusy){if(verifyBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp);else Text("VERIFY CLOUD CONNECTION")}
                         Divider(color=muted.copy(alpha=.25f))
                         Text("ACCOUNT",color=cyan,fontSize=14.sp)
                         Text(if(authenticated)"Signed in to the cloud brain." else "Signed out.",color=muted,fontSize=11.sp)
@@ -199,7 +236,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){(if(authenticated)listOf("CORE","EDIT","VOICE","MEMORY","TASKS","SET") else listOf("LOGIN")).forEach{label->TextButton(onClick={tab=label;mode=when(label){"VOICE"->1;"TASKS"->4;"EDIT"->4;else->0}}){Text(label,color=if(tab==label)cyan else muted,fontSize=10.sp)}}}
+            if(authenticated) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){listOf("CORE","EDIT","VOICE","MEMORY","TASKS","SET").forEach{label->TextButton(onClick={tab=label;mode=when(label){"VOICE"->1;"TASKS"->4;"EDIT"->4;else->0}}){Text(label,color=if(tab==label)cyan else muted,fontSize=10.sp)}}}
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){Image(painterResource(R.drawable.kingston_logo),contentDescription="Kingston creator logo",modifier=Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Made by Kingston",color=muted,fontSize=10.sp)}
         }
     }
