@@ -460,9 +460,13 @@ jobs:
           path: release-apk
       - uses: actions/download-artifact@v4
         with:
+          name: JARVIS-emulator-proof
+          path: emulator-proof
+      - uses: actions/download-artifact@v4
+        with:
           name: JARVIS-voice-latency-report
           path: voice-latency-report
-      - name: Verify measured voice first-audio target
+      - name: Verify cloud voice-mode reply latency
         run: |
           python - <<'PY'
           import json,sys
@@ -470,7 +474,22 @@ jobs:
           latency=report['voice_latency']
           print(json.dumps(latency,indent=2))
           if not latency.get('target_met'):
-              raise SystemExit('Approximate p95 first-audio time is not below 2000 ms; release checkpoint remains unfinished.')
+              raise SystemExit('Cloud voice-mode model response p95 did not meet its target; release checkpoint remains unfinished.')
+          PY
+      - name: Verify on-device Piper first-audio p95 and sample
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          report = Path('emulator-proof/piper-rasa-benchmark.txt')
+          sample = Path('emulator-proof/piper-rasa-male-sample.wav')
+          if not report.is_file() or not sample.is_file() or sample.stat().st_size < 10000:
+              raise SystemExit('Piper Rasa sample or benchmark report is missing.')
+          values = dict(line.split('=', 1) for line in report.read_text().splitlines() if '=' in line)
+          print(report.read_text())
+          if values.get('p95_under_target') != 'true':
+              raise SystemExit('Piper Rasa first-audio p95 is not below 2000 ms; do not release.')
+          if values.get('voice') != 'Piper Rasa Male Medium' or values.get('engine') != 'sherpa-onnx':
+              raise SystemExit('Unexpected offline Tamil voice engine/model in release proof.')
           PY
       - name: Verify final release APK and publish hashes
         run: |
