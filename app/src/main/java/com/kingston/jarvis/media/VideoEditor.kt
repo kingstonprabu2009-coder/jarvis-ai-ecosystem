@@ -22,8 +22,8 @@ class VideoEditor(private val context:Context){
    }.build()
    EditedMediaItem.Builder(media).build()
   }}catch(e:Exception){onFinished(Result.failure(e));return}
-  val sequence=EditedMediaItemSequence.Builder(items).build()
-  val composition=Composition.Builder(sequence).build()
+  val sequence=EditedMediaItemSequence.Builder().addItems(items).build()
+  val composition=Composition.Builder(listOf(sequence)).build()
   val transformer=Transformer.Builder(context).addListener(object:Transformer.Listener{
    override fun onCompleted(composition:Composition,exportResult:ExportResult){onProgress("Montage export complete");onFinished(Result.success(output))}
    override fun onError(composition:Composition,exportResult:ExportResult,exportException:ExportException){onProgress("Montage export failed: ${exportException.errorCodeName}");onFinished(Result.failure(exportException))}
