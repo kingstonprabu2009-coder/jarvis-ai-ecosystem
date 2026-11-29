@@ -59,7 +59,15 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("versionCode 2", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("VOICE").performClick()
         compose.onNodeWithText("SELECT AN INSTALLED ENGINE").assertIsDisplayed()
-        compose.onNodeWithText("VOICE OUTPUT PROVIDER").assertIsDisplayed()
+        compose.onNodeWithText("OPEN ANDROID TTS ENGINE SETTINGS").performClick()
+        compose.onNodeWithText("Android TTS settings are unavailable on this device. Choose an installed engine above.").assertIsDisplayed()
+        val availableEngineButtons=compose.onAllNodesWithText("SELECT").fetchSemanticsNodes()
+        if(availableEngineButtons.isNotEmpty()){
+            compose.onAllNodesWithText("SELECT").onFirst().performClick()
+            compose.onNodeWithText("SELECTED").assertIsDisplayed()
+        }else{
+            compose.onNodeWithText("No Android TTS engines detected on this device.").assertIsDisplayed()
+        }
     }
 
     @Test fun temporaryInviteAccountLogsInAndGetsRealCloudReply() {

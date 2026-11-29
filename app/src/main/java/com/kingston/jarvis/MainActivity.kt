@@ -443,7 +443,17 @@ class MainActivity:ComponentActivity(){
                         Text("Selected engine: ${selectedTtsEngine.ifBlank{"None"}}",color=muted,fontSize=10.sp)
                         Text(ttsEngineStatus,color=if(ttsEngineStatus.startsWith("READY"))green else Color(0xFFFFC36A),fontSize=10.sp)
                         OutlinedButton(onClick={ttsController.speakTamilSample{status->main.post{ttsEngineStatus=status}}},modifier=Modifier.fillMaxWidth(),enabled=selectedTtsEngine.isNotBlank()){Text("TEST SELECTED TAMIL VOICE")}
-                        OutlinedButton(onClick={context.startActivity(android.content.Intent("android.settings.TTS_SETTINGS"))},modifier=Modifier.fillMaxWidth()){Text("OPEN ANDROID TTS ENGINE SETTINGS")}
+                        OutlinedButton(onClick={
+                            val intent=android.content.Intent("android.settings.TTS_SETTINGS")
+                            val handler=intent.resolveActivity(context.packageManager)
+                            if(handler!=null){
+                                runCatching{context.startActivity(intent)}.onFailure{
+                                    ttsEngineStatus="Android TTS settings could not be opened on this device. Choose an installed engine above."
+                                }
+                            }else{
+                                ttsEngineStatus="Android TTS settings are unavailable on this device. Choose an installed engine above."
+                            }
+                        },modifier=Modifier.fillMaxWidth()){Text("OPEN ANDROID TTS ENGINE SETTINGS")}
                         Text("Only the engine you explicitly select is initialized. Unsupported Tamil is marked unavailable; JARVIS never silently switches to Google or another voice.",color=muted,fontSize=10.sp)
                         Text("Live Tamil STT/TTS streaming and Kuyil/Shruti models are still UNFINISHED.",color=muted,fontSize=11.sp)
                     }
@@ -464,7 +474,7 @@ class MainActivity:ComponentActivity(){
                         Text("Kuyil male: UNAVAILABLE · Kuyil female: UNAVAILABLE · Shruti STT: ${voice.tamilStt().message}",color=Color(0xFFFFC36A),fontSize=10.sp)
                         Text("Installed TTS engines: ${installedTtsEngines.joinToString{it.label}.ifBlank{"None detected"}}",color=muted,fontSize=9.sp)
                         Text("Selected engine: ${selectedTtsEngine.ifBlank{"None"}}",color=muted,fontSize=9.sp)
-                        Text("Voice output: $voiceOutputProvider",color=muted,fontSize=9.sp)
+                        Text("Voice output: explicitly selected Android TTS engine",color=muted,fontSize=9.sp)
                         Text("Engine selection and Tamil voice test are available in the VOICE tab. Kuyil is not replaced automatically.",color=muted,fontSize=9.sp)
                         Text("Language",color=cyan,fontSize=14.sp)
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
