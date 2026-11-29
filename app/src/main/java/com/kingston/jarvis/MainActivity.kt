@@ -299,7 +299,7 @@ class MainActivity:ComponentActivity(){
                         Text("TAMIL VOICE SYSTEM",color=cyan,fontSize=18.sp)
                         Text("STT: ${voice.tamilStt().message}",color=muted)
                         Text("TTS: ${voice.tamilTts().message}",color=muted)
-                        OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_TTS_SETTINGS))},modifier=Modifier.fillMaxWidth()){Text("OPEN ANDROID TTS ENGINE SETTINGS")}
+                        OutlinedButton(onClick={context.startActivity(android.content.Intent("android.settings.TTS_SETTINGS"))},modifier=Modifier.fillMaxWidth()){Text("OPEN ANDROID TTS ENGINE SETTINGS")}
                         Text("Kuyil voice is not silently replaced. Pick an alternative yourself in Android settings if desired.",color=muted,fontSize=10.sp)
                         Text("Live Tamil STT/TTS streaming is not connected yet. No Google TTS and no silent voice substitution.",color=muted,fontSize=12.sp)
                     }
@@ -319,7 +319,7 @@ class MainActivity:ComponentActivity(){
                         Text("Voice",color=cyan,fontSize=14.sp)
                         Text("Kuyil male: Unavailable · Kuyil female: Unavailable · Google engine installed; Tamil voice not confirmed",color=Color(0xFFFFC36A),fontSize=10.sp)
                         SettingChoice("Voice selection",voiceChoice){voiceChoice=if(voiceChoice.contains("female"))"Kuyil · unavailable" else "Kuyil female · Unavailable";settingsPrefs.edit().putString("voice",voiceChoice).apply()}
-                        OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_TTS_SETTINGS))},modifier=Modifier.fillMaxWidth()){Text("CHOOSE AN ALTERNATIVE TTS ENGINE")}
+                        OutlinedButton(onClick={context.startActivity(android.content.Intent("android.settings.TTS_SETTINGS"))},modifier=Modifier.fillMaxWidth()){Text("CHOOSE AN ALTERNATIVE TTS ENGINE")}
                         Text("Kuyil is not silently replaced. Choose another engine yourself in Android settings if you want.",color=muted,fontSize=9.sp)
                         Text("Language",color=cyan,fontSize=14.sp)
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
