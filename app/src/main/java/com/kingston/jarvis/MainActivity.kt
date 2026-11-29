@@ -85,10 +85,10 @@ class MainActivity:ComponentActivity(){
     private val pickVideo=registerForActivityResult(ActivityResultContracts.GetMultipleContents()){uris:List<Uri>->
         if(uris.isNotEmpty())VideoEditor(this).exportSequence(uris.map{VideoSegment(it)},{renderStatus=it},{r->renderStatus=if(r.isSuccess)"Saved: ${r.getOrNull()?.name}" else "Render error: ${r.exceptionOrNull()?.message}"})
     }
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={pickVideo.launch("video/*")},renderStatus=renderStatus,onOrbCreated={debugOrbView=it})}}
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={pickVideo.launch("video/*")},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f})}}
 }
 
-@Composable private fun JarvisApp(onPickVideo:()->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit){
+@Composable private fun JarvisApp(onPickVideo:()->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
     var notificationsOn by remember{mutableStateOf(settingsPrefs.getBoolean("notifications",true))}
@@ -375,7 +375,7 @@ class MainActivity:ComponentActivity(){
                     "LIVE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
                             val orbSize=minOf(maxWidth*0.78f,maxHeight*0.92f)
-                            AndroidView(factory={ctx->OrbView(ctx).also{view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->debugOrbFrameMs=ms;debugOrbFps=f;frameMs=ms;fps=f}}},modifier=Modifier.size(orbSize),update={it.setMode(mode)})
+                            AndroidView(factory={ctx->OrbView(ctx).also{view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->onFrameMetrics(ms,f);frameMs=ms;fps=f}}},modifier=Modifier.size(orbSize),update={it.setMode(mode)})
                         }
                         Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=if(mode==5)Color(0xFFFF6675) else cyan,fontSize=12.sp)
                         if(mode==5) Text("Voice session needs attention. See Settings > Diagnostics.",color=Color(0xFFFFA6A6),fontSize=10.sp)
