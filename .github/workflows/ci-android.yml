@@ -70,13 +70,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Enable KVM for Android emulator
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          test -r /dev/kvm && test -w /dev/kvm
-          ls -l /dev/kvm
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -159,6 +152,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Enable KVM for Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          id
+          stat -c '%A %a %U %G' /dev/kvm
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -189,14 +191,15 @@ jobs:
           mkdir -p "$AUTH_DIR"
           chmod 700 "$AUTH_DIR"
           AUTH_FILE="$AUTH_DIR/credentials.json"
-          export AUTH_FILE DB_ID CONFIG
+          META_FILE="$AUTH_DIR/cleanup.json"
+          export AUTH_FILE META_FILE DB_ID CONFIG
           node <<'NODE'
           const fs=require('node:fs'),crypto=require('node:crypto');
           const invite=crypto.randomBytes(32).toString('base64url');
           const email='ci-'+crypto.randomBytes(8).toString('hex')+'@example.invalid';
           const hash=crypto.createHash('sha256').update(invite).digest('hex');
           fs.writeFileSync(process.env.AUTH_FILE,JSON.stringify({email,password:process.env.JARVIS_CI_TEST_PASSWORD,invite}),{mode:0o600});
-          fs.appendFileSync(process.env.GITHUB_ENV,'JARVIS_CI_EMAIL='+email+'\nJARVIS_CI_INVITE_HASH='+hash+'\nJARVIS_CI_AUTH_FILE='+process.env.AUTH_FILE+'\nJARVIS_CI_D1_ID='+process.env.DB_ID+'\nJARVIS_CI_WRANGLER_CONFIG='+process.env.CONFIG+'\n');
+          fs.writeFileSync(process.env.META_FILE,JSON.stringify({email,inviteHash:hash,dbId:process.env.DB_ID,config:process.env.CONFIG}),{mode:0o600});
           NODE
           JARVIS_CI_INVITE_HASH="$(node -e 'const fs=require("node:fs"),c=require("node:crypto");const x=JSON.parse(fs.readFileSync(process.env.AUTH_FILE,"utf8"));process.stdout.write(c.createHash("sha256").update(x.invite).digest("hex"))')"
           export JARVIS_CI_INVITE_HASH
@@ -218,7 +221,7 @@ jobs:
             adb install -r release-apk/jarvis-release.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell mkdir -p /sdcard/Android/data/com.kingston.jarvis/files
-            adb push "$JARVIS_CI_AUTH_FILE" /sdcard/Android/data/com.kingston.jarvis/files/jarvis-ci-auth.json
+            adb push "$RUNNER_TEMP/jarvis-ci-auth/credentials.json" /sdcard/Android/data/com.kingston.jarvis/files/jarvis-ci-auth.json
             timeout --signal=TERM --kill-after=20s 12m adb shell am instrument -w -r com.kingston.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee emulator-instrumentation.log
             adb shell screencap -p /sdcard/jarvis-emulator-final.png
             adb pull /sdcard/jarvis-emulator-final.png emulator-screenshot.png
@@ -232,16 +235,24 @@ jobs:
         run: |
           set +x
           set -euo pipefail
-          if [ -n "${JARVIS_CI_D1_ID:-}" ] && [ -n "${JARVIS_CI_EMAIL:-}" ] && [ -n "${JARVIS_CI_INVITE_HASH:-}" ] && [ -f "${JARVIS_CI_WRANGLER_CONFIG:-}" ]; then
+          META_FILE="$RUNNER_TEMP/jarvis-ci-auth/cleanup.json"
+          CLEANUP_REPORT="$RUNNER_TEMP/jarvis-ci-cleanup.txt"
+          trap 'rm -rf "$RUNNER_TEMP/jarvis-ci-auth"' EXIT
+          if [ -f "$META_FILE" ]; then
+            JARVIS_CI_EMAIL="$(node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).email)' "$META_FILE")"
+            JARVIS_CI_INVITE_HASH="$(node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).inviteHash)' "$META_FILE")"
+            JARVIS_CI_WRANGLER_CONFIG="$(node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).config)' "$META_FILE")"
+            test -n "$JARVIS_CI_EMAIL"
+            test -n "$JARVIS_CI_INVITE_HASH"
+            test -f "$JARVIS_CI_WRANGLER_CONFIG"
             SQL="DELETE FROM actions WHERE user_id IN (SELECT id FROM users WHERE email='$JARVIS_CI_EMAIL'); DELETE FROM users WHERE email='$JARVIS_CI_EMAIL'; DELETE FROM invites WHERE code_hash='$JARVIS_CI_INVITE_HASH'; SELECT (SELECT COUNT(*) FROM users WHERE email='$JARVIS_CI_EMAIL') AS remaining_users, (SELECT COUNT(*) FROM invites WHERE code_hash='$JARVIS_CI_INVITE_HASH') AS remaining_invites;"
-            wrangler d1 execute jarvis-brain-v2-20261129 --remote --config "$JARVIS_CI_WRANGLER_CONFIG" --command "$SQL" > "$RUNNER_TEMP/jarvis-ci-cleanup.txt"
-            grep -q '"remaining_users":[[:space:]]*0' "$RUNNER_TEMP/jarvis-ci-cleanup.txt"
-            grep -q '"remaining_invites":[[:space:]]*0' "$RUNNER_TEMP/jarvis-ci-cleanup.txt"
-            echo "Temporary CI account and invite cleanup verified." | tee -a "$GITHUB_STEP_SUMMARY"
+            wrangler d1 execute jarvis-brain-v2-20261129 --remote --config "$JARVIS_CI_WRANGLER_CONFIG" --command "$SQL" > "$CLEANUP_REPORT"
+            grep -q '"remaining_users":[[:space:]]*0' "$CLEANUP_REPORT"
+            grep -q '"remaining_invites":[[:space:]]*0' "$CLEANUP_REPORT"
+            echo "Temporary CI account and invite cleanup verified." >> "$CLEANUP_REPORT"
           else
-            echo "CI cleanup skipped: temporary-account setup did not finish." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "No temporary CI credentials were created; cleanup not required." > "$CLEANUP_REPORT"
           fi
-          rm -f "${JARVIS_CI_AUTH_FILE:-}" "${JARVIS_CI_WRANGLER_CONFIG:-}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
