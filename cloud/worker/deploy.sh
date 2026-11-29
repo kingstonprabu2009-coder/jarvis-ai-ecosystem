@@ -12,11 +12,7 @@ if [ -z "$DB_ID" ]; then
   DB_ID="$(printf '%s\n' "$D1_CREATE" | grep -Eo '[0-9a-fA-F-]{36}' | tail -1)"
 fi
 test -n "$DB_ID" || { echo "Could not obtain the JARVIS D1 database UUID from Wrangler output"; exit 3; }
-R2_NAME="jarvis-projects-v2-20261129"
-R2_LIST="$(npx wrangler r2 bucket list)"
-if ! printf '%s\n' "$R2_LIST" | grep -Fq "$R2_NAME"; then
-  npx wrangler r2 bucket create "$R2_NAME"
-fi
+# R2 is not activated on this Cloudflare account yet. Deploy the brain without the optional project-storage binding.
 sed "s/CREATE_WITH_WRANGLER_AND_REPLACE/$DB_ID/" wrangler.toml > wrangler.ci.toml
 npx wrangler d1 migrations apply jarvis-brain-v2-20261129 --remote --config wrangler.ci.toml
 printf '%s' "$JARVIS_BOOTSTRAP_INVITE" | npx wrangler secret put JARVIS_BOOTSTRAP_INVITE --config wrangler.ci.toml

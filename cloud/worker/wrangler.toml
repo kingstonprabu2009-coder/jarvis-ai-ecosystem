@@ -14,7 +14,3 @@ database_id = "CREATE_WITH_WRANGLER_AND_REPLACE"
 [vars]
 JARVIS_MODEL = "@cf/zai-org/glm-4.7-flash"
 JARVIS_MAX_OUTPUT_TOKENS = "1200"
-
-[[r2_buckets]]
-binding = "PROJECTS"
-bucket_name = "jarvis-projects-v2-20261129"

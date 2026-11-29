@@ -125,3 +125,9 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Actions run 46242763510 advanced past the prior Authentication error [code: 10000] but failed because Wrangler v4 rejected the deploy script's unsupported --json option (exact error: Unknown argument: json). This was a CLI compatibility error, not a missing permission.
 - Reworked provisioning to use Wrangler's human-readable D1/R2 list/create commands and removed the invalid migrations_dir config field. The commands target only jarvis-brain-v2-20261129, jarvis-projects-v2-20261129 and jarvis-cloud-brain-v2-20261129.
 - Next action: commit/push and trigger Actions with deploy_cloud=true. If Cloudflare rejects a call, preserve the exact API error code/message to identify the remaining permission.
+
+
+### R2 activation finding and cloud-brain fallback
+- Actions run 46243092261: backend tests and Worker typecheck passed; the D1 list/create stage succeeded; deployment then failed at the R2 bucket list with exact Cloudflare error: `Please enable R2 through the Cloudflare Dashboard. [code: 10042]`.
+- This is an account entitlement/subscription activation issue, not a token permission issue. Cloudflare docs classify 10042 as NotEntitled and say an R2 subscription is required. Dashboard path: Storage & databases > R2 > Overview > complete the R2 subscription checkout. Cloudflare documents included free monthly usage, with usage billed monthly.
+- To avoid blocking the rest of the brain deployment, R2 project-storage binding has been made optional for this first cloud rollout. The Worker returns a clear 503 for project-storage routes until R2 is activated. No other Cloudflare resources are modified. Re-enable the dedicated R2 bucket binding only after the user activates R2.

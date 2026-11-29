@@ -1,5 +1,5 @@
 export interface Env {
-  DB: D1Database; AI: Ai; PROJECTS: R2Bucket; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string;
+  DB: D1Database; AI: Ai; PROJECTS?: R2Bucket; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string;
   JARVIS_BOOTSTRAP_INVITE?: string; JARVIS_OWNER_EMAIL?: string; JARVIS_ALLOWED_ORIGIN?: string; JARVIS_INGEST_TOKEN?: string;
 }
 const MODEL_DEFAULT = "@cf/zai-org/glm-4.7-flash";
@@ -91,10 +91,12 @@ async function route(req:Request,env:Env):Promise<Response>{
  }
  if(path==="/v1/admin/users"&&method==="GET"){const uid=await userId(req,env);await requireAdmin(uid,env);const rows=await env.DB.prepare("SELECT id,email,name,role,created_at FROM users ORDER BY created_at LIMIT 11").all();return json({users:rows.results||[],limit:11});}
  if(path==="/v1/projects"&&method==="GET"){
+  if(!env.PROJECTS)return json({error:"Project storage is not activated on this Cloudflare account yet"},503);
   const uid=await userId(req,env),objects=await env.PROJECTS.list({prefix:uid+"/",limit:500});
   return json({items:objects.objects.map(o=>({id:o.key.slice(uid.length+1),size:o.size,uploaded:o.uploaded.toISOString()}))});
  }
  if(path.startsWith("/v1/projects/")){
+  if(!env.PROJECTS)return json({error:"Project storage is not activated on this Cloudflare account yet"},503);
   const uid=await userId(req,env),id=decodeURIComponent(path.slice("/v1/projects/".length));
   if(!/^[a-zA-Z0-9._-]{1,120}$/.test(id))return json({error:"Invalid project id"},400);
   const key=uid+"/"+id;
