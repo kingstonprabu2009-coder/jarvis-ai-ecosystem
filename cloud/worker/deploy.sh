@@ -16,7 +16,9 @@ test -n "$DB_ID" || { echo "Could not obtain the JARVIS D1 database UUID from Wr
 sed "s/CREATE_WITH_WRANGLER_AND_REPLACE/$DB_ID/" wrangler.toml > wrangler.ci.toml
 npx wrangler d1 migrations apply jarvis-brain-v2-20261129 --remote --config wrangler.ci.toml
 npx wrangler d1 migrations list jarvis-brain-v2-20261129 --remote --config wrangler.ci.toml
-npx wrangler d1 execute jarvis-brain-v2-20261129 --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('users','invites','sessions','memories','knowledge','actions') ORDER BY name;" --config wrangler.ci.toml
+TABLES="$(npx wrangler d1 execute jarvis-brain-v2-20261129 --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('users','invites','sessions','memories','knowledge','actions') ORDER BY name;" --config wrangler.ci.toml)"
+printf '%s\n' "$TABLES"
+for table in users invites sessions memories knowledge actions; do printf '%s' "$TABLES" | grep -q "$table" || { echo "Missing D1 table: $table"; exit 5; }; done
 printf '%s' "$JARVIS_BOOTSTRAP_INVITE" | npx wrangler secret put JARVIS_BOOTSTRAP_INVITE --config wrangler.ci.toml
 [ -n "$JARVIS_INGEST_TOKEN" ] || { echo "Missing JARVIS_INGEST_TOKEN"; exit 2; }
 printf '%s' "$JARVIS_INGEST_TOKEN" | npx wrangler secret put JARVIS_INGEST_TOKEN --config wrangler.ci.toml
@@ -34,6 +36,19 @@ echo "JARVIS_CLOUD_BRAIN_URL=$WORKER_URL" >> "$GITHUB_STEP_SUMMARY"
 sleep 5
 curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$WORKER_URL/health"
 echo
+echo "=== Real Worker authentication endpoint self-test (temporary account only) ==="
+npx wrangler tail jarvis-cloud-brain-v2-20261129 --format pretty > /tmp/jarvis-worker-tail.log 2>&1 &
+TAIL_PID=$!
+sleep 3
+AUTH_TEST="$(curl --silent --show-error -X POST "$WORKER_URL/internal/auth-self-test" -H "x-jarvis-ingest-token: $JARVIS_INGEST_TOKEN" -H "content-type: application/json" --data '{}' -w '\nHTTP_STATUS=%{http_code}')"
+printf '%s\n' "$AUTH_TEST"
+kill "$TAIL_PID" 2>/dev/null || true
+wait "$TAIL_PID" 2>/dev/null || true
+if [ -f /tmp/jarvis-worker-tail.log ]; then
+  grep -E '\[auth\.register\]|\[worker\.request\]' /tmp/jarvis-worker-tail.log | sed -E 's/Bearer [^ ]+/Bearer [redacted]/g; s/(token|secret|password)[=: ]+[^ ]+/\1=[redacted]/Ig' | head -20 || true
+fi
+AUTH_STATUS="$(printf '%s\n' "$AUTH_TEST" | tail -1 | cut -d= -f2)"
+case "$AUTH_STATUS" in 2*) ;; *) echo "Live authentication self-test failed with HTTP $AUTH_STATUS"; exit 24 ;; esac
 SMOKE_RESPONSE="$(curl --silent --show-error --retry 2 --retry-all-errors --retry-delay 2 -X POST "$WORKER_URL/internal/smoke-test" -H "content-type: application/json" -H "x-jarvis-ingest-token: $JARVIS_INGEST_TOKEN" --data '{}' -w '\nHTTP_STATUS=%{http_code}')"
 printf '%s\n' "$SMOKE_RESPONSE"
 SMOKE_STATUS="$(printf '%s\n' "$SMOKE_RESPONSE" | tail -1 | cut -d= -f2)"

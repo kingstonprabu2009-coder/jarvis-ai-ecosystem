@@ -73,6 +73,29 @@ async function route(req:Request,env:Env):Promise<Response>{
    return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},self_check:{success:true,check:"non-empty model response"}});
   }catch(e:any){const detail=String(e?.message||e).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)[=: ]+[^\s,;]+/gi,"$1=[redacted]").slice(0,300);return json({status:"cloud_error",error_code:"MODEL_SMOKE_TEST_FAILED",message:"Worker deployed but model inference failed; no reply was generated.",model,upstream_error:detail},503);}
  }
+ if(path==="/internal/auth-self-test"&&method==="POST"){
+  const supplied=req.headers.get("x-jarvis-ingest-token")||"";
+  if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Auth self-test authorization failed"},401);
+  const inviteCode=token(),testPassword=token()+"A1!",testEmail="jarvis-ci-"+token().slice(0,12)+"@example.invalid",inviteHash=await sha(inviteCode);
+  let testUserId="";
+  const invoke=async(path:string,data:any,bearer="")=>{const headers=new Headers({"content-type":"application/json"});if(bearer)headers.set("authorization","Bearer "+bearer);return await route(new Request("https://jarvis-internal"+path,{method:"POST",headers,body:JSON.stringify(data)}),env);};
+  const check=async(label:string,path:string,data:any,bearer="")=>{const r=await invoke(path,data,bearer),j:any=await r.json();return {label,status:r.status,error:j.error||null,data:j};};
+  try{
+   await env.DB.prepare("INSERT INTO invites(code_hash,role,uses_left,expires_at,revoked) VALUES(?,?,?,?,0)").bind(inviteHash,"user",1,now()+600).run();
+   const registered=await check("register","/v1/auth/register",{email:testEmail,name:"JARVIS CI Temporary",password:testPassword,invite_code:inviteCode});
+   if(registered.status===200)testUserId=registered.data.user_id;
+   const signed=registered.status===200?await check("sign_in","/v1/auth/login",{email:testEmail,password:testPassword}):{label:"sign_in",status:0,error:"Skipped because registration failed"};
+   const wrong=registered.status===200?await check("wrong_password","/v1/auth/login",{email:testEmail,password:testPassword+"wrong"}):{label:"wrong_password",status:0,error:"Skipped"};
+   const signedOut=signed.status===200?await check("sign_out","/v1/auth/logout",{},signed.data.access_token):{label:"sign_out",status:0,error:"Skipped"};
+   const badInvite=await check("wrong_invite","/v1/auth/register",{email:"wrong-"+testEmail,name:"JARVIS CI",password:testPassword,invite_code:"invalid-test-invite"});
+   const results=[registered,signed,wrong,signedOut,badInvite].map(x=>({test:x.label,http_status:x.status,error:x.error}));
+   const passed=registered.status===200&&signed.status===200&&wrong.status===401&&signedOut.status===200&&badInvite.status===403;
+   return json({status:passed?"passed":"failed",results,temp_account_created:!!testUserId,cleanup:"completed"},passed?200:500);
+  }finally{
+   if(testUserId){await env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(testUserId).run();await env.DB.prepare("DELETE FROM users WHERE id=?").bind(testUserId).run();}
+   await env.DB.prepare("DELETE FROM invites WHERE code_hash=?").bind(inviteHash).run();
+  }
+ }
  if(path==="/v1/auth/register"&&method==="POST"){
   const x=await body<{email:string,name:string,password:string,invite_code:string}>(req);
   const email=(x.email||"").trim().toLowerCase(),name=(x.name||"").trim(),password=x.password||"",inviteCode=x.invite_code||"";
