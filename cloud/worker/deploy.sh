@@ -4,16 +4,18 @@ set -euo pipefail
 [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "Missing CLOUDFLARE_ACCOUNT_ID"; exit 2; }
 [ -n "$JARVIS_BOOTSTRAP_INVITE" ] || { echo "Missing JARVIS_BOOTSTRAP_INVITE"; exit 2; }
 cd "$(dirname "$0")"
-npx wrangler d1 list --json > /tmp/jarvis-d1-list.json
-DB_ID="$(node -e 'const fs=require("fs");const x=JSON.parse(fs.readFileSync("/tmp/jarvis-d1-list.json","utf8"));const d=x.find(v=>v.name==="jarvis-brain-v2-20261129");if(d)process.stdout.write(d.uuid||d.id||"")')"
+D1_NAME="jarvis-brain-v2-20261129"
+D1_LIST="$(npx wrangler d1 list)"
+DB_ID="$(printf '%s\n' "$D1_LIST" | grep -F "$D1_NAME" | grep -Eo '[0-9a-fA-F-]{36}' | head -1 || true)"
 if [ -z "$DB_ID" ]; then
-  npx wrangler d1 create jarvis-brain-v2-20261129 --json > /tmp/jarvis-d1-create.json
-  DB_ID="$(node -e 'const fs=require("fs");const x=JSON.parse(fs.readFileSync("/tmp/jarvis-d1-create.json","utf8"));process.stdout.write(x.uuid||x.database_id||x.id||"")')"
+  D1_CREATE="$(npx wrangler d1 create "$D1_NAME")"
+  DB_ID="$(printf '%s\n' "$D1_CREATE" | grep -Eo '[0-9a-fA-F-]{36}' | tail -1)"
 fi
-test -n "$DB_ID"
-npx wrangler r2 bucket list --json > /tmp/jarvis-r2-list.json
-if ! node -e 'const fs=require("fs");const x=JSON.parse(fs.readFileSync("/tmp/jarvis-r2-list.json","utf8"));process.exit(x.some(v=>v.name==="jarvis-projects-v2-20261129")?0:1)'; then
-  npx wrangler r2 bucket create jarvis-projects-v2-20261129
+test -n "$DB_ID" || { echo "Could not obtain the JARVIS D1 database UUID from Wrangler output"; exit 3; }
+R2_NAME="jarvis-projects-v2-20261129"
+R2_LIST="$(npx wrangler r2 bucket list)"
+if ! printf '%s\n' "$R2_LIST" | grep -Fq "$R2_NAME"; then
+  npx wrangler r2 bucket create "$R2_NAME"
 fi
 sed "s/CREATE_WITH_WRANGLER_AND_REPLACE/$DB_ID/" wrangler.toml > wrangler.ci.toml
 npx wrangler d1 migrations apply jarvis-brain-v2-20261129 --remote --config wrangler.ci.toml

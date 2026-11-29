@@ -118,3 +118,10 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - ADB state: wireless ADB device localhost:5555 is connected; installed package com.kingston.jarvis reports version 1.0.0, versionCode 1, targetSdk 35. No new APK has been installed during this continuation. ADB must be used only for installing the GitHub Actions artifact and capturing the app screen/recording; no personal messages, contacts, photos or files may be accessed. Do not open banking/payment apps.
 - The dedicated LOGIN screen source edit and explicit signed-out state are in the local commit being prepared; it has not been built by Actions or visually verified on-device yet. No build/test was run in Termux.
 - Required verification after permission correction: successful Actions deploy, capture workers.dev URL, health response, actual authenticated model smoke-test response; then build APK on Actions, install that exact artifact with ADB, capture login screen, all orb states and voice recording, and record frame-time values. Never label a state or feature complete without captured evidence.
+
+
+### Cloudflare permission update — retry notes
+- User confirmed the existing CLOUDFLARE_API_TOKEN was edited in place; Workers product Admin, D1 Edit and R2 Edit were added, and the GitHub Secret remains unchanged.
+- Actions run 46242763510 advanced past the prior Authentication error [code: 10000] but failed because Wrangler v4 rejected the deploy script's unsupported --json option (exact error: Unknown argument: json). This was a CLI compatibility error, not a missing permission.
+- Reworked provisioning to use Wrangler's human-readable D1/R2 list/create commands and removed the invalid migrations_dir config field. The commands target only jarvis-brain-v2-20261129, jarvis-projects-v2-20261129 and jarvis-cloud-brain-v2-20261129.
+- Next action: commit/push and trigger Actions with deploy_cloud=true. If Cloudflare rejects a call, preserve the exact API error code/message to identify the remaining permission.
