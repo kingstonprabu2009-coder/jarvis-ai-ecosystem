@@ -1,4 +1,4 @@
-name = "jarvis-cloud-brain"
+name = "jarvis-cloud-brain-v2-20261129"
 main = "src/index.ts"
 compatibility_date = "2026-11-29"
 workers_dev = true
@@ -9,7 +9,7 @@ binding = "AI"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "jarvis-brain"
+database_name = "jarvis-brain-v2-20261129"
 database_id = "CREATE_WITH_WRANGLER_AND_REPLACE"
 
 [vars]
@@ -18,4 +18,4 @@ JARVIS_MAX_OUTPUT_TOKENS = "1200"
 
 [[r2_buckets]]
 binding = "PROJECTS"
-bucket_name = "jarvis-projects"
+bucket_name = "jarvis-projects-v2-20261129"
