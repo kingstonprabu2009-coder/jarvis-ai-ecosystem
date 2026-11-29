@@ -18,6 +18,15 @@ async function userId(req:Request,env:Env){const t=(req.headers.get("authorizati
 async function requireAdmin(uid:string,env:Env){const row=await env.DB.prepare("SELECT role FROM users WHERE id=?").bind(uid).first<{role:string}>();if(!row||!["owner","admin"].includes(row.role))throw new Error("ADMIN_REQUIRED");return row.role;}
 function isBlocked(s:string){return /\b(pay|payment|upi|banking|bank account|transfer money|send money|withdraw|deposit money|trade stocks|buy stocks|sell stocks|wire transfer)\b/i.test(s);}
 function plan(prompt:string){const bits=prompt.split(/\bthen\b|[,;]+/i).map(x=>x.trim()).filter(Boolean);const descriptions=bits.length>1?bits:["Understand: "+prompt,"Prepare a safe plan","Verify the result"];return {goal:prompt,steps:descriptions.map((description,i)=>({id:i+1,description,status:"pending"}))};}
+function normalizeAnswer(prompt:string,raw:any){
+ let answer=(typeof raw==="string"?raw:Array.isArray(raw)?raw.map((v:any)=>typeof v==="string"?v:v?.text||"").join(""):String(raw?.text||"")).trim();
+ if(/\b(json|edit.?plan)\b/i.test(prompt)){
+  const fenced=answer.match(/^\s*```(?:json)?\s*([\s\S]*?)\s*```\s*$/i);
+  const candidate=(fenced?fenced[1]:answer).trim();
+  try{return JSON.stringify(JSON.parse(candidate));}catch{throw new Error("invalid_json_model_output");}
+ }
+ return answer;
+}
 async function init(env:Env){if(!env.JARVIS_BOOTSTRAP_INVITE)return;const h=await sha(env.JARVIS_BOOTSTRAP_INVITE);await env.DB.prepare("INSERT OR IGNORE INTO invites(code_hash,role,uses_left,expires_at) VALUES(?,?,1,?)").bind(h,"owner",now()+31536000).run();}
 async function route(req:Request,env:Env):Promise<Response>{
  const u=new URL(req.url),path=u.pathname,method=req.method;
@@ -26,16 +35,19 @@ async function route(req:Request,env:Env):Promise<Response>{
  if(path==="/internal/quality-probe"&&method==="POST"){
   const supplied=req.headers.get("x-jarvis-ingest-token")||"";
   if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Quality-probe authorization failed"},401);
-  const x=await body<{prompt:string}>(req),prompt=(x.prompt||"").trim();
+  const x=await body<{prompt:string,model?:string}>(req),prompt=(x.prompt||"").trim();
   if(!prompt||prompt.length>1200)return json({error:"Prompt must contain 1-1200 characters"},400);
-  const model=env.JARVIS_MODEL||MODEL_DEFAULT,started=Date.now();
+  const requestedModel=x.model||env.JARVIS_MODEL||MODEL_DEFAULT;
+  const allowedModels=[MODEL_DEFAULT,"@cf/aisingapore/gemma-sea-lion-v4-27b-it","@cf/google/gemma-4-26b-a4b-it"];
+  if(!allowedModels.includes(requestedModel))return json({error:"Model is not on the quality-probe allowlist"},400);
+  const model=requestedModel,started=Date.now();
   try{
    const out:any=await env.AI.run(model,{messages:[
     {role:"system",content:"You are JARVIS. Answer accurately in the language and script requested by the user. For JSON-only requests, return valid JSON only, without Markdown fences. Do not claim external actions."},
     {role:"user",content:prompt}
    ],max_tokens:800,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}});
    const raw=out?.response??out?.choices?.[0]?.message?.content??out?.result?.response??out?.output_text??"";
-   const answer=(typeof raw==="string"?raw:Array.isArray(raw)?raw.map((v:any)=>typeof v==="string"?v:v?.text||"").join(""):String(raw?.text||"")).trim();
+   const answer=normalizeAnswer(prompt,raw);
    if(!answer)throw new Error("empty_model_response");
    return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},worker_model_time_ms:Date.now()-started});
   }catch(e:any){
@@ -81,10 +93,13 @@ async function route(req:Request,env:Env):Promise<Response>{
   const terms=prompt.split(/\s+/).filter(x=>x.length>2).slice(0,6).map(x=>'"'+x.replace(/"/g,'')+'"').join(" OR ");
   let docs:any={results:[]};if(terms){try{docs=await env.DB.prepare("SELECT k.title,k.content,k.source FROM knowledge_fts f JOIN knowledge k ON k.id=f.rowid WHERE knowledge_fts MATCH ? LIMIT 5").bind(terms).all();}catch{}}
   const context=[...(memories.results||[]).map((m:any)=>"Memory ("+m.kind+"): "+m.content),...(docs.results||[]).map((d:any)=>"Knowledge ("+d.source+"/"+d.title+"): "+d.content.slice(0,1800))].join("\n\n");
-  const model=env.JARVIS_MODEL||MODEL_DEFAULT;
+  const tamilScript=/[\u0B80-\u0BFF]/.test(prompt);
+  const tanglish=/\b(naan|nan|nee|neenga|enna|epdi|epadi|irukku|iruka|pannu|panna|sollu|venum|illai|seri|romba|konjam|tanglish)\b/i.test(prompt);
+  const model=(tamilScript||tanglish)?"@cf/aisingapore/gemma-sea-lion-v4-27b-it":(env.JARVIS_MODEL||MODEL_DEFAULT);
   try{
-   const out:any=await env.AI.run(model,{messages:[{role:"system",content:"You are JARVIS, a truthful assistant. Follow the user language; use Tanglish when requested. Use retrieved context only when relevant. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions."},{role:"user",content:"Context:\n"+(context||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt}],max_tokens:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200))),temperature:0.35});
-   const answer=String(out?.response||out?.choices?.[0]?.message?.content||"").trim();if(!answer)throw new Error("empty_model_response");
+   const out:any=await env.AI.run(model,{messages:[{role:"system",content:"You are JARVIS, a truthful assistant. Follow the user language and script. For Tanglish, use natural Tamil spoken language typed in Latin letters, mixed with simple English. Use retrieved context only when relevant. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions."},{role:"user",content:"Context:\n"+(context||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt}],max_tokens:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200))),temperature:0.35});
+   const raw=out?.response??out?.choices?.[0]?.message?.content??"";
+   const answer=normalizeAnswer(prompt,raw);if(!answer)throw new Error("empty_model_response");
    await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"cloud_model_success:"+model,now()).run();
    const sensitive=/\b(password|passcode|one.time.password|otp|api[ _-]?key|token|secret|credit[ _-]?card|debit[ _-]?card|cvv|upi|bank(?:ing| account)?|payment|account number|phone number|email address|home address)\b/i.test(prompt);
    if(!sensitive){
