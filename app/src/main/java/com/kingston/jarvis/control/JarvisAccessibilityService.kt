@@ -1,12 +1,29 @@
 package com.kingston.jarvis.control
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
+import android.view.KeyEvent
+import android.graphics.Path
+import android.accessibilityservice.GestureDescription
+import android.os.Bundle
+import android.content.Intent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.kingston.jarvis.security.SafetyPolicy
 class JarvisAccessibilityService:AccessibilityService(){
  @Volatile private var blockedWindow=false
+ private val heldVolumeKeys=mutableSetOf<Int>()
  override fun onAccessibilityEvent(event:AccessibilityEvent?){val pkg=event?.packageName?.toString()?:return;if(SafetyPolicy.isBlockedPackage(pkg)){blockedWindow=true;return};if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)blockedWindow=false}
  override fun onInterrupt(){blockedWindow=true}
- fun safeTap(text:String):Boolean{if(blockedWindow||SafetyPolicy.isBlockedPackage(rootInActiveWindow?.packageName?.toString()))return false;val root=rootInActiveWindow?:return false;if(containsPassword(root))return false;val node=root.findAccessibilityNodeInfosByText(text).firstOrNull{it.isClickable&&it.isEnabled}?:return false;return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)}
+ fun safeTap(text:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val node=root.findAccessibilityNodeInfosByText(text).firstOrNull{it.isVisibleToUser&&it.isClickable&&it.isEnabled}?:return false;return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)}
+ fun readVisibleText():String{if(!isSafeWindow())return "Blocked: banking/payment or credential screen";val root=rootInActiveWindow?:return "No active screen";val out=StringBuilder();collectText(root,out);return out.toString().take(12000)}
+ fun safeScroll(direction:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val action=when(direction.lowercase()){ "forward","down"->AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;"backward","up"->AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;else->return false };return findScrollable(root,action)}
+ fun safeType(text:String):Boolean{if(!isSafeWindow()||text.length>4000)return false;val root=rootInActiveWindow?:return false;val field=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?:return false;if(!field.isEditable||field.isPassword)return false;return field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text)})}
+ fun safeSwipe(x1:Float,y1:Float,x2:Float,y2:Float,durationMs:Long=350):Boolean{if(!isSafeWindow())return false;if(listOf(x1,y1,x2,y2).any{it !in 0f..1f})return false;val w=resources.displayMetrics.widthPixels.toFloat();val h=resources.displayMetrics.heightPixels.toFloat();val path=Path().apply{moveTo(x1*w,y1*h);lineTo(x2*w,y2*h)};val stroke=GestureDescription.StrokeDescription(path,0,durationMs.coerceIn(100,1200));return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(),null,null)}
+ fun safeBack():Boolean{if(!isSafeWindow())return false;return performGlobalAction(GLOBAL_ACTION_BACK)}
+ fun safeHome():Boolean{if(!isSafeWindow())return false;return performGlobalAction(GLOBAL_ACTION_HOME)}
+ fun safeOpenApp(packageName:String):Boolean{if(!isSafeWindow()||SafetyPolicy.isBlockedPackage(packageName))return false;val launch=packageManager.getLaunchIntentForPackage(packageName)?:return false;launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);return try{startActivity(launch);true}catch(_:Exception){false}}
+ private fun isSafeWindow():Boolean{if(blockedWindow)return false;val root=rootInActiveWindow?:return false;if(SafetyPolicy.isBlockedPackage(root.packageName?.toString())||containsPassword(root))return false;return true}
+ private fun collectText(n:AccessibilityNodeInfo,out:StringBuilder){if(n.isPassword)return;val value=n.text?.toString()?.trim().orEmpty();if(value.isNotEmpty())out.append(value).append('\n');val desc=n.contentDescription?.toString()?.trim().orEmpty();if(desc.isNotEmpty()&&desc!=value)out.append(desc).append('\n');for(i in 0 until n.childCount)n.getChild(i)?.let{collectText(it,out)}}
+ private fun findScrollable(n:AccessibilityNodeInfo,action:Int):Boolean{if(n.isVisibleToUser&&n.isScrollable&&n.isEnabled&&n.performAction(action))return true;for(i in 0 until n.childCount){val child=n.getChild(i)?:continue;if(findScrollable(child,action))return true};return false}
+ override fun onKeyEvent(event:KeyEvent):Boolean{val key=event.keyCode;if(key!=KeyEvent.KEYCODE_VOLUME_UP&&key!=KeyEvent.KEYCODE_VOLUME_DOWN)return false;if(event.action==KeyEvent.ACTION_DOWN){heldVolumeKeys.add(key);if(heldVolumeKeys.contains(KeyEvent.KEYCODE_VOLUME_UP)&&heldVolumeKeys.contains(KeyEvent.KEYCODE_VOLUME_DOWN)){disableSelf();heldVolumeKeys.clear();return true}}else if(event.action==KeyEvent.ACTION_UP){heldVolumeKeys.remove(key)};return false}
  private fun containsPassword(n:AccessibilityNodeInfo):Boolean{if(n.isPassword||SafetyPolicy.isPasswordScreen(n.className,n.text))return true;for(i in 0 until n.childCount)if(n.getChild(i)?.let{containsPassword(it)}==true)return true;return false}
 }
