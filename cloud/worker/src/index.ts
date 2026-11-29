@@ -11,7 +11,8 @@ const json = (data: unknown, status=200, headers: HeadersInit={}) => {
 };
 async function sha(value:string){const b=await crypto.subtle.digest("SHA-256",encoder.encode(value));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");}
 function b64(b:ArrayBuffer){return btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");}
-async function passwordHash(password:string,salt:string){const key=await crypto.subtle.importKey("raw",encoder.encode(password),"PBKDF2",false,["deriveBits"]);return b64(await crypto.subtle.deriveBits({name:"PBKDF2",salt:encoder.encode(salt),iterations:210000,hash:"SHA-256"},key,256));}
+const PBKDF2_ITERATIONS=100000; // Cloudflare Workers WebCrypto rejects values above 100,000.
+async function passwordHash(password:string,salt:string){const key=await crypto.subtle.importKey("raw",encoder.encode(password),"PBKDF2",false,["deriveBits"]);return b64(await crypto.subtle.deriveBits({name:"PBKDF2",salt:encoder.encode(salt),iterations:PBKDF2_ITERATIONS,hash:"SHA-256"},key,256));}
 function token(){const b=new Uint8Array(32);crypto.getRandomValues(b);return b64(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer);}
 async function body<T>(r:Request):Promise<T>{return await r.json() as T;}
 async function userId(req:Request,env:Env){const t=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");if(!t)throw new Error("AUTH_REQUIRED");const row=await env.DB.prepare("SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?").bind(await sha(t),now()).first<{user_id:string}>();if(!row)throw new Error("SESSION_EXPIRED");return row.user_id;}
