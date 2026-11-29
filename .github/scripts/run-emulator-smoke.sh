@@ -11,6 +11,8 @@ set +e
 timeout --signal=TERM --kill-after=20s 12m adb shell am instrument -w -r com.kingston.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee emulator-instrumentation.log
 TEST_STATUS=${PIPESTATUS[0]}
 set -e
+# Preserve emulator diagnostics even when AndroidJUnitRunner or the app process crashes.
+adb logcat -d -v threadtime > emulator-logcat.txt || true
 
 if grep -Fq 'Cloud error:' emulator-instrumentation.log; then
   echo "Cloud error detected in instrumentation output." >&2
