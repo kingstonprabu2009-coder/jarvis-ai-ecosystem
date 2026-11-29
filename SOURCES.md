@@ -41,3 +41,24 @@ The app now has an immediate user-message + `Thinking…` placeholder before its
 ## New Tanglish collection policy
 
 The daily collector now targets `community-datasets/offenseval_dravidian` / `tamil` (CC BY 4.0; human-annotated research corpus) and filters to Romanized rows plus obvious PII. Exact accepted Tanglish row count will be recorded by the first scheduled run; it is not guessed in advance. The previous 12,000-row Tanglish ingest remains a historical cloud corpus slice and is not expanded automatically.
+
+## 2026-11-29 — Mobile voice, editing and motion-graphics research
+
+| Source | License / commercial-use assessment | Intended use / decision |
+|---|---|---|
+| https://github.com/k2-fsa/sherpa-onnx | Apache-2.0 for sherpa-onnx code; model weights retain their own separate licenses | Candidate on-device TTS runtime for Android; use official Android integration and verify every model license separately. |
+| https://k2-fsa.github.io/sherpa/onnx/android/build-sherpa-onnx.html | Documentation for official Android build; runtime license Apache-2.0 | Android native integration reference; no untrusted build scripts executed during research. |
+| https://huggingface.co/tinisoft/piper-ta_IN-rasa_male-medium | CC-BY-4.0, commercial use allowed with attribution | Primary male Tamil Piper ONNX candidate; 22.05 kHz, medium quality, eSpeak Tamil phoneme backend. Benchmark before selecting as default. |
+| https://huggingface.co/tinisoft/piper-ta_IN-rasa_female-medium | CC-BY-4.0 | Female Tamil comparison candidate only; not the requested male default. |
+| https://huggingface.co/facebook/mms-tts-tam | CC-BY-NC-4.0, non-commercial only | Excluded from JARVIS commercial-use path. |
+| https://huggingface.co/indicnode/mms-tts-tam | CC-BY-NC-4.0, non-commercial only | Excluded from JARVIS commercial-use path. |
+| https://developer.android.com/media/implement/editing-app | AndroidX Media3 libraries under their published AndroidX terms; verify component notices in distribution | Official reference for trimming, scaling, rotation, overlays, filters and export in the existing Android editor. |
+| https://github.com/Inexra/opencut-mobile | MIT for starter project; Media3 dependencies have their own terms | Reference only for a minimal native Android timeline, trimming, 9:16 export and captions; do not copy code without a separate compatibility review. |
+| https://github.com/zaitxcode/opencut | MIT (as declared by upstream) | Feature research for multi-track editing, text/effect layers, keyframes, color grading and transitions; not imported. |
+| https://github.com/artcraft-android/capcraft-android | Upstream repository provides LICENSE and THIRD_PARTY_NOTICES; verify exact revision/license before reuse | Feature research for effects, transitions, animated text and timeline design; no code imported. |
+| https://github.com/airbnb/lottie-android | Apache-2.0 | Candidate lightweight vector motion graphics and animated badges. |
+| https://github.com/itsluminous/ClearMovie | Apache-2.0 | Reference for offline editing architecture and packaged font/license notices; no code imported. |
+| https://huggingface.co/datasets/ai4bharat/Rasa | Dataset terms must be reviewed at dataset revision before any further use | Provenance for the Rasa expressive Tamil speech voice; model card cites this dataset. Do not ingest raw dataset into JARVIS without license and consent review. |
+| https://huggingface.co/sulabhkatiyar/indic-tiny-tts-tamil | Acoustic model CC-BY-4.0; vocoder MIT; code MIT per model card | Alternate Tamil TTS candidate for later benchmark; male-speaker suitability and sherpa-onnx compatibility must be established before use. |
+
+**Research constraints:** No commercial-AI generated outputs, scraped endpoints, private/gated data, or untrusted code were used. The MMS checkpoints are explicitly excluded because their CC-BY-NC-4.0 license does not permit the intended commercial use. No model has been downloaded or bundled in this research-only pass.
