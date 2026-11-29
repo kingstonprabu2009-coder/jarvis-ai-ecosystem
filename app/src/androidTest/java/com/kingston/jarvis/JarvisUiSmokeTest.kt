@@ -11,9 +11,21 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import android.graphics.Bitmap
+import java.io.File
+import java.io.FileOutputStream
+import androidx.test.platform.app.InstrumentationRegistry
 
 @RunWith(AndroidJUnit4::class)
 class JarvisUiSmokeTest {
+    private fun saveChatScreenshot(name: String) {
+        val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: error("Screenshot capture failed: $name")
+        val dir = InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir("ci-proof") ?: error("No external files directory")
+        dir.mkdirs()
+        FileOutputStream(File(dir, name)).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+    }
+
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Before fun enableIsolatedDummySession() {
@@ -42,10 +54,12 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("SEND").performClick()
         // The user's bubble is rendered before the asynchronous request completes.
         compose.onNodeWithText("CI cloud error probe").assertIsDisplayed()
+        saveChatScreenshot("chat-message-bubble.png")
         // The invalid CI-only bearer token must produce the actual HTTP authentication error.
         compose.waitUntil(20_000) {
             compose.onAllNodesWithText("Cloud error:", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Cloud error:", substring = true).assertIsDisplayed()
+        saveChatScreenshot("chat-cloud-error.png")
     }
 }

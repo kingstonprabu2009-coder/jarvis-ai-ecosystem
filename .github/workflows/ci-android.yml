@@ -137,6 +137,7 @@ jobs:
   android-emulator-tests:
     needs: [android-build]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -163,11 +164,14 @@ jobs:
           arch: x86_64
           profile: pixel_2
           script: |
+            set -euo pipefail
+            mkdir -p emulator-chat-screenshots
             adb install -r release-apk/jarvis-release.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -r com.kingston.jarvis.test/androidx.test.runner.AndroidJUnitRunner | tee emulator-instrumentation.log
+            timeout --signal=TERM --kill-after=20s 12m adb shell am instrument -w -r com.kingston.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee emulator-instrumentation.log
             adb shell screencap -p /sdcard/jarvis-emulator-final.png
             adb pull /sdcard/jarvis-emulator-final.png emulator-screenshot.png
+            adb pull /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/. emulator-chat-screenshots/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -175,6 +179,7 @@ jobs:
           path: |
             emulator-instrumentation.log
             emulator-screenshot.png
+            emulator-chat-screenshots/*.png
           if-no-files-found: warn
           retention-days: 30
 
@@ -204,4 +209,72 @@ jobs:
             data_pipeline/output/counts.json
             data_pipeline/output/cloud_eval.json
           if-no-files-found: error
+          retention-days: 30
+
+  tanglish-rag-cleanup:
+    needs: [brain-tests, cloud-worker-check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Wrangler
+        run: npm install --global wrangler@4
+      - name: Remove excluded Tanglish rows and rebuild FTS index
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          DB_NAME=jarvis-brain-v2-20261129
+          DB_LIST="$(wrangler d1 list)"
+          DB_ID="$(printf '%s\n' "$DB_LIST" | grep -F "$DB_NAME" | grep -Eo '[0-9a-fA-F-]{36}' | head -1 || true)"
+          test -n "$DB_ID"
+          sed "s/CREATE_WITH_WRANGLER_AND_REPLACE/$DB_ID/" cloud/worker/wrangler.toml > cloud/worker/wrangler.cleanup.toml
+          cd cloud/worker
+          SOURCE="vishnu-n/Tanglish-Corpus-185k"
+          wrangler d1 execute "$DB_NAME" --remote --config wrangler.cleanup.toml --json --command "SELECT COUNT(*) AS before_rows FROM knowledge WHERE source LIKE '%$SOURCE%';" > ../tanglish-before.json
+          python3 - <<'PYCOUNT' > ../tanglish-before.txt
+          import json
+          d=json.load(open('../tanglish-before.json'))
+          def walk(x):
+              if isinstance(x,dict):
+                  if 'before_rows' in x: print(x['before_rows']); return True
+                  return any(walk(v) for v in x.values())
+              if isinstance(x,list): return any(walk(v) for v in x)
+              return False
+          assert walk(d), 'before_rows missing from D1 response'
+          PYCOUNT
+          wrangler d1 execute "$DB_NAME" --remote --config wrangler.cleanup.toml --json --command "INSERT INTO knowledge_fts(knowledge_fts,rowid,title,content) SELECT 'delete',id,title,content FROM knowledge WHERE source LIKE '%$SOURCE%'; DELETE FROM knowledge WHERE source LIKE '%$SOURCE%'; SELECT COUNT(*) AS after_rows FROM knowledge WHERE source LIKE '%$SOURCE%';" > ../tanglish-after.json
+          python3 - <<'PYCOUNT' > ../tanglish-after.txt
+          import json
+          d=json.load(open('../tanglish-after.json'))
+          def walk(x):
+              if isinstance(x,dict):
+                  if 'after_rows' in x: print(x['after_rows']); return True
+                  return any(walk(v) for v in x.values())
+              if isinstance(x,list): return any(walk(v) for v in x)
+              return False
+          assert walk(d), 'after_rows missing from D1 response'
+          PYCOUNT
+          test "$(cat ../tanglish-after.txt)" = 0
+          { echo '# Excluded Tanglish source cleanup'; echo; echo "Source: $SOURCE"; echo "Rows before: $(cat ../tanglish-before.txt)"; echo "Rows after: $(cat ../tanglish-after.txt)"; } > ../tanglish-cleanup-report.txt
+          cd ../..
+          rm -f cloud/worker/wrangler.cleanup.toml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JARVIS-tanglish-cleanup-proof
+          path: |
+            tanglish-before.txt
+            tanglish-after.txt
+            tanglish-before.json
+            tanglish-after.json
+            tanglish-cleanup-report.txt
+          if-no-files-found: warn
           retention-days: 30
