@@ -19,6 +19,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import com.kingston.jarvis.voice.PiperRasaTamilTts
 
 @RunWith(AndroidJUnit4::class)
@@ -45,6 +47,10 @@ class JarvisUiSmokeTest {
         compose.activity.getSharedPreferences("jarvis_chat_history_v1", android.content.Context.MODE_PRIVATE)
             .edit().clear().apply()
         compose.activityRule.scenario.recreate()
+        compose.waitForIdle()
+        val asrDeadline = android.os.SystemClock.elapsedRealtime() + 90_000L
+        while (compose.activity.debugSherpaAsr?.isReady != true && android.os.SystemClock.elapsedRealtime() < asrDeadline) Thread.sleep(50)
+        check(compose.activity.debugSherpaAsr?.isReady == true) { "App's local sherpa-onnx Tamil ASR did not become ready" }
         compose.waitForIdle()
     }
 
@@ -145,6 +151,50 @@ class JarvisUiSmokeTest {
         } finally {
             voice.release()
         }
+    }
+
+    @Test fun sherpaTamilStreamingAsrTranscribesAndBenchmarks20Runs() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
+        outputDir.mkdirs()
+        val sample = File(outputDir, "piper-rasa-male-sample.wav")
+        if (!sample.isFile || sample.length() < 10_000L) {
+            val tts = PiperRasaTamilTts(context)
+            try { tts.synthesizeWavBlocking("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை.", sample) }
+            finally { tts.release() }
+        }
+        val bytes = sample.readBytes()
+        check(bytes.size > 44) { "Piper sample WAV is truncated" }
+        val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val sampleRate = header.getInt(24)
+        val dataSize = header.getInt(40).coerceAtMost(bytes.size - 44)
+        check(sampleRate == 22050) { "Unexpected Piper WAV sample rate: $sampleRate" }
+        val pcm = ByteBuffer.wrap(bytes, 44, dataSize).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val sourceSamples = FloatArray(pcm.remaining()) { pcm.get().toInt() / 32768f }
+        val targetCount = (sourceSamples.size * 16000.0 / sampleRate).toInt()
+        val samples = FloatArray(targetCount) { index ->
+            val position = index * sampleRate / 16000.0
+            val left = position.toInt().coerceIn(0, sourceSamples.lastIndex)
+            val right = (left + 1).coerceAtMost(sourceSamples.lastIndex)
+            val fraction = (position - left).toFloat()
+            sourceSamples[left] * (1f - fraction) + sourceSamples[right] * fraction
+        }
+        val asr = requireNotNull(compose.activity.debugSherpaAsr) { "App sherpa ASR instance unavailable" }
+        check(asr.isReady) { "App sherpa ASR is not ready" }
+        val metrics = (1..20).map { asr.transcribeSamples(samples, 16000) }
+        check(metrics.all { it.transcript.isNotBlank() && it.firstPartialMs > 0L }) { "Streaming ASR did not produce partial/final text in all 20 runs" }
+        val tamilRuns = metrics.count { item -> item.transcript.any { it in '\u0B80'..'\u0BFF' } }
+        check(tamilRuns >= 15) { "Tamil-script recognition was inconsistent: $tamilRuns/20 runs" }
+        fun median(values: List<Long>): Long { val sorted = values.sorted(); return sorted[sorted.size / 2] }
+        fun p95(values: List<Long>): Long { val sorted = values.sorted(); return sorted[(kotlin.math.ceil(sorted.size * 0.95).toInt() - 1).coerceAtLeast(0)] }
+        val partial = metrics.map { it.firstPartialMs }
+        val finalization = metrics.map { it.finalizationMs }
+        val total = metrics.map { it.totalProcessingMs }
+        val audioSeconds = samples.size.toDouble() / 16000.0
+        val report = File(outputDir, "asr-benchmark.txt")
+        report.writeText("runs=20\nmodel=Tiny Malaysian STT Transducer\nrevision=932ac5e\nlicense=Apache-2.0\nchunk_ms=320\nendpoint_silence_ms=350\nsample_audio_seconds=$audioSeconds\nfirst_partial_median_ms=${median(partial)}\nfirst_partial_p95_ms=${p95(partial)}\nfinalization_median_ms=${median(finalization)}\nfinalization_p95_ms=${p95(finalization)}\ntotal_processing_median_ms=${median(total)}\ntotal_processing_p95_ms=${p95(total)}\ntamil_script_runs=$tamilRuns\n")
+        check(report.isFile && report.length() > 80L) { "20-run local ASR benchmark report missing" }
+        android.util.Log.i("JarvisSherpaAsrTest", "20-run Tamil ASR: first partial p95=${p95(partial)}ms; finalization p95=${p95(finalization)}ms; Tamil-script=$tamilRuns/20")
     }
 
     @Test fun temporaryInviteAccountLogsInAndGetsRealCloudReply() {

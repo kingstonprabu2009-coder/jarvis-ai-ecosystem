@@ -8,9 +8,12 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.sqrt
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicLong
+
+data class TranscriptCapture(val text: String, val audioSeconds: Double)
 
 class MicrophoneCapture {
     private val executor = Executors.newSingleThreadExecutor()
@@ -84,12 +87,97 @@ class MicrophoneCapture {
         }
     }
 
+    fun captureTranscript(
+        asr: SherpaTamilAsr,
+        durationMs: Int = 7000,
+        onPartialTranscript: (String) -> Unit = {},
+        onAmplitude: (Float) -> Unit = {},
+        callback: (Result<TranscriptCapture>) -> Unit,
+    ) {
+        val requestId = generation.incrementAndGet()
+        executor.execute {
+            var recorder: AudioRecord? = null
+            var stream: com.k2fsa.sherpa.onnx.OnlineStream? = null
+            try {
+                check(asr.isReady) { "Local Tamil ASR is still loading" }
+                val sampleRate = 16000
+                val min = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                check(min > 0) { "AudioRecord unsupported: getMinBufferSize=$min" }
+                recorder = AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, sampleRate * 2))
+                activeRecorder = recorder
+                check(recorder.state == AudioRecord.STATE_INITIALIZED) { "Microphone initialization failed" }
+                stream = asr.newStream()
+                val shortBuffer = ShortArray(320)
+                val startedAt = SystemClock.elapsedRealtime()
+                var sampleCount = 0L
+                var speechDetected = false
+                var silenceStartedAt = 0L
+                var lastPartial = ""
+                recorder.startRecording()
+                check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone did not enter recording state" }
+                while (SystemClock.elapsedRealtime() - startedAt < durationMs && requestId == generation.get()) {
+                    val count = recorder.read(shortBuffer, 0, shortBuffer.size)
+                    if (requestId != generation.get()) throw CancellationException("Microphone capture stopped")
+                    if (count < 0) error("Microphone read failed: AudioRecord error $count")
+                    if (count > 0) {
+                        sampleCount += count
+                        val floats = FloatArray(count)
+                        var energy = 0.0
+                        for (i in 0 until count) {
+                            val value = shortBuffer[i].toInt() / 32768f
+                            floats[i] = value
+                            energy += value * value
+                        }
+                        val level = (sqrt(energy / count) * 3.2).toFloat().coerceIn(0f, 1f)
+                        onAmplitude(level)
+                        asr.accept(stream, floats, sampleRate)
+                        asr.decodeReady(stream)
+                        val partial = asr.text(stream).trim()
+                        if (partial.isNotBlank() && partial != lastPartial) {
+                            lastPartial = partial
+                            onPartialTranscript(partial)
+                        }
+                        val current = SystemClock.elapsedRealtime()
+                        val elapsed = current - startedAt
+                        if (level >= 0.018f) {
+                            speechDetected = true
+                            silenceStartedAt = 0L
+                        } else if (speechDetected && elapsed >= 700L) {
+                            if (silenceStartedAt == 0L) silenceStartedAt = current
+                            if (current - silenceStartedAt >= 350L) break
+                        }
+                        if (speechDetected && asr.isEndpoint(stream) && partial.isNotBlank()) break
+                    }
+                }
+                if (requestId != generation.get()) throw CancellationException("Microphone capture stopped")
+                check(speechDetected) { "No speech detected before the listening timeout" }
+                asr.finish(stream)
+                val finalText = asr.text(stream).trim().ifBlank { lastPartial }
+                check(finalText.isNotBlank()) { "Local Tamil ASR returned an empty transcript" }
+                val audioSeconds = sampleCount.toDouble() / sampleRate
+                callback(Result.success(TranscriptCapture(finalText, audioSeconds)))
+            } catch (error: Exception) {
+                if (requestId == generation.get()) callback(Result.failure(error))
+            } finally {
+                onAmplitude(0f)
+                try { recorder?.stop() } catch (_: Exception) {}
+                try { recorder?.release() } catch (_: Exception) {}
+                if (activeRecorder === recorder) activeRecorder = null
+                try { stream?.release() } catch (_: Exception) {}
+            }
+        }
+    }
+
     fun cancel() {
         generation.incrementAndGet()
         try { activeRecorder?.stop() } catch (_: Exception) {}
     }
 
-    fun shutdown() { cancel(); executor.shutdownNow() }
+    fun shutdown() {
+        cancel()
+        executor.shutdownNow()
+        try { executor.awaitTermination(1, TimeUnit.SECONDS) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+    }
 
     private fun wav(pcm: ByteArray, sampleRate: Int): ByteArray {
         val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)

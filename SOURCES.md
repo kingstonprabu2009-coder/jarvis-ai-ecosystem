@@ -82,3 +82,5 @@ The Android VOICE screen identifies the model and its license. No Android system
 - Gemma 4 26B: 9,091 input / 27,273 output Neurons per million tokens.
 - Gemma SEA-LION v4 27B: 31,876 input / 50,488 output Neurons per million tokens.
 - D1 stores per-user and account-wide UTC-day totals in one shared pool, with atomic reservations before inference and settlement from provider token usage where available. When a provider omits token counts, the response marks the fallback as estimated and increments `estimated_token_requests`. Both caps reset at 00:00 UTC.
+
+| Tiny Malaysian STT Transducer — streaming/320ms | https://huggingface.co/Scicom-intl/Tiny-Malaysian-STT-Transducer/tree/932ac5e/streaming/320ms | Apache-2.0 | Int8 Zipformer transducer; 16 kHz, 80-dim features; Tamil/English/Malay/Mandarin; streaming 320 ms chunks. Tamil accuracy is benchmarked on public datasets and still requires a Tamil Nadu accent test. Packaged files are pinned to revision `932ac5e`; SHA256 values are recorded in `LICENSES/TINY-MALAYSIAN-STT-ATTRIBUTION.txt`. |

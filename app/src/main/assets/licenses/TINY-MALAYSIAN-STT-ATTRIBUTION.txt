@@ -1,0 +1,15 @@
+Tiny Malaysian STT Transducer — streaming/320ms
+
+Model source:
+https://huggingface.co/Scicom-intl/Tiny-Malaysian-STT-Transducer/tree/932ac5e/streaming/320ms
+
+License: Apache-2.0. See SHERPA-ONNX-APACHE-2.0.txt for the Apache-2.0 license text.
+Packaged as int8 ONNX data assets and used through the sherpa-onnx Android runtime.
+No model weights were modified.
+
+SHA256:
+encoder.int8.onnx  477acdb16b286045bce610d56be61ef9ede4db0a41eeb2090ee83bf20e29d5c8
+decoder.int8.onnx  8929f62125d7dbbb71a9c12de9779bbfebf40d2eb221567af352faa4dcd325a2
+joiner.int8.onnx   d9773b897e01fc88bc34efaf75c1d9f584f4bce4b0bd3127e27520c51bd2e698
+streaming.json     4fc0b433a910dcef0505283b95081cf9d5a35e3741220fbaa17966dce9225064
+tokens.txt         5e45859f93c2ee11bbc52cd8394a1c845814f7110fb25b25b68441187d585604

@@ -44,6 +44,7 @@ import com.kingston.jarvis.ui.OrbView
 import com.kingston.jarvis.voice.VoiceAvailability
 import com.kingston.jarvis.voice.PiperRasaTamilTts
 import com.kingston.jarvis.voice.MicrophoneCapture
+import com.kingston.jarvis.voice.SherpaTamilAsr
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -81,14 +82,15 @@ class MainActivity:ComponentActivity(){
     @Volatile var debugOrbView: OrbView? = null
     @Volatile var debugOrbFrameMs: Float = 0f
     @Volatile var debugOrbFps: Int = 0
+    @Volatile var debugSherpaAsr: SherpaTamilAsr? = null
     private var renderStatus by mutableStateOf("No render started")
     private val pickVideo=registerForActivityResult(ActivityResultContracts.GetMultipleContents()){uris:List<Uri>->
         if(uris.isNotEmpty())VideoEditor(this).exportSequence(uris.map{VideoSegment(it)},{renderStatus=it},{r->renderStatus=if(r.isSuccess)"Saved: ${r.getOrNull()?.name}" else "Render error: ${r.exceptionOrNull()?.message}"})
     }
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={pickVideo.launch("video/*")},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f})}}
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={pickVideo.launch("video/*")},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it})}}
 }
 
-@Composable private fun JarvisApp(onPickVideo:()->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit){
+@Composable private fun JarvisApp(onPickVideo:()->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
     var notificationsOn by remember{mutableStateOf(settingsPrefs.getBoolean("notifications",true))}
@@ -124,7 +126,7 @@ class MainActivity:ComponentActivity(){
     var micPermissionGranted by remember{mutableStateOf(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)}
     var showMicExplanation by remember{mutableStateOf(false)}
     var micStepStatus by remember{mutableStateOf(if(micPermissionGranted)"MIC: Permission granted · waiting for capture" else "MIC: Permission not granted")}
-    var sttStepStatus by remember{mutableStateOf("STT: Not started · Cloudflare Whisper Tamil selected")}
+    var sttStepStatus by remember{mutableStateOf("STT: On-device sherpa-onnx Tamil streaming")}
     var brainStepStatus by remember{mutableStateOf("CLOUD BRAIN: Waiting for transcript")}
     var ttsStepStatus by remember{mutableStateOf("TTS: Piper Rasa Male · offline") }
     var audioOutputStatus by remember{mutableStateOf("AUDIO OUTPUT: Idle")}
@@ -132,7 +134,9 @@ class MainActivity:ComponentActivity(){
     var liveSessionActive by remember{mutableStateOf(false)}
     var liveSessionId by remember{mutableIntStateOf(0)}
     val micCapture=remember{MicrophoneCapture()}
-    DisposableEffect(ttsController,micCapture){onDispose{ttsController.release();micCapture.shutdown()}}
+    val sherpaAsr=remember{SherpaTamilAsr(context).also(onAsrCreated)}
+    var sherpaAsrReady by remember{mutableStateOf(false)}
+    var sherpaAsrStatus by remember{mutableStateOf("Loading on-device Tamil ASR…")}
     var taskSource by remember{mutableStateOf("None")}
     var taskStatus by remember{mutableStateOf("No task submitted")}
     var taskPlan by remember{mutableStateOf(emptyList<String>())}
@@ -150,6 +154,13 @@ class MainActivity:ComponentActivity(){
     var localModelStatus by remember{mutableStateOf(localModel.status())}
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
+    LaunchedEffect(sherpaAsr){
+        sherpaAsr.prepare{result->main.post{
+            sherpaAsrReady=result.isSuccess
+            sherpaAsrStatus=if(result.isSuccess)"Ready · sherpa-onnx Tamil/Tanglish streaming · 320 ms chunks" else "Unavailable · ${result.exceptionOrNull()?.message?:"model load failed"} · Cloud Whisper fallback"
+        }}
+    }
+    DisposableEffect(ttsController,micCapture,sherpaAsr){onDispose{ttsController.release();micCapture.shutdown();sherpaAsr.release()}}
     val keyboard=LocalSoftwareKeyboardController.current
     val stopVoiceSession:()->Unit = {
         liveSessionId += 1
@@ -173,80 +184,115 @@ class MainActivity:ComponentActivity(){
         owner?.lifecycle?.addObserver(observer)
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
+    val submitTranscript:(Int,String,Double,String)->Unit = { sessionId, transcript, audioSeconds, detail ->
+        if(liveSessionActive && liveSessionId==sessionId) {
+            sttStepStatus="STT OK: $detail"
+            val base=if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript.dropLast(1) else liveTranscript
+            liveTranscript=base+(transcript to "Thinking…")
+            brainStepStatus="CLOUD BRAIN: Sending authenticated transcript…"
+            mode=2
+            cloud.askVoice(transcript,audioSeconds){brainOk,answer,model,_->main.post {
+                if(liveSessionActive && liveSessionId==sessionId) {
+                    if(!brainOk) {
+                        brainStepStatus="CLOUD BRAIN FAILED: $answer"
+                        liveTranscript=liveTranscript.dropLast(1)+(transcript to "Cloud error: $answer")
+                        modelLabel="CLOUD ERROR · no model reply"
+                        ttsStepStatus="TTS: Not started"
+                        audioOutputStatus="AUDIO OUTPUT: Not started"
+                        mode=5
+                    } else {
+                        brainStepStatus="CLOUD BRAIN OK: $model · real reply received"
+                        liveTranscript=liveTranscript.dropLast(1)+(transcript to answer)
+                        modelLabel="MODEL RESPONSE · $model"
+                        mode=3
+                        ttsStepStatus="TTS: Piper Rasa Male · synthesizing offline Tamil audio"
+                        ttsController.speakTamil(answer,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)}){status->main.post{
+                            if(liveSessionActive && liveSessionId==sessionId) {
+                                ttsStepStatus=status
+                                audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa Male · 22.05 kHz" else "AUDIO OUTPUT: $status"
+                                mode=if(status.startsWith("Speaking"))0 else 5
+                            }
+                        }}
+                    }
+                }
+            }}
+        }
+    }
     val startVoiceCapture:()->Unit = {
         val sessionId=liveSessionId
         if(liveSessionActive) {
-        val granted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
-        micPermissionGranted=granted
-        if(!granted) {
-            micStepStatus="MIC BLOCKED: Android RECORD_AUDIO permission is not granted."
-        } else {
-            mode=1
-            micStepStatus="MIC: Recording 4.5 seconds at 16 kHz mono…"
-            sttStepStatus="STT: Waiting for audio capture"
-            brainStepStatus="CLOUD BRAIN: Waiting for transcript"
-            ttsStepStatus="TTS: Waiting for cloud answer"
-            audioOutputStatus="AUDIO OUTPUT: Idle"
-            micCapture.captureWav(onAmplitude={amp->main.post{if(liveSessionActive && liveSessionId==sessionId)orbView?.setVoiceAmplitude(amp)}}) { captured -> main.post {
-                if(liveSessionActive && liveSessionId==sessionId) captured.fold(
-                    onSuccess={ wav ->
-                        micStepStatus="MIC: Captured ${wav.size} WAV bytes · 16 kHz mono"
-                        sttStepStatus="STT: Sending audio to Cloudflare Whisper large-v3-turbo (Tamil hint)…"
-                        cloud.transcribeAudio(wav){ok,transcript,detail->main.post {
+            val granted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
+            micPermissionGranted=granted
+            if(!granted) {
+                micStepStatus="MIC BLOCKED: Android RECORD_AUDIO permission is not granted."
+            } else {
+                mode=1
+                micStepStatus="MIC: Listening · 16 kHz mono"
+                sttStepStatus=if(sherpaAsrReady)"STT: Local sherpa-onnx streaming" else "STT: Preparing · Cloud Whisper fallback available"
+                brainStepStatus="CLOUD BRAIN: Waiting for transcript"
+                ttsStepStatus="TTS: Waiting for cloud answer"
+                audioOutputStatus="AUDIO OUTPUT: Idle"
+                liveTranscript=liveTranscript+("Listening…" to "Listening…")
+                if(sherpaAsrReady) {
+                    micCapture.captureTranscript(
+                        sherpaAsr,
+                        onPartialTranscript={partial->main.post{
                             if(liveSessionActive && liveSessionId==sessionId) {
-                            if(!ok) {
-                                sttStepStatus="STT FAILED: $detail"
-                                brainStepStatus="CLOUD BRAIN: BLOCKED · no transcript"
+                                val base=if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript.dropLast(1) else liveTranscript
+                                liveTranscript=base+(partial to "Listening…")
+                            }
+                        }},
+                        onAmplitude={amp->main.post{if(liveSessionActive && liveSessionId==sessionId)orbView?.setVoiceAmplitude(amp)}}
+                    ){captured->main.post{
+                        if(liveSessionActive && liveSessionId==sessionId) captured.fold(
+                            onSuccess={result->
+                                micStepStatus="MIC: Captured ${(result.audioSeconds*10).toInt()/10.0}s · on-device"
+                                submitTranscript(sessionId,result.text,result.audioSeconds,"sherpa-onnx local streaming · 16 kHz")
+                            },
+                            onFailure={error->
+                                micStepStatus="MIC/ASR FAILED: ${error.message?:error.javaClass.simpleName}"
+                                sttStepStatus="STT FAILED: local recognizer returned no transcript"
+                                brainStepStatus="CLOUD BRAIN: Not started"
                                 ttsStepStatus="TTS: Not started"
                                 audioOutputStatus="AUDIO OUTPUT: Not started"
+                                if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
                                 mode=5
-                            } else {
-                                sttStepStatus="STT OK: $detail"
-                                liveTranscript=liveTranscript+(transcript to "Thinking…")
-                                brainStepStatus="CLOUD BRAIN: Sending authenticated transcript…"
-                                mode=2
-                                cloud.askVoice(transcript){brainOk,answer,model,_->main.post {
+                            }
+                        )
+                    }}
+                } else {
+                    micStepStatus="MIC: Capturing for temporary cloud STT fallback"
+                    micCapture.captureWav(onAmplitude={amp->main.post{if(liveSessionActive && liveSessionId==sessionId)orbView?.setVoiceAmplitude(amp)}}){captured->main.post{
+                        if(liveSessionActive && liveSessionId==sessionId) captured.fold(
+                            onSuccess={wav->
+                                micStepStatus="MIC: Captured ${wav.size} WAV bytes · 16 kHz mono"
+                                sttStepStatus="STT: Cloudflare Whisper fallback"
+                                cloud.transcribeAudio(wav){ok,transcript,detail->main.post{
                                     if(liveSessionActive && liveSessionId==sessionId) {
-                                    if(!brainOk) {
-                                        brainStepStatus="CLOUD BRAIN FAILED: $answer"
-                                        liveTranscript=liveTranscript.dropLast(1)+(transcript to "Cloud error: $answer")
-                                        modelLabel="CLOUD ERROR · no model reply"
-                                        ttsStepStatus="TTS: Not started"
-                                        audioOutputStatus="AUDIO OUTPUT: Not started"
-                                        mode=5
-                                    } else {
-                                        brainStepStatus="CLOUD BRAIN OK: $model · real reply received"
-                                        liveTranscript=liveTranscript.dropLast(1)+(transcript to answer)
-                                        modelLabel="MODEL RESPONSE · $model"
-                                        mode=3
-                                        ttsStepStatus="TTS: Piper Rasa Male · synthesizing offline Tamil audio"
-                                        ttsController.speakTamil(answer,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)}){status->main.post{
-                                            if(liveSessionActive && liveSessionId==sessionId) {
-                                                ttsStepStatus=status
-                                                audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa Male · 22.05 kHz" else "AUDIO OUTPUT: $status"
-                                                mode=if(status.startsWith("Speaking"))0 else 5
-                                            }
-                                        }}
-                                    }
+                                        if(ok) submitTranscript(sessionId,transcript,0.0,detail) else {
+                                            sttStepStatus="STT FAILED: $detail"
+                                            brainStepStatus="CLOUD BRAIN: Not started"
+                                            ttsStepStatus="TTS: Not started"
+                                            audioOutputStatus="AUDIO OUTPUT: Not started"
+                                            if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
+                                            mode=5
+                                        }
                                     }
                                 }}
+                            },
+                            onFailure={error->
+                                micStepStatus="MIC CAPTURE FAILED: ${error.message?:error.javaClass.simpleName}"
+                                sttStepStatus="STT: Not started"
+                                brainStepStatus="CLOUD BRAIN: Not started"
+                                ttsStepStatus="TTS: Not started"
+                                audioOutputStatus="AUDIO OUTPUT: Not started"
+                                if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
+                                mode=5
                             }
-                            }
-                        }}
-                    },
-                    onFailure={error->
-                        if(liveSessionActive && liveSessionId==sessionId) {
-                            micStepStatus="MIC CAPTURE FAILED: ${error.message?:error.javaClass.simpleName}"
-                            sttStepStatus="STT: Not started"
-                            brainStepStatus="CLOUD BRAIN: Not started"
-                            ttsStepStatus="TTS: Not started"
-                            audioOutputStatus="AUDIO OUTPUT: Not started"
-                            mode=5
-                        }
-                    }
-                )
-            }}
-        }
+                        )
+                    }}
+                }
+            }
         }
     }
     val micPermissionLauncher=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
@@ -505,7 +551,7 @@ class MainActivity:ComponentActivity(){
                         Text("Model",color=cyan,fontSize=14.sp)
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
                         Text("Diagnostics",color=cyan,fontSize=14.sp)
-                        Text("Connection: $connectionStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nRender: $renderStatus\nOrb frame rate: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "not measured"}",color=muted,fontSize=9.sp)
+                        Text("Connection: $connectionStatus\nLocal ASR: $sherpaAsrStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nRender: $renderStatus\nOrb frame rate: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "not measured"}",color=muted,fontSize=9.sp)
                         Text("Shared daily Neuron budget: $neuronUsageSummary",color=muted,fontSize=9.sp)
                         if(authenticated)OutlinedButton(onClick={neuronUsageSummary="Refreshing…";cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}},modifier=Modifier.fillMaxWidth()){Text("REFRESH NEURON USAGE")}
                         Text("Memory",color=cyan,fontSize=14.sp)

@@ -62,6 +62,34 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: bash ./deploy.sh
+  voice-latency-bench:
+    needs: [deploy-cloud-brain, android-emulator-tests]
+    if: ${{ vars.CLOUDFLARE_DEPLOY == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      JARVIS_WORKER_URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev
+      JARVIS_INGEST_TOKEN: ${{ secrets.JARVIS_INGEST_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: JARVIS-emulator-proof
+          path: emulator-chat-screenshots
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install probe client
+        run: pip install requests
+      - name: Run 20 voice-mode latency probes
+        run: python data_pipeline/cloud_eval.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-voice-latency-report
+          path: data_pipeline/output/cloud_eval.json
+          if-no-files-found: error
+          retention-days: 30
+
   android-build:
     runs-on: ubuntu-latest
     steps:
@@ -165,6 +193,20 @@ jobs:
         with:
           name: JARVIS-release-APK
           path: release-apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: JARVIS-voice-latency-report
+          path: voice-latency-report
+      - name: Verify measured voice first-audio target
+        run: |
+          python - <<'PY'
+          import json,sys
+          report=json.load(open('voice-latency-report/cloud_eval.json',encoding='utf-8'))
+          latency=report['voice_latency']
+          print(json.dumps(latency,indent=2))
+          if not latency.get('target_met'):
+              raise SystemExit('Approximate p95 first-audio time is not below 2000 ms; release checkpoint remains unfinished.')
+          PY
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -422,7 +464,7 @@ jobs:
           retention-days: 30
 
   final-release-proof:
-    needs: [android-build, android-emulator-tests]
+    needs: [android-build, android-emulator-tests, deploy-cloud-brain, voice-latency-bench]
     if: success()
     runs-on: ubuntu-latest
     steps:

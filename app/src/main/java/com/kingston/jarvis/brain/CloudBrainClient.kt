@@ -53,12 +53,12 @@ class CloudBrainClient(context: Context) {
             if(voiceRequestCurrent(epoch)) callback(true,transcript,"Whisper Tamil · ${result.optLong("latency_ms",-1)} ms")
         } catch(e:Exception){if(voiceRequestCurrent(epoch)) callback(false,"",e.message?:"Tamil STT request failed")} }
     }
-    fun askVoice(prompt:String,callback:(Boolean,String,String,JSONObject?)->Unit){
+    fun askVoice(prompt:String,audioSeconds:Double=0.0,callback:(Boolean,String,String,JSONObject?)->Unit){
         val epoch=voiceGeneration
         executor.execute { try {
             if(!voiceRequestCurrent(epoch)) return@execute
             if(token().isBlank()) throw IllegalStateException("Sign in to the cloud brain in Settings first.")
-            val r=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt).put("voice_mode",true),true,epoch)
+            val r=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt).put("voice_mode",true).put("audio_seconds",audioSeconds.coerceIn(0.0,60.0)),true,epoch)
             if(!voiceRequestCurrent(epoch)) return@execute
             val status=r.optString("status")
             if(status!="ok")throw IllegalStateException(r.optString("limit_message").ifBlank{r.optString("answer",r.optString("error","Cloud did not generate a reply"))})

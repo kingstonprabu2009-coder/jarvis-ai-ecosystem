@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Authenticated Cloudflare Workers AI quality probes; prints metrics, never stores answers as data."""
-import json, os, re, time
+import json, os, re, time, math, statistics
 from pathlib import Path
 import requests
 
@@ -12,6 +12,8 @@ CASES=[
  {'name':'edit_plan_json','prompt':'Return valid JSON only with keys version, canvas, clips, captions, audio, effects. Create a 10-second vertical 1080x1920 30fps plan using one clip trimmed from 1000ms to 11000ms, captions true, empty audio and effects.','model':'@cf/google/gemma-4-26b-a4b-it','check':'json'},
 ]
 results=[]
+def has_tamil(value):
+ return any('\u0B80' <= ch <= '\u0BFF' for ch in value)
 for case in CASES:
  start=time.perf_counter()
  try:
@@ -29,8 +31,54 @@ for case in CASES:
  except Exception as exc:
   item={'name':case['name'],'ok':False,'error':str(exc)[:180]}
  results.append(item);print('QUALITY_TEST',json.dumps(item),flush=True)
-report={'tests':results,'passed':sum(1 for x in results if x.get('ok') and x.get('format_check')),'total':len(results)}
+asr_report_path=next(Path('.').rglob('asr-benchmark.txt'),None)
+tts_report_path=next(Path('.').rglob('piper-rasa-benchmark.txt'),None)
+if asr_report_path is None or tts_report_path is None:
+ raise SystemExit('Missing emulator ASR or Piper TTS benchmark artifact')
+def read_metrics(path):
+ values={}
+ for line in path.read_text(encoding='utf-8').splitlines():
+  if '=' in line:
+   key,value=line.split('=',1)
+   try:values[key]=float(value) if '.' in value else int(value)
+   except ValueError:values[key]=value
+ return values
+asr_metrics=read_metrics(asr_report_path);tts_metrics=read_metrics(tts_report_path)
+for required in ('runs','first_partial_p95_ms','finalization_p95_ms','sample_audio_seconds','endpoint_silence_ms'):
+ if required not in asr_metrics:raise SystemExit(f'ASR benchmark missing {required}')
+if 'first_audio_warm_p95_ms' not in tts_metrics:raise SystemExit('TTS first-audio p95 missing')
+voice_prompts=[('tamil','வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை. இதற்கு ஒரு சுருக்கமான தமிழ்ப் பதில் சொல்லுங்கள்.'),('tanglish','Jarvis, naan coding learn panna start panren. Rendu short sentence-la natural Tanglish-la sollu.')]
+voice_results=[]
+for index in range(20):
+ language,prompt=voice_prompts[index%len(voice_prompts)]
+ start=time.perf_counter()
+ try:
+  response=requests.post(BASE+'/internal/quality-probe',headers={'content-type':'application/json','x-jarvis-ingest-token':TOKEN},json={'prompt':prompt,'voice_mode':True},timeout=45)
+  elapsed=round((time.perf_counter()-start)*1000)
+  body=response.json() if response.headers.get('content-type','').startswith('application/json') else {}
+  answer=str(body.get('answer',''))
+  format_check=has_tamil(answer) if language=='tamil' else bool(answer) and not has_tamil(answer) and bool(re.search(r'\b(naan|neenga|enna|panna|mudiyum|sollu|help|irukku)\b',answer,re.I))
+  item={'run':index+1,'language':language,'ok':response.status_code==200 and format_check,'http_status':response.status_code,'http_latency_ms':elapsed,'worker_model_time_ms':body.get('worker_model_time_ms'),'model':body.get('route',{}).get('model'),'answer_chars':len(answer),'format_check':format_check,'error':body.get('message') or body.get('upstream_error')}
+ except Exception as exc:
+  item={'run':index+1,'language':language if 'language' in locals() else 'unknown','ok':False,'error':str(exc)[:180]}
+ voice_results.append(item);print('VOICE_LATENCY_TEST',json.dumps(item),flush=True)
+
+def stats(items,key):
+ values=sorted(int(x[key]) for x in items if x.get('ok') and isinstance(x.get(key),(int,float)))
+ if not values:return {'samples':0,'median_ms':None,'p95_ms':None}
+ p95=values[max(0,min(len(values)-1,math.ceil(len(values)*0.95)-1))]
+ return {'samples':len(values),'median_ms':round(statistics.median(values)),'p95_ms':p95}
+voice_passed=sum(1 for x in voice_results if x.get('ok'))
+llm_http=stats(voice_results,'http_latency_ms')
+llm_worker=stats(voice_results,'worker_model_time_ms')
+endpoint_ms=int(asr_metrics['endpoint_silence_ms'])
+asr_finalize_p95=int(asr_metrics['finalization_p95_ms'])
+tts_first_p95=int(tts_metrics['first_audio_warm_p95_ms'])
+approx_first_audio_p95=endpoint_ms+asr_finalize_p95+(llm_http['p95_ms'] or 0)+tts_first_p95
+voice_latency={'runs':len(voice_results),'passed':voice_passed,'target_ms':2000,'asr_model':asr_metrics.get('model'),'asr_first_partial_p95_ms':asr_metrics['first_partial_p95_ms'],'asr_finalization_p95_ms':asr_finalize_p95,'endpoint_silence_ms':endpoint_ms,'llm_http':llm_http,'llm_worker_model':llm_worker,'by_language':{language:stats([x for x in voice_results if x.get('language')==language],'http_latency_ms') for language in ('tamil','tanglish')},'tts_first_audio_warm_p95_ms':tts_first_p95,'approx_first_audio_p95_ms':approx_first_audio_p95,'target_met':approx_first_audio_p95<2000,'sample_audio_seconds':asr_metrics['sample_audio_seconds'],'estimate_note':'Conservative component sum from end-of-speech: endpoint + ASR finalization + LLM HTTP p95 + TTS first-chunk p95; not a physical-device end-to-end measurement.'}
+report={'tests':results,'voice_latency':voice_latency,'passed':sum(1 for x in results if x.get('ok') and x.get('format_check'))+voice_passed,'total':len(results)+len(voice_results)}
 out=Path('data_pipeline/output');out.mkdir(parents=True,exist_ok=True)
 (out/'cloud_eval.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+print('VOICE_LATENCY_TOTAL',json.dumps(voice_latency),flush=True)
 print('QUALITY_TOTAL',json.dumps(report),flush=True)
 if report['passed']!=report['total']:raise SystemExit(1)

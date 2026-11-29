@@ -27,8 +27,8 @@ async function reserveDailyNeurons(env:Env,uid:string,day:string,reserve:number,
  const row=await env.DB.prepare("INSERT INTO daily_neuron_usage(user_id,day,actual_neurons,reserved_neurons,audio_seconds,input_tokens,output_tokens,updated_at) VALUES(?,?,0,?,0,0,0,?) ON CONFLICT(user_id,day) DO UPDATE SET reserved_neurons=daily_neuron_usage.reserved_neurons+excluded.reserved_neurons,updated_at=excluded.updated_at WHERE daily_neuron_usage.actual_neurons+daily_neuron_usage.reserved_neurons+excluded.reserved_neurons<=? RETURNING actual_neurons,reserved_neurons").bind(uid,day,reserve,now(),limit).first<any>();
  return !!row;
 }
-async function settleDailyNeurons(env:Env,uid:string,day:string,reserved:number,actual:number,audioSeconds=0,inputTokens=0,outputTokens=0){
- await env.DB.prepare("UPDATE daily_neuron_usage SET reserved_neurons=MAX(0,reserved_neurons-?),actual_neurons=actual_neurons+?,audio_seconds=audio_seconds+?,input_tokens=input_tokens+?,output_tokens=output_tokens+?,updated_at=? WHERE user_id=? AND day=?").bind(reserved,actual,audioSeconds,inputTokens,outputTokens,now(),uid,day).run();
+async function settleDailyNeurons(env:Env,uid:string,day:string,reserved:number,actual:number,audioSeconds=0,inputTokens=0,outputTokens=0,estimatedTokenRequests=0){
+ await env.DB.prepare("UPDATE daily_neuron_usage SET reserved_neurons=MAX(0,reserved_neurons-?),actual_neurons=actual_neurons+?,audio_seconds=audio_seconds+?,input_tokens=input_tokens+?,output_tokens=output_tokens+?,estimated_token_requests=estimated_token_requests+?,updated_at=? WHERE user_id=? AND day=?").bind(reserved,actual,audioSeconds,inputTokens,outputTokens,estimatedTokenRequests,now(),uid,day).run();
 }
 async function releaseDailyNeurons(env:Env,uid:string,day:string,reserved:number){
  await env.DB.prepare("UPDATE daily_neuron_usage SET reserved_neurons=MAX(0,reserved_neurons-?),updated_at=? WHERE user_id=? AND day=?").bind(reserved,now(),uid,day).run();
@@ -120,37 +120,44 @@ async function route(req:Request,env:Env):Promise<Response>{
  if(path==="/internal/quality-probe"&&method==="POST"){
   const supplied=req.headers.get("x-jarvis-ingest-token")||"";
   if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Quality-probe authorization failed"},401);
-  const x=await body<{prompt:string,model?:string}>(req),prompt=(x.prompt||"").trim();
+  const x=await body<{prompt:string,model?:string,voice_mode?:boolean}>(req),prompt=(x.prompt||"").trim();
   if(!prompt||prompt.length>1200)return json({error:"Prompt must contain 1-1200 characters"},400);
-  const requestedModel=x.model||env.JARVIS_MODEL||MODEL_DEFAULT;
+  const voiceMode=x.voice_mode===true,tamilScript=/[\u0B80-\u0BFF]/.test(prompt);
+  const fastModel=tamilScript?"@cf/aisingapore/gemma-sea-lion-v4-27b-it":"@cf/google/gemma-4-26b-a4b-it";
+  const requestedModel=x.model||(voiceMode?fastModel:(env.JARVIS_MODEL||MODEL_DEFAULT));
   const allowedModels=[MODEL_DEFAULT,"@cf/aisingapore/gemma-sea-lion-v4-27b-it","@cf/google/gemma-4-26b-a4b-it"];
   if(!allowedModels.includes(requestedModel))return json({error:"Model is not on the quality-probe allowlist"},400);
-  const model=requestedModel,started=Date.now();
+  const model=requestedModel,started=Date.now(),usageDay=utcDay(),limit=dailyNeuronLimit(env),outputBudget=voiceMode?192:800;
+  const system="You are JARVIS. Answer accurately in the user's language and script. For Tamil script, use natural friendly Tamil. For Tanglish, use only Latin-script spoken Tamil mixed with simple English; do not append English translations. Never claim external actions.";
+  const estimatedInputTokens=Math.max(1,Math.ceil(encoder.encode(system+prompt).length/2)),rates=tokenNeuronRates(model);
+  const reservedNeurons=Math.max(1,Math.ceil((estimatedInputTokens*rates.input+outputBudget*rates.output)/1000000)+2);
+  if(!await reserveDailyNeurons(env,"__account__",usageDay,reservedNeurons,limit))return await dailyNeuronLimitResponse(env,"__account__",usageDay,limit,"account");
   try{
-   const out:any=await env.AI.run(model,{messages:[
-    {role:"system",content:"You are JARVIS. Answer accurately in the language and script requested by the user. For Tamil script, use natural, friendly Tamil and speak as JARVIS; do not describe yourself as a language model. For Tanglish, use only Latin-script spoken Tamil mixed with simple English; do not append English translations or switch to Tamil script. Example: user says 'Nee enna help panna mudiyum?'; answer 'Naan ungalukku questions-ku answer solla, coding explain panna, video edit plan create panna help pannuren.' Never answer a Tanglish request in English-only prose. For JSON-only requests, return valid JSON only, without Markdown fences. Do not claim external actions."},
-    {role:"user",content:prompt}
-   ],max_tokens:800,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}});
+   const out:any=await env.AI.run(model,{messages:[{role:"system",content:system},{role:"user",content:prompt}],max_tokens:outputBudget,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}});
    const raw=out?.response??out?.choices?.[0]?.message?.content??out?.result?.response??out?.output_text??"";
-   const answer=normalizeAnswer(prompt,raw);
-   if(!answer)throw new Error("empty_model_response");
-   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},worker_model_time_ms:Date.now()-started});
-  }catch(e:any){
-   const detail=String(e?.message||e).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)[=: ]+[^\s,;]+/gi,"$1=[redacted]").slice(0,240);
-   return json({status:"cloud_error",error_code:"QUALITY_PROBE_FAILED",message:"No model reply was generated.",model,upstream_error:detail,worker_model_time_ms:Date.now()-started},503);
-  }
+   const answer=normalizeAnswer(prompt,raw);if(!answer)throw new Error("empty_model_response");
+   const u=out?.usage||{},pi=Number(u.prompt_tokens??u.input_tokens),po=Number(u.completion_tokens??u.output_tokens),hasTokens=Number.isFinite(pi)&&pi>=0&&Number.isFinite(po)&&po>=0;
+   const inputTokens=hasTokens?Math.ceil(pi):estimatedInputTokens,outputTokens=hasTokens?Math.ceil(po):Math.min(outputBudget,Math.max(1,Math.ceil(answer.length/3)));
+   const n=Number(u.neurons),actual=Number.isFinite(n)&&n>0?Math.ceil(n):Math.max(1,Math.ceil((inputTokens*rates.input+outputTokens*rates.output)/1000000));
+   await settleDailyNeurons(env,"__account__",usageDay,reservedNeurons,actual,0,inputTokens,outputTokens,hasTokens?0:1);
+   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},worker_model_time_ms:Date.now()-started,voice_mode:voiceMode,usage:{input_tokens:inputTokens,output_tokens:outputTokens,neurons:actual,source:hasTokens?"provider_tokens":"estimated_tokens"}});
+  }catch(e:any){await releaseDailyNeurons(env,"__account__",usageDay,reservedNeurons);const detail=String(e?.message||e).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)[=: ]+[^\s,;]+/gi,"$1=[redacted]").slice(0,240);return json({status:"cloud_error",error_code:"QUALITY_PROBE_FAILED",message:"No model reply was generated.",model,upstream_error:detail,worker_model_time_ms:Date.now()-started},503);}
  }
  if(path==="/internal/smoke-test"&&method==="POST"){
   const supplied=req.headers.get("x-jarvis-ingest-token")||"";
   if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Smoke-test authorization failed"},401);
-  const model=env.JARVIS_MODEL||MODEL_DEFAULT;
+  const model=env.JARVIS_MODEL||MODEL_DEFAULT,prompt="For this deployment smoke test, reply exactly: JARVIS cloud brain online.",system="You are JARVIS. Answer with one short sentence and do not claim to perform external actions.",day=utcDay(),limit=dailyNeuronLimit(env),maxTokens=128,rates=tokenNeuronRates(model);
+  const estimatedInput=Math.max(1,Math.ceil(encoder.encode(system+prompt).length/2)),reserved=Math.max(1,Math.ceil((estimatedInput*rates.input+maxTokens*rates.output)/1000000)+2);
+  if(!await reserveDailyNeurons(env,"__account__",day,reserved,limit))return await dailyNeuronLimitResponse(env,"__account__",day,limit,"account");
   try{
-   const out:any=await env.AI.run(model,{messages:[{role:"system",content:"You are JARVIS. Answer with one short sentence and do not claim to perform external actions."},{role:"user",content:"For this deployment smoke test, reply exactly: JARVIS cloud brain online."}],max_tokens:256,temperature:0,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}});
+   const out:any=await env.AI.run(model,{messages:[{role:"system",content:system},{role:"user",content:prompt}],max_tokens:maxTokens,temperature:0,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}});
    const raw=out?.response??out?.choices?.[0]?.message?.content??out?.result?.response??out?.output_text??"";
-   const answer=(typeof raw==="string"?raw:Array.isArray(raw)?raw.map((v:any)=>typeof v==="string"?v:v?.text||"").join(""):String(raw?.text||"")).trim();
-   if(!answer)throw new Error("empty_model_response; output_keys="+Object.keys(out||{}).join(",")+"; choice_keys="+Object.keys(out?.choices?.[0]||{}).join(",")+"; message_keys="+Object.keys(out?.choices?.[0]?.message||{}).join(",")+"; finish_reason="+String(out?.choices?.[0]?.finish_reason||"unknown")+"; usage="+JSON.stringify(out?.usage||{})+"; content_length="+String(typeof out?.choices?.[0]?.message?.content==="string"?out.choices[0].message.content.length:0));
+   const answer=(typeof raw==="string"?raw:Array.isArray(raw)?raw.map((v:any)=>typeof v==="string"?v:v?.text||"").join(""):String(raw?.text||"")).trim();if(!answer)throw new Error("empty_model_response");
+   const u=out?.usage||{},pi=Number(u.prompt_tokens??u.input_tokens),po=Number(u.completion_tokens??u.output_tokens),hasTokens=Number.isFinite(pi)&&pi>=0&&Number.isFinite(po)&&po>=0;
+   const inputTokens=hasTokens?Math.ceil(pi):estimatedInput,outputTokens=hasTokens?Math.ceil(po):Math.min(maxTokens,Math.max(1,Math.ceil(answer.length/3))),n=Number(u.neurons),actual=Number.isFinite(n)&&n>0?Math.ceil(n):Math.max(1,Math.ceil((inputTokens*rates.input+outputTokens*rates.output)/1000000));
+   await settleDailyNeurons(env,"__account__",day,reserved,actual,0,inputTokens,outputTokens,hasTokens?0:1);
    return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},self_check:{success:true,check:"non-empty model response"}});
-  }catch(e:any){const detail=String(e?.message||e).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)[=: ]+[^\s,;]+/gi,"$1=[redacted]").slice(0,300);return json({status:"cloud_error",error_code:"MODEL_SMOKE_TEST_FAILED",message:"Worker deployed but model inference failed; no reply was generated.",model,upstream_error:detail},503);}
+  }catch(e:any){await releaseDailyNeurons(env,"__account__",day,reserved);const detail=String(e?.message||e).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)[=: ]+[^\s,;]+/gi,"$1=[redacted]").slice(0,300);return json({status:"cloud_error",error_code:"MODEL_SMOKE_TEST_FAILED",message:"Worker deployed but model inference failed; no reply was generated.",model,upstream_error:detail},503);}
  }
  if(path==="/internal/auth-self-test"&&method==="POST"){
   const supplied=req.headers.get("x-jarvis-ingest-token")||"";
@@ -235,7 +242,7 @@ async function route(req:Request,env:Env):Promise<Response>{
  if(path==="/v1/profile"&&method==="GET"){const uid=await userId(req,env),row=await env.DB.prepare("SELECT id,email,name,role,created_at FROM users WHERE id=?").bind(uid).first();return json(row);}
  if(path==="/v1/usage"&&method==="GET"){const uid=await userId(req,env),day=utcDay(),limit=dailyNeuronLimit(env),usage=await readDailyNeurons(env,uid,day),accountUsage=await readDailyNeurons(env,"__account__",day);return json({status:"ok",day,...usage,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),account_used_neurons:accountUsage.used_neurons,account_remaining_neurons:Math.max(0,limit-accountUsage.used_neurons),reset_at:nextUtcReset()});}
  if(path==="/v1/brain/ask"&&method==="POST"){
-  const uid=await userId(req,env),x=await body<{prompt:string;voice_mode?:boolean}>(req),prompt=(x.prompt||"").trim();if(!prompt||prompt.length>8000)return json({error:"Prompt must contain 1-8000 characters"},400);
+  const uid=await userId(req,env),x=await body<{prompt:string;voice_mode?:boolean;audio_seconds?:number}>(req),prompt=(x.prompt||"").trim();if(!prompt||prompt.length>8000)return json({error:"Prompt must contain 1-8000 characters"},400);
   if(isBlocked(prompt)){await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"blocked_financial_action",now()).run();return json({status:"blocked",answer:"Banking, payment and financial transactions are blocked in JARVIS.",route:{provider:"none",model:"none"}});}
   const memories=await env.DB.prepare("SELECT kind,content FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 8").bind(uid).all();
   const terms=prompt.split(/\s+/).filter(x=>x.length>2).slice(0,6).map(x=>'"'+x.replace(/"/g,'')+'"').join(" OR ");
@@ -244,10 +251,11 @@ async function route(req:Request,env:Env):Promise<Response>{
   const tamilScript=/[\u0B80-\u0BFF]/.test(prompt);
   const tanglish=/\b(naan|nan|nee|neenga|enna|epdi|epadi|irukku|iruka|pannu|panna|sollu|venum|illai|seri|romba|konjam|tanglish)\b/i.test(prompt);
   const editPlanTask=/edit.?plan|video.*(?:json|reel)|reel.*json|json.*(?:video|edit)/i.test(prompt);
-  const model=(editPlanTask||tanglish)?"@cf/google/gemma-4-26b-a4b-it":tamilScript?"@cf/aisingapore/gemma-sea-lion-v4-27b-it":(env.JARVIS_MODEL||MODEL_DEFAULT);
-  const voiceMode=x.voice_mode===true,usageDay=utcDay(),limit=dailyNeuronLimit(env);
+  const voiceMode=x.voice_mode===true;
+  const model=voiceMode?(tamilScript?"@cf/aisingapore/gemma-sea-lion-v4-27b-it":"@cf/google/gemma-4-26b-a4b-it"):(editPlanTask||tanglish)?"@cf/google/gemma-4-26b-a4b-it":tamilScript?"@cf/aisingapore/gemma-sea-lion-v4-27b-it":(env.JARVIS_MODEL||MODEL_DEFAULT);
+  const usageDay=utcDay(),limit=dailyNeuronLimit(env),audioSeconds=Math.max(0,Math.min(60,Number(x.audio_seconds)||0));
   const modelContext=voiceMode?context.slice(0,1400):tanglish?context.slice(0,2600):context;
-  const outputBudget=voiceMode?256:tanglish?384:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200)));
+  const outputBudget=voiceMode?192:tanglish?384:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200)));
   const systemPrompt="You are JARVIS, a truthful assistant. Follow the user language and script. For Tanglish, use only Latin-script Tamil spoken naturally with simple English mixed in; do not append English translations or use Tamil script. Example: user says 'Nee enna help panna mudiyum?'; answer 'Naan ungalukku questions-ku answer solla, coding explain panna, video edit plan create panna help pannuren.' Never answer a Tanglish request in English-only prose. For Tamil script, use natural friendly Tamil and do not describe yourself as a language model. When asked for an edit plan, return valid JSON only, without Markdown fences. Use retrieved context only when relevant. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions.";
   const userMessage="Context:\n"+(modelContext||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt;
   const rates=tokenNeuronRates(model),estimatedInputTokens=Math.max(1,Math.ceil(encoder.encode(systemPrompt+userMessage).length/2));
@@ -264,7 +272,7 @@ async function route(req:Request,env:Env):Promise<Response>{
    const inputTokens=hasProviderTokens?Math.ceil(providerInput):estimatedInputTokens;
    const outputTokens=hasProviderTokens?Math.ceil(providerOutput):Math.min(outputBudget,Math.max(1,Math.ceil(answer.length/3)));
    const reportedNeurons=Number(providerUsage.neurons),actualNeurons=Number.isFinite(reportedNeurons)&&reportedNeurons>0?Math.ceil(reportedNeurons):Math.max(1,Math.ceil((inputTokens*rates.input+outputTokens*rates.output)/1000000));
-   await settleSharedDailyNeurons(env,uid,usageDay,reservedNeurons,actualNeurons,0,inputTokens,outputTokens,hasProviderTokens?0:1);settled=true;
+   await settleSharedDailyNeurons(env,uid,usageDay,reservedNeurons,actualNeurons,audioSeconds,inputTokens,outputTokens,hasProviderTokens?0:1);settled=true;
    const usage=await readDailyNeurons(env,uid,usageDay),accountUsage=await readDailyNeurons(env,"__account__",usageDay);
    await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"cloud_model_success:"+model,now()).run();
    const sensitive=/\b(password|passcode|one.time.password|otp|api[ _-]?key|token|secret|credit[ _-]?card|debit[ _-]?card|cvv|upi|bank(?:ing| account)?|payment|account number|phone number|email address|home address)\b/i.test(prompt);

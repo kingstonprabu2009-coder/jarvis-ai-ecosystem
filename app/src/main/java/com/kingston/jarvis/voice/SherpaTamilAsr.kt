@@ -1,0 +1,127 @@
+package com.kingston.jarvis.voice
+
+import android.content.Context
+import com.k2fsa.sherpa.onnx.EndpointConfig
+import com.k2fsa.sherpa.onnx.EndpointRule
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineRecognizer
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OnlineStream
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import java.util.concurrent.Executors
+
+/** Local streaming Tamil/Tanglish ASR. Model: Tiny Malaysian STT Transducer, Apache-2.0. */
+data class SherpaAsrMetrics(
+    val transcript: String,
+    val firstPartialMs: Long,
+    val finalizationMs: Long,
+    val totalProcessingMs: Long,
+)
+
+class SherpaTamilAsr(context: Context) {
+    private val appContext = context.applicationContext
+    private val loader = Executors.newSingleThreadExecutor()
+    @Volatile private var recognizer: OnlineRecognizer? = null
+    @Volatile private var disposed = false
+    @Volatile var isReady: Boolean = false
+        private set
+
+    fun prepare(callback: (Result<Unit>) -> Unit) {
+        if (disposed) { callback(Result.failure(IllegalStateException("Tamil ASR has been released"))); return }
+        if (isReady) { callback(Result.success(Unit)); return }
+        loader.execute {
+            try {
+                val modelDir = "asr/tamil-streaming-320ms"
+                val config = OnlineRecognizerConfig(
+                    featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+                    modelConfig = OnlineModelConfig(
+                        transducer = OnlineTransducerModelConfig(
+                            encoder = "$modelDir/encoder.int8.onnx",
+                            decoder = "$modelDir/decoder.int8.onnx",
+                            joiner = "$modelDir/joiner.int8.onnx",
+                        ),
+                        tokens = "$modelDir/tokens.txt",
+                        numThreads = 1,
+                        provider = "cpu",
+                        modelType = "zipformer",
+                    ),
+                    endpointConfig = EndpointConfig(
+                        rule1 = EndpointRule(false, 0.35f, 0.0f),
+                        rule2 = EndpointRule(true, 0.35f, 0.0f),
+                        rule3 = EndpointRule(false, 0.0f, 20.0f),
+                    ),
+                    enableEndpoint = true,
+                    decodingMethod = "greedy_search",
+                    maxActivePaths = 4,
+                )
+                val loaded = OnlineRecognizer(assetManager = appContext.assets, config = config)
+                if (disposed) {
+                    loaded.release()
+                    callback(Result.failure(IllegalStateException("Tamil ASR was released while loading")))
+                } else {
+                    recognizer = loaded
+                    isReady = true
+                    callback(Result.success(Unit))
+                }
+            } catch (error: Throwable) {
+                isReady = false
+                callback(Result.failure(error))
+            }
+        }
+    }
+
+    fun newStream(): OnlineStream = requireNotNull(recognizer) { "Tamil ASR is not ready" }.createStream()
+    fun accept(stream: OnlineStream, samples: FloatArray, sampleRate: Int = 16000) = stream.acceptWaveform(samples, sampleRate)
+    fun decodeReady(stream: OnlineStream) {
+        val engine = requireNotNull(recognizer) { "Tamil ASR is not ready" }
+        while (engine.isReady(stream)) engine.decode(stream)
+    }
+    fun text(stream: OnlineStream): String = requireNotNull(recognizer).getResult(stream).text
+    fun isEndpoint(stream: OnlineStream): Boolean = requireNotNull(recognizer).isEndpoint(stream)
+    fun finish(stream: OnlineStream) {
+        stream.acceptWaveform(FloatArray(16000 * 66 / 100), 16000)
+        stream.inputFinished()
+        decodeReady(stream)
+    }
+
+    /** CI benchmark: feed a WAV's PCM samples in 20 ms chunks and measure first partial/finalization. */
+    fun transcribeSamples(samples: FloatArray, sampleRate: Int = 16000): SherpaAsrMetrics {
+        require(samples.isNotEmpty()) { "No PCM samples supplied" }
+        val stream = newStream()
+        val started = System.nanoTime()
+        var firstPartial = -1L
+        var previous = ""
+        try {
+            var offset = 0
+            while (offset < samples.size) {
+                val end = minOf(offset + 320, samples.size)
+                accept(stream, samples.copyOfRange(offset, end), sampleRate)
+                decodeReady(stream)
+                val partial = text(stream).trim()
+                if (partial.isNotBlank() && partial != previous) {
+                    previous = partial
+                    if (firstPartial < 0L) firstPartial = (System.nanoTime() - started) / 1_000_000L
+                }
+                offset = end
+            }
+            val finalStart = System.nanoTime()
+            finish(stream)
+            val finalText = text(stream).trim().ifBlank { previous }
+            val finalizationMs = (System.nanoTime() - finalStart) / 1_000_000L
+            val totalMs = (System.nanoTime() - started) / 1_000_000L
+            return SherpaAsrMetrics(finalText, firstPartial, finalizationMs, totalMs)
+        } finally {
+            stream.release()
+        }
+    }
+
+    fun release() {
+        disposed = true
+        isReady = false
+        loader.shutdownNow()
+        val current = recognizer
+        recognizer = null
+        try { current?.release() } catch (_: Exception) {}
+    }
+}
