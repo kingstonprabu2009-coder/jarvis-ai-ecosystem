@@ -31,3 +31,10 @@ The Android client now expects a Cloudflare Workers AI brain. It does not fabric
 The optional local Qwen3.5-0.8B Q4_0 download is not bundled and remains OFF. The current APK can download the model only after an explicit tap, but local llama.cpp inference is not yet integrated; the switch is disabled until that engine is added and validated.
 
 See training/JARVIS_Cloud_Data_and_LoRA.ipynb for the Colab pipeline. No raw datasets are committed to this repository.
+
+## Latest verified build and setup requirements
+GitHub Actions run 46238700769 passed the cloud Worker typecheck, 22 backend/data-pipeline tests, Android debug build/unit tests and APK signature verification. Its signed debug APK is published as artifact JARVIS-signed-debug-APK (artifact ID 15301655239). This is not yet a release-key-signed production APK.
+
+Cloud deployment is deliberately gated. Set repository variable CLOUDFLARE_DEPLOY=true and add repository secrets CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, JARVIS_BOOTSTRAP_INVITE, and JARVIS_INGEST_TOKEN. The current workflow skipped deployment because these settings are absent. Never put their values in source code or chat.
+
+For Colab, add Secrets GITHUB_TOKEN and HF_TOKEN before Run all. Optional source credentials are KAGGLE_USERNAME, KAGGLE_KEY, PEXELS_API_KEY, and PIXABAY_API_KEY. After cloud deployment, also add JARVIS_CLOUD_BRAIN_URL and JARVIS_INGEST_TOKEN to Colab Secrets for RAG upload. Training has not yet been run.
