@@ -2,8 +2,8 @@ from __future__ import annotations
 import hashlib,hmac,re,secrets,sqlite3,time
 from pathlib import Path
 from dataclasses import dataclass
-BLOCKED_PREFIXES=("com.google.android.apps.wallet","com.google.android.apps.walletnfcrel","com.phonepe","com.paytm","net.one97.paytm","com.paypal.android.p2pmobile","com.sbi","com.icicibank","com.hdfcbank","com.axis.mobile")
-FINANCIAL=re.compile(r"\b(pay|payment|upi|banking|transfer money|send money|withdraw|deposit money|trade stocks)\b",re.I)
+BLOCKED_PREFIXES=("com.google.android.apps.wallet","com.google.android.apps.walletnfcrel","com.phonepe","com.google.android.apps.nbu.paisa.user","com.paytm","net.one97.paytm","com.paypal.android.p2pmobile","com.sbi","com.icicibank","com.hdfcbank","com.axis.mobile","com.kotak.bank","com.kotak.mobilebanking","com.federalbank.mobile.android","com.canarabank.mobility","com.bankofbaroda.mconnect","com.idbibank")
+FINANCIAL=re.compile(r"\b(payment|upi|banking|transfer money|send money|withdraw|deposit money|trade stocks|buy stocks|sell stocks|wire transfer)\b",re.I)
 def blocked_package(name:str|None)->bool:
  p=(name or "").strip().lower();return any(p==x or p.startswith(x+".") for x in BLOCKED_PREFIXES)
 def authorize(action:str,package_name:str|None=None):

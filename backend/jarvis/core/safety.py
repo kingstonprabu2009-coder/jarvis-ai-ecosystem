@@ -1,6 +1,6 @@
 import re
-BLOCKED=("com.google.android.apps.wallet","com.google.android.apps.walletnfcrel","com.google.android.apps.nbu.paisa.user","com.phonepe","com.paytm","net.one97.paytm","com.paypal.android.p2pmobile","com.sbi","com.icicibank","com.hdfcbank")
-FINANCIAL=re.compile(r"\b(pay|payment|transfer money|banking|upi|send money|withdraw|deposit money|trade stocks)\b",re.I)
+BLOCKED=("com.google.android.apps.wallet","com.google.android.apps.walletnfcrel","com.google.android.apps.nbu.paisa.user","com.phonepe","com.paytm","net.one97.paytm","com.paypal.android.p2pmobile","com.sbi","com.icicibank","com.hdfcbank","com.axis.mobile","com.kotak.bank","com.kotak.mobilebanking","com.federalbank.mobile.android","com.canarabank.mobility","com.bankofbaroda.mconnect","com.idbibank")
+FINANCIAL=re.compile(r"\b(payment|transfer money|banking|upi|send money|withdraw|deposit money|trade stocks|buy stocks|sell stocks|wire transfer)\b",re.I)
 def is_blocked_package(package_name):
     p=package_name.strip().lower()
     return any(p==x or p.startswith(x+".") for x in BLOCKED)
