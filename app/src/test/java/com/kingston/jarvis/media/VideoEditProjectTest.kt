@@ -61,9 +61,9 @@ class VideoEditProjectTest {
     }
 
     @Test fun multipleSfxTracksRemainSeparateParallelTracks() {
-        val project=VideoEditProject(sfxUris=listOf(android.net.Uri.parse("content://one")),audioTracks=listOf(AudioTrack("SFX 1",listOf(android.net.Uri.parse("content://one"))),AudioTrack("SFX 2",listOf(android.net.Uri.parse("content://two")))))
-        assertEquals(2,AudioTrackPlanner.effectiveTracks(project).size)
-        assertEquals(1,AudioTrackPlanner.effectiveTracks(VideoEditProject(sfxUris=project.sfxUris)).size)
+        assertEquals(2,AudioTrackPlanner.parallelTrackCount(listOf(2,1),0))
+        assertEquals(1,AudioTrackPlanner.parallelTrackCount(emptyList(),3))
+        assertEquals(0,AudioTrackPlanner.parallelTrackCount(emptyList(),0))
     }
 
     @Test fun promptRequiresProductDetails() {

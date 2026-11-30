@@ -117,8 +117,13 @@ object BeatCutPlanner {
 }
 
 object AudioTrackPlanner {
-    fun effectiveTracks(project:VideoEditProject):List<AudioTrack> =
-        project.audioTracks.filter{it.clips.isNotEmpty()}.ifEmpty {
-            if(project.sfxUris.isNotEmpty())listOf(AudioTrack("SFX Track 1",project.sfxUris)) else emptyList()
-        }
+    fun parallelTrackCount(trackClipCounts:List<Int>,legacyClipCount:Int):Int {
+        val active=trackClipCounts.count{it>0}
+        return if(active>0)active else if(legacyClipCount>0)1 else 0
+    }
+    fun effectiveTracks(project:VideoEditProject):List<AudioTrack> {
+        val active=project.audioTracks.filter{it.clips.isNotEmpty()}
+        return if(parallelTrackCount(project.audioTracks.map{it.clips.size},project.sfxUris.size)==0)emptyList()
+            else active.ifEmpty{listOf(AudioTrack("SFX Track 1",project.sfxUris))}
+    }
 }
