@@ -159,12 +159,19 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Speech speed", substring = true).assertIsDisplayed()
         compose.onNodeWithTag("speech-speed-slider").assertIsDisplayed()
         compose.onNodeWithText("LIVE").performClick()
-        val orb = requireNotNull(compose.activity.debugOrbView) { "Live orb view was not created" }
+        var candidate=compose.activity.debugOrbView
+        val attachDeadline=System.currentTimeMillis()+5000L
+        while((candidate==null||!candidate.isAttachedToWindow||candidate.width<=0||candidate.height<=0)&&System.currentTimeMillis()<attachDeadline){Thread.sleep(50);candidate=compose.activity.debugOrbView}
+        val orb = requireNotNull(candidate) { "Live orb view was not created or attached" }
+        assertTrue("Live orb view is not attached: ${orb.debugRenderState()}",orb.isAttachedToWindow&&orb.width>0&&orb.height>0)
         val frameSamples = mutableListOf<Float>()
         fun collectFrames() {
             orb.resetFrameSamples()
-            repeat(20) { Thread.sleep(40) }
-            frameSamples += orb.debugFrameSamples().filter { it > 0f }
+            val deadline=System.currentTimeMillis()+5000L
+            var samples=orb.debugFrameSamples()
+            while(samples.size<3&&System.currentTimeMillis()<deadline){Thread.sleep(40);samples=orb.debugFrameSamples()}
+            if(samples.size<3)throw AssertionError("Orb produced fewer than 3 real frame intervals: ${orb.debugRenderState()}")
+            frameSamples += samples.filter { it.isFinite()&&it>0f&&it<1000f }
         }
         val shapeNames = listOf("sphere", "cube", "wave", "double-helix", "torus")
         shapeNames.forEachIndexed { index, name ->

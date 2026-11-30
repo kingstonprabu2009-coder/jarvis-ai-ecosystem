@@ -191,6 +191,8 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     private var highFpsWindows=0
     private var angle=0f
     @Volatile private var lastFrameNs=0L
+    @Volatile private var surfaceReady=false
+    @Volatile private var drawCount=0L
     private var fpsFrames=0
     private var fpsStartNs=0L
     private val vertexParticles = """
@@ -366,7 +368,8 @@ private class OrbRenderer : GLSurfaceView.Renderer {
 
     fun gestureState()=floatArrayOf(zoom,split,spread,gather,burst,dragX,dragY)
     fun clusterCount()=when{split<0.22f->1;split<0.48f->2;split<0.76f->4;else->8}
-    fun resetFrameSamples(){synchronized(frameSampleLock){frameSampleCount=0;frameSampleIndex=0};lastFrameNs=System.nanoTime()}
+    fun resetFrameSamples(){synchronized(frameSampleLock){frameSampleCount=0;frameSampleIndex=0};lastFrameNs=System.nanoTime();requestRender()}
+    fun debugRenderState():String="attached=$isAttachedToWindow shown=$isShown size=${width}x$height surfaceReady=$surfaceReady draws=$drawCount samples=${frameSamplesSnapshot().size}"
     fun frameSamplesSnapshot():FloatArray=synchronized(frameSampleLock){
         val size=frameSampleCount.coerceAtMost(frameIntervalSamples.size)
         val start=if(frameSampleCount<frameIntervalSamples.size)0 else frameSampleIndex
@@ -382,6 +385,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     fun setTilt(x:Float,y:Float){targetTiltX=(y/9.8f).coerceIn(-0.18f,0.18f);targetTiltY=(x/9.8f).coerceIn(-0.18f,0.18f)}
     override fun onSurfaceCreated(gl:GL10?,config:EGLConfig?){
         GLES20.glClearColor(0f,0f,0f,0f)
+        surfaceReady=true;drawCount=0L
         // Never draw with an unlinked program or an inactive/invalid attribute.
         particleProgram=make("particles",vertexParticles,fragmentParticles,"aPos","aPhase")
         ringProgram=make("rings",vertexRing,fragmentRing,"aPos")
@@ -455,8 +459,9 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         wireVertices=wire.size/3
         wireframe=buf(wire.toFloatArray())
     }
-    override fun onSurfaceChanged(gl:GL10?,w:Int,h:Int){width=w;height=h;val scale=orbViewportScale(w,h);aspectScaleX=scale.x;aspectScaleY=scale.y;GLES20.glViewport(0,0,w,h)}
+    override fun onSurfaceChanged(gl:GL10?,w:Int,h:Int){width=w;height=h;surfaceReady=true;val scale=orbViewportScale(w,h);aspectScaleX=scale.x;aspectScaleY=scale.y;GLES20.glViewport(0,0,w,h)}
     override fun onDrawFrame(gl:GL10?){
+        drawCount++
         val now=System.nanoTime()
         if(lastFrameNs!=0L){
             val ms=(now-lastFrameNs)/1_000_000f
