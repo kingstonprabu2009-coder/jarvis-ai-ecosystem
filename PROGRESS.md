@@ -463,3 +463,9 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Added a persistent on-device `Speech speed` slider to the VOICE tab, with a safe 0.75×–1.25× range and 1.00× default.
 - Wired the same selected rate into both Piper Rasa Tamil and Kitten English `GenerationConfig.speed`, including mixed Tamil/English speech and the Tamil voice test button. Preference is stored in local SharedPreferences only.
 - Added pure JVM tests for default, range clamping and valid values; extended the emulator orb/voice smoke test to open VOICE and verify the speed slider is displayed. Android CI verification is pending.
+
+### A6 item 4 — DEVICE ACTION EXECUTION safety hardening — local, CI pending — 30 Nov 2026
+- Added protected-screen detection from accessibility class, visible text and content descriptions, not just app package names. This blocks banking/payment/UPI/card/IFSC and password/PIN/CVV/OTP pages even when rendered in a generic browser/WebView.
+- Added one shared preflight before every device action, including system-setting actions. TAP, SCROLL and TYPE now re-check that the resulting window remains safe before reporting success.
+- Added a whole-chain safety gate: if any step needs confirmation, the complete chain is rejected before a preceding safe-looking step can execute; blocked steps reject the chain, while STOP immediately stops the Live session.
+- Added JVM tests for browser-rendered payment/credential screens and whole-chain ALLOW/BLOCKED/CONFIRM_REQUIRED/STOP decisions. Local changes are not pushed until the active VOICE CI run completes.

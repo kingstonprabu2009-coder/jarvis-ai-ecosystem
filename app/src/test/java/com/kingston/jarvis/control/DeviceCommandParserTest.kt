@@ -40,6 +40,22 @@ class DeviceCommandParserTest {
         assertEquals(DeviceCommandType.CONFIRM_REQUIRED, DeviceCommandParser.parse("buy this product")?.single()?.type)
     }
 
+    @Test fun wholeChainPreflightPreventsPartialExecutionBeforeConfirmationOrBlock() {
+        val confirmationChain = listOf(DeviceCommand(DeviceCommandType.OPEN_APP, "Spotify"), DeviceCommand(DeviceCommandType.CONFIRM_REQUIRED))
+        assertEquals(DeviceActionGateDecision.CONFIRM_REQUIRED, DeviceActionSafetyGate.evaluate(confirmationChain))
+
+        val safeChain = requireNotNull(DeviceCommandParser.parse("Spotify open then play that"))
+        assertEquals(DeviceActionGateDecision.ALLOW, DeviceActionSafetyGate.evaluate(safeChain))
+
+        val stopChain = requireNotNull(DeviceCommandParser.parse("Spotify open then STOP"))
+        assertEquals(DeviceActionGateDecision.STOP, DeviceActionSafetyGate.evaluate(stopChain))
+
+        val blockedChain = requireNotNull(DeviceCommandParser.parse("open bank app"))
+        assertEquals(DeviceActionGateDecision.BLOCKED, DeviceActionSafetyGate.evaluate(blockedChain))
+        assertEquals(DeviceActionGateDecision.BLOCKED, DeviceActionSafetyGate.evaluate(listOf(DeviceCommand(DeviceCommandType.TAP, "Pay"))))
+        assertEquals(DeviceActionGateDecision.CONFIRM_REQUIRED, DeviceActionSafetyGate.evaluate(listOf(DeviceCommand(DeviceCommandType.TAP, "Send"))))
+    }
+
     @Test fun multiStepCommandsPreserveOrder() {
         val actions = DeviceCommandParser.parse("move left then scroll down then go back")
         assertEquals(listOf(DeviceCommandType.MOVE_LEFT, DeviceCommandType.SCROLL_DOWN, DeviceCommandType.BACK), actions?.map { it.type })

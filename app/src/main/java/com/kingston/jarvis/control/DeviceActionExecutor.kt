@@ -15,11 +15,12 @@ import com.kingston.jarvis.security.SafetyPolicy
 object DeviceActionExecutor {
     fun execute(context:Context,input:String):DeviceActionResult? {
         val commands=DeviceCommandParser.parse(input)?:return null
-        if(commands.any{it.type==DeviceCommandType.STOP})return DeviceActionResult("Stopping the Live session.",stopSession=true)
-        val unsafeTarget=commands.any{command->command.type!=DeviceCommandType.CONFIRM_REQUIRED && (SafetyPolicy.isFinancialIntent(command.value)||SafetyPolicy.isRestrictedIntent(command.value)||SafetyPolicy.isBlockedPackage(command.value))}
-        if(unsafeTarget)return DeviceActionResult("Blocked by JARVIS safety policy.")
-        val confirmationTarget=commands.any{command->command.type!=DeviceCommandType.CONFIRM_REQUIRED && SafetyPolicy.requiresConfirmation(command.value)}
-        if(confirmationTarget)return DeviceActionResult("This action needs your confirmation. I will not call, send, post, delete, buy or share anything automatically.")
+        when(DeviceActionSafetyGate.evaluate(commands)) {
+            DeviceActionGateDecision.STOP -> return DeviceActionResult("Stopping the Live session.",stopSession=true)
+            DeviceActionGateDecision.BLOCKED -> return DeviceActionResult("Blocked by JARVIS safety policy.")
+            DeviceActionGateDecision.CONFIRM_REQUIRED -> return DeviceActionResult("This action needs your confirmation. I will not call, send, post, delete, buy or share anything automatically.")
+            DeviceActionGateDecision.ALLOW -> Unit
+        }
         val messages=mutableListOf<String>()
         var sensitive=false
         commands.forEachIndexed { index,command ->
@@ -36,6 +37,9 @@ object DeviceActionExecutor {
         if(command.type==DeviceCommandType.BLOCKED)return DeviceActionResult("Blocked by JARVIS safety policy.")
         if(command.type==DeviceCommandType.CONFIRM_REQUIRED)return DeviceActionResult("This action needs your confirmation. I will not call, send, post, delete, buy or share anything automatically.")
         val service=JarvisAccessibilityService.active
+        // One shared preflight protects every action type, including system settings actions
+        // that do not themselves go through AccessibilityNodeInfo.
+        if(service!=null && !service.canControlCurrentWindow())return DeviceActionResult("Blocked: this screen is protected.")
         fun accessibilityMissing()=DeviceActionResult("Enable JARVIS Accessibility in Android Settings to control this screen.")
         return when(command.type){
             DeviceCommandType.BACK->if(service?.safeBack()==true)DeviceActionResult("Going back.") else accessibilityMissing()

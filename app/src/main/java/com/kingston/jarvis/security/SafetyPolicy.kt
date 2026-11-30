@@ -1,7 +1,7 @@
 package com.kingston.jarvis.security
 object SafetyPolicy {
     private val blocked = listOf("com.google.android.apps.wallet","com.google.android.apps.walletnfcrel","com.google.android.apps.nbu.paisa.user","com.phonepe","com.paytm","net.one97.paytm","com.paypal.android.p2pmobile","com.sbi","com.icicibank","com.hdfcbank","com.axis.mobile","com.kotak.bank","com.kotak.mobilebanking","com.federalbank.mobile.android","com.canarabank.mobility","com.bankofbaroda.mconnect","com.idbibank","com.pnbindia.mpassbook","com.unionbank.ecommerce.mobile.android","com.indusind.mobilebanking","com.yesbank","com.idfcfirstbank","com.rblbank","com.bankofindia","com.aubank","com.bandhanbank")
-    private val financial = Regex("\\b(pay|payment|upi|gpay|phonepe|paytm|bank|banking|wallet|transfer money|send money|withdraw|deposit money|transaction|account balance)\\b", RegexOption.IGNORE_CASE)
+    private val financial = Regex("\\b(pay|payment|upi|gpay|phonepe|paytm|bank|banking|wallet|transfer money|send money|withdraw|deposit money|transaction|account balance|account number|card number|credit card|debit card|net banking|ifsc)\\b", RegexOption.IGNORE_CASE)
     private val restrictedIntent = Regex("\\b(casino|gambl\\w*|betting|sportsbook|poker|lottery|vape|tobacco|alcohol|beer|wine|liquor|cannabis|marijuana|weed|drugs?|porn|adult|firearms?|weapons?|knives?|self.defense)\\b", RegexOption.IGNORE_CASE)
     private val restrictedPackageParts = setOf("casino","gambling","betting","sportsbook","poker","vape","tobacco","alcohol","liquor","cannabis","marijuana","adult","porn","firearm","weapon","gun","knife","knives","selfdefense")
     private val confirmation = Regex("\\b(call|dial|send|message|text|post|publish|delete|remove|buy|purchase|order|checkout|book|share)\\b", RegexOption.IGNORE_CASE)
@@ -19,6 +19,12 @@ object SafetyPolicy {
         return c.contains("password") || c.contains("cvv") || c.contains("otp") || c.contains("pinentry") ||
             t.contains("enter password") || t.contains("passcode") || t.contains("cvv") || t.contains("one-time password") ||
             t.contains("one time password") || t.contains("verification code") || t.contains("enter otp") || t.contains("enter pin") || t.contains("security code")
+    }
+
+    /** Protects financial/credential windows even when they are rendered inside a generic browser or WebView. */
+    fun isProtectedScreen(className: CharSequence?, text: CharSequence?, contentDescription: CharSequence? = null): Boolean {
+        val combined = listOf(className, text, contentDescription).joinToString(" ") { it?.toString().orEmpty() }
+        return isPasswordScreen(className, combined) || isFinancialIntent(combined)
     }
     // Chat text is informational and does not execute device actions. Keep financial and restricted-content blocks, but do not apply external-action confirmation keywords (e.g. “send a message”) to ordinary conversation.
     fun authorizeChat(prompt:String)=!isFinancialIntent(prompt) && !isRestrictedIntent(prompt)

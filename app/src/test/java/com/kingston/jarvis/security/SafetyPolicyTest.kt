@@ -44,6 +44,15 @@ class SafetyPolicyTest {
         assertTrue("OTP screen remains protected", SafetyPolicy.isPasswordScreen("android.widget.EditText", "Enter OTP"))
         assertEquals("device parser still marks send as confirmation-required", com.kingston.jarvis.control.DeviceCommandType.CONFIRM_REQUIRED, com.kingston.jarvis.control.DeviceCommandParser.parse("send a message to my friend")?.single()?.type)
     }
+    @Test fun protectsFinancialAndCredentialScreensInsideGenericWebViews() {
+        assertTrue(SafetyPolicy.isProtectedScreen("android.webkit.WebView", "Pay now with UPI", "Continue to payment"))
+        assertTrue(SafetyPolicy.isProtectedScreen("android.widget.EditText", "", "Enter one-time password"))
+        assertTrue(SafetyPolicy.isProtectedScreen("android.view.View", "Bank account balance", null))
+        assertTrue(SafetyPolicy.isProtectedScreen("android.webkit.WebView", "Enter your credit card number", "Secure checkout"))
+        assertTrue(SafetyPolicy.isProtectedScreen("android.webkit.WebView", "Enter IFSC to transfer funds", null))
+        assertFalse(SafetyPolicy.isProtectedScreen("android.widget.Button", "Open YouTube", "Play video"))
+    }
+
     @Test fun permitsNonFinancialMediaActions() {
         assertTrue(SafetyPolicy.authorize("trim video and add captions"))
         assertTrue(SafetyPolicy.authorize("open video editor"))
