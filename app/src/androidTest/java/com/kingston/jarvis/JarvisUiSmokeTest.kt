@@ -50,6 +50,7 @@ import com.kingston.jarvis.media.EditProjectStore
 import com.kingston.jarvis.media.VideoEditProject
 import com.kingston.jarvis.media.VideoSegment
 import com.kingston.jarvis.media.VideoEditor
+import com.kingston.jarvis.media.ChatAttachmentProcessor
 import com.kingston.jarvis.media.MeeshoReelPromptBuilder
 
 @RunWith(AndroidJUnit4::class)
@@ -469,6 +470,14 @@ class JarvisUiSmokeTest {
         File(requireNotNull(compose.activity.getExternalFilesDir("ci-proof")), "chat-cloud-reply.txt")
             .writeText(actualCloudReply + "\n")
         saveChatScreenshot("chat-cloud-ai-reply.png")
+        val historyPrefs=compose.activity.getSharedPreferences("jarvis_chat_history_v1",android.content.Context.MODE_PRIVATE)
+        val persistedHistory=historyPrefs.getString("messages","").orEmpty()
+        check(persistedHistory.contains(prompt)&&persistedHistory.contains(actualCloudReply)){"Chat history did not persist the user prompt and actual assistant response"}
+        compose.activityRule.scenario.recreate()
+        compose.waitForIdle()
+        compose.onNodeWithText("CHAT").performClick()
+        compose.onNodeWithText(prompt).assertIsDisplayed()
+        compose.waitUntil(5_000){compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().any{node->node.config[SemanticsProperties.Text].any{it.text==actualCloudReply}}}
     }
 
     @Test fun test07VideoEditorExports1080pWithSfxAndOverlays() {
@@ -528,6 +537,22 @@ class JarvisUiSmokeTest {
 
     @Test fun test08KnowledgeLibrarySearchSaveAndCitedAnswer() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val attachmentImage=File(context.cacheDir,"jarvis-chat-attachment-ci.jpg")
+        val bitmap=Bitmap.createBitmap(32,32,Bitmap.Config.ARGB_8888)
+        try { attachmentImage.outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.JPEG,90,it)){"Could not create attachment test image"}} } finally { bitmap.recycle() }
+        val imagePayload=ChatAttachmentProcessor.prepare(context,listOf(Uri.fromFile(attachmentImage))).single()
+        check(imagePayload.imageDataUris.single().startsWith("data:image/jpeg;base64,")){"Photo attachment was not converted to a compact image payload"}
+        val proofDir=requireNotNull(context.getExternalFilesDir("ci-proof"))
+        val sampleVideo=File(proofDir,"jarvis-ci-video.mp4")
+        check(sampleVideo.isFile){"Video attachment fixture missing"}
+        val videoPayload=ChatAttachmentProcessor.prepare(context,listOf(Uri.fromFile(sampleVideo))).single()
+        check(videoPayload.imageDataUris.size in 1..3){"Video attachment did not produce up to three still frames"}
+        val textFile=File(context.cacheDir,"jarvis-chat-attachment-ci.txt").apply{writeText("JARVIS attachment text extraction passed.")}
+        val textPayload=ChatAttachmentProcessor.prepare(context,listOf(Uri.fromFile(textFile))).single()
+        check(textPayload.textContent=="JARVIS attachment text extraction passed."){"Text attachment content was not extracted exactly"}
+        val credentialFile=File(context.cacheDir,"jarvis-chat-credential-ci.txt").apply{writeText("password: dummy-ci-only-value")}
+        check(runCatching{ChatAttachmentProcessor.prepare(context,listOf(Uri.fromFile(credentialFile)))}.isFailure){"Credential-bearing text attachment was not blocked before cloud upload"}
+        attachmentImage.delete();textFile.delete();credentialFile.delete()
         val cloud=CloudBrainClient(context)
         val memoryValue="CI memory ${System.currentTimeMillis()}"
         val addMemoryLatch=CountDownLatch(1)

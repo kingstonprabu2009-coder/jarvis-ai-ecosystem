@@ -476,3 +476,12 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - `test03BackgroundServicePersistsAndNotificationCanStopIt` also passed again. No physical-phone microphone or speaker test is claimed. Cloud deployment remained disabled.
 - Run proof artifacts: `JARVIS-emulator-proof` ID `15384503530`, `JARVIS-release-APK` ID `15382717691`, `JARVIS-test-reports` ID `15382652861`.
 - A6 item 3 — VOICE — is CI verified. A6 item 4 device-action safety hardening is committed locally as `aadca16` and remains unpushed until this run completed; it is now eligible for the next CI run.
+
+### A6 item 1 — ORB interaction and render smoke verification — 30 Nov 2026
+- CI run `46428584163` passed `test04OrbRendersEveryShapeAndVoiceState`: all five orb shapes and six voice states rendered, frame timing samples were collected, and synthetic multitouch gestures verified pinch zoom/split, twist rotation, long-hold gather and release burst. The same test now also confirms the VOICE speed slider is visible.
+- This is emulator evidence; POCO M3 sustained frame-rate/performance remains `NEEDS-USER-TEST`.
+
+### A6 item 6 — CHAT history and attachment regression coverage — local, CI pending — 30 Nov 2026
+- Extended the existing cloud-chat smoke test to verify the actual user prompt and cloud assistant reply persist across Activity recreation and are restored in the CHAT history.
+- Added attachment processor checks for a selected photo, a real CI video producing up to three still frames, supported TXT extraction, and rejection of credential-bearing text before upload. Existing explicit consent, size limits and no-private-data guidance remain unchanged.
+- These are test-only additions to existing instrumentation methods; the required test count remains eight. Android CI verification is pending; no files are uploaded during these local checks.
