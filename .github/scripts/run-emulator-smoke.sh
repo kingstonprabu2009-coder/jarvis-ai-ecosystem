@@ -54,6 +54,7 @@ adb pull /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/. emulator-chat
 if [ "$TEST_STATUS" -eq 0 ]; then
   test -s emulator-chat-screenshots/chat-message-bubble.png || TEST_STATUS=1
   test -s emulator-chat-screenshots/chat-cloud-ai-reply.png || TEST_STATUS=1
+  test -s emulator-chat-screenshots/chat-cloud-reply.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/piper-rasa-male-sample.wav || TEST_STATUS=1
   test -s emulator-chat-screenshots/piper-rasa-benchmark.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/asr-benchmark.txt || TEST_STATUS=1

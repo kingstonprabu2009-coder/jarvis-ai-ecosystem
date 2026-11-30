@@ -432,3 +432,9 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - This confirms policy separation at unit level; the emulator test must still prove the authenticated cloud reply and screenshot. Validation pending next CI run. No phone app launch or UI interaction was performed.
 
 - CI run `46414522317` caught a pinned Compose test-library API mismatch: `SemanticsConfiguration.getOrNull` is unavailable in this version. The app and JVM test code compiled; Android instrumentation compilation stopped at that accessor. Replaced it with the supported semantics-key operator `node.config[SemanticsProperties.EditableText]`. Rerun required before emulator validation.
+
+### 2026-11-30 — Emulator proof artifact packaging correction
+- CI run `46415042130` executed all 8 instrumentation tests successfully (`OK (8 tests)`), including `test01TemporaryInviteAccountLogsInAndGetsRealCloudReply`; the shell job nevertheless failed after instrumentation because its proof-file gate required `video-edit-export-1080p.mp4`, while the artifact upload allowlist omitted `*.mp4`. The video test report independently recorded a successful 1,181,179-byte export, encoded 1920×1080 with 90° rotation and displayed 1080×1920.
+- Added `*.mp4` to the emulator proof artifact allowlist so the already-required exported file is actually retained and downloadable.
+- Added `chat-cloud-reply.txt` containing the exact non-empty assistant bubble text from the authenticated cloud reply, and made the smoke script require that report. This supplements—not replaces—the strict checks for cleared editable composer, visible user message, and actual assistant reply. No assertion was weakened.
+- Run `46415042130` is not release-green: emulator instrumentation itself passed 8/8, but artifact packaging gate failed. Safety test and release-signature proofs remain pending the next complete run.

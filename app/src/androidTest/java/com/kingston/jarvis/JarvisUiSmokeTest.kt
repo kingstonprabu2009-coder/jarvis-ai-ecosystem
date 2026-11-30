@@ -456,7 +456,10 @@ class JarvisUiSmokeTest {
         }
         val errors = compose.onAllNodesWithText("Cloud error:", substring = true).fetchSemanticsNodes()
         check(errors.isEmpty()) { "Cloud error: authenticated cloud request failed; inspect emulator-instrumentation.log (credentials redacted)" }
-        check(assistantReplyTexts().any { it.isNotBlank() && it!="Thinking…" }) { "Authenticated cloud reply was not rendered in the JARVIS assistant bubble" }
+        val actualCloudReply = assistantReplyTexts().firstOrNull { it.isNotBlank() && it!="Thinking…" }
+            ?: error("Authenticated cloud reply was not rendered in the JARVIS assistant bubble")
+        File(requireNotNull(compose.activity.getExternalFilesDir("ci-proof")), "chat-cloud-reply.txt")
+            .writeText(actualCloudReply + "\n")
         saveChatScreenshot("chat-cloud-ai-reply.png")
     }
 

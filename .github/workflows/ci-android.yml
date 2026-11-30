@@ -398,6 +398,7 @@ jobs:
             emulator-screenshot.png
             emulator-chat-screenshots/*.png
             emulator-chat-screenshots/*.wav
+            emulator-chat-screenshots/*.mp4
             emulator-chat-screenshots/*.txt
             emulator-chat-screenshots/*.csv
             ${{ runner.temp }}/jarvis-ci-cleanup.txt
