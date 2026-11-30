@@ -2,6 +2,7 @@ package com.kingston.jarvis.brain
 
 import android.content.Context
 import org.json.JSONObject
+import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -135,10 +136,22 @@ class CloudBrainClient(context: Context) {
             callback(true,summary)
         }catch(e:Exception){callback(false,e.message?:"Usage unavailable")} }
     }
-    fun ask(prompt:String,callback:(Boolean,String,String,JSONObject?)->Unit){
+    fun ask(prompt:String,callback:(Boolean,String,String,JSONObject?)->Unit)=ask(prompt,emptyList(),callback)
+
+    fun ask(prompt:String,attachments:List<ChatAttachmentPayload>,callback:(Boolean,String,String,JSONObject?)->Unit){
         executor.execute { try {
             if(token().isBlank())throw IllegalStateException("Sign in to the cloud brain in Settings first.")
-            val r=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt),true)
+            val payload=JSONObject().put("prompt",prompt)
+            val rows=JSONArray()
+            attachments.forEach{attachment->
+                attachment.imageDataUris.forEachIndexed{index,image->
+                    val name=if(attachment.imageDataUris.size>1)"${attachment.name} · frame ${index+1}" else attachment.name
+                    rows.put(JSONObject().put("name",name).put("mime_type","image/jpeg").put("image",image))
+                }
+                attachment.textContent?.let{content->rows.put(JSONObject().put("name",attachment.name).put("mime_type",attachment.mimeType).put("text",content))}
+            }
+            if(rows.length()>0)payload.put("attachments",rows)
+            val r=request("/v1/brain/ask","POST",payload,true,readTimeoutMs=120000)
             val status=r.optString("status")
             if(status!="ok")throw IllegalStateException(r.optString("limit_message").ifBlank{r.optString("answer",r.optString("error","Cloud did not generate a reply"))})
             val answer=r.optString("answer")

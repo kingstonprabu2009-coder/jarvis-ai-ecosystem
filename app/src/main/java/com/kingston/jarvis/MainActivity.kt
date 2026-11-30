@@ -28,6 +28,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -44,8 +47,10 @@ import com.kingston.jarvis.brain.CloudBrainClient
 import com.kingston.jarvis.control.DeviceActionExecutor
 import com.kingston.jarvis.brain.LocalModelManager
 import com.kingston.jarvis.media.VideoEditor
+import com.kingston.jarvis.media.ChatAttachmentProcessor
 import com.kingston.jarvis.media.VideoSegment
 import com.kingston.jarvis.security.SafetyPolicy
+import com.kingston.jarvis.security.SecureApiKeyStore
 import com.kingston.jarvis.ui.OrbView
 import com.kingston.jarvis.voice.VoiceAvailability
 import com.kingston.jarvis.voice.PiperRasaTamilTts
@@ -133,6 +138,10 @@ class MainActivity:ComponentActivity(){
     var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
     var ttsEngineStatus by remember{mutableStateOf("Piper Rasa Male · preparing offline Tamil voice.")}
     var apiKeyDraft by remember{mutableStateOf("")}
+    var apiKeyProvider by remember{mutableStateOf("OpenAI")}
+    val secureApiKeyStore=remember{SecureApiKeyStore(context)}
+    var apiKeyConfigured by remember{mutableStateOf(secureApiKeyStore.isConfigured(apiKeyProvider))}
+    var apiKeyStatus by remember{mutableStateOf(if(apiKeyConfigured)"Encrypted key stored on this device" else "No key stored")}
     val cloud=remember{CloudBrainClient(context)}
     val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
@@ -150,6 +159,11 @@ class MainActivity:ComponentActivity(){
     var chatMessages by remember{mutableStateOf(loadChatHistory(context))}
     var chatDraft by remember{mutableStateOf("")}
     var chatBusy by remember{mutableStateOf(false)}
+    var chatAttachments by remember{mutableStateOf(emptyList<Uri>())}
+    var chatAttachmentStatus by remember{mutableStateOf("")}
+    var chatAttachmentMenu by remember{mutableStateOf(false)}
+    var chatAttachmentConsent by remember{mutableStateOf(false)}
+    val chatScope=rememberCoroutineScope()
     var liveTranscript by remember{mutableStateOf(loadLiveHistory(context))}
     var micPermissionGranted by remember{mutableStateOf(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)}
     var accessibilityEnabled by remember{mutableStateOf(accessibilityServiceEnabled(context))}
@@ -478,6 +492,12 @@ class MainActivity:ComponentActivity(){
             micStepStatus="MIC BLOCKED: Android denied RECORD_AUDIO permission. Open App info → Permissions → Microphone and allow it."
         }
     }
+    val chatAttachmentPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){selected->
+        selected.forEach{uri->runCatching{context.contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)}}
+        chatAttachments=(chatAttachments+selected).distinct().take(4)
+        if(selected.isNotEmpty())chatAttachmentConsent=false
+        chatAttachmentStatus=if(selected.isEmpty())"" else "${chatAttachments.size} file(s) selected locally"
+    }
     DisposableEffect(tab) {
         onDispose {
             if(tab=="LIVE") {
@@ -636,11 +656,11 @@ class MainActivity:ComponentActivity(){
                         )
                     }
                     "CHAT"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                        Text("CHAT · TEXT CONVERSATION",color=cyan,fontSize=18.sp)
-                        Text("Independent chat history · shared cloud brain and automatic eligible memory",color=muted,fontSize=10.sp)
+                        Text("CHAT · TEXT + MEDIA",color=cyan,fontSize=18.sp)
+                        Text("Local history · photo, video-frame and text-file attachments · shared cloud brain",color=muted,fontSize=10.sp)
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                            if(chatMessages.isEmpty())Text("Start a conversation with JARVIS. Real cloud replies appear here.",color=muted,fontSize=12.sp)
-                            chatMessages.forEachIndexed{index,pair->
+                            if(chatMessages.isEmpty())Text("Start a conversation with JARVIS. Add photos, videos or supported text files with +.",color=muted,fontSize=12.sp)
+                            chatMessages.forEach{pair->
                                 Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.End){
                                     Text("YOU",color=cyan,fontSize=9.sp)
                                     Text(pair.first,color=Color.White,fontSize=12.sp,modifier=Modifier.fillMaxWidth(.9f).background(Color(0xFF123047),RoundedCornerShape(12.dp)).padding(10.dp))
@@ -651,38 +671,75 @@ class MainActivity:ComponentActivity(){
                                 }
                             }
                         }
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            OutlinedTextField(value=chatDraft,onValueChange={chatDraft=it},modifier=Modifier.weight(1f),placeholder={Text("Message JARVIS…")},singleLine=false,maxLines=3)
-                            Button(onClick={
-                                val prompt=chatDraft.trim()
-                                if(prompt.isNotEmpty()&&!chatBusy){
-                                    if(!SafetyPolicy.authorize(prompt)){taskStatus="Blocked by safety policy";taskSource="Chat";mode=5}
-                                    else{
-                                        chatBusy=true;taskSource="Chat";taskStatus="Submitted · waiting for Cloud Brain";task=prompt;taskPlan=listOf("Understand request","Send to shared Cloud Brain","Check and display the real response");mode=2
-                                        chatMessages=chatMessages+(prompt to "Thinking…")
-                                        if(!privateMode)saveChatHistory(context,chatMessages)
-                                        cloud.ask(prompt){ok,answer,model,plan->main.post{
-                                            chatBusy=false
-                                            if(!ok && (answer.contains("Session expired",true)||answer.contains("Login required",true))) cloudStatus="SESSION INVALID"
-                                            val updated=chatMessages.toMutableList()
-                                            if(updated.isNotEmpty())updated[updated.lastIndex]=prompt to if(ok)answer else "Cloud error: $answer"
-                                            chatMessages=updated
-                                            if(!privateMode)saveChatHistory(context,chatMessages)
-                                            if(ok){
-                                                val steps=plan?.optJSONArray("steps")
-                                                taskPlan=if(steps!=null)buildList{for(i in 0 until steps.length()){val step=steps.optJSONObject(i)?:continue;add(step.optString("description").ifBlank{"Step ${i+1}"})}}else listOf("Understand request","Send to shared Cloud Brain","Check the real response")
-                                                reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";taskStatus="Completed · real cloud response received";mode=3
-                                                cloud.loadMemory{saved,items->if(saved)main.post{memoryItems=items}}
-                                            }else{reply=answer;taskStatus="Failed · $answer";modelLabel="CLOUD ERROR";cloudStatus="CLOUD ERROR";mode=5}
-                                        }}
-                                        chatDraft="";keyboard?.hide()
+                        if(chatAttachments.isNotEmpty()){
+                            Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                Text("SELECTED ATTACHMENTS",color=cyan,fontSize=9.sp)
+                                chatAttachments.forEach{uri->
+                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+                                        Text(ChatAttachmentProcessor.displayName(context,uri),color=Color.White,fontSize=10.sp,modifier=Modifier.weight(1f),maxLines=1)
+                                        TextButton(onClick={chatAttachments=chatAttachments.filterNot{it==uri};chatAttachmentConsent=false;chatAttachmentStatus="${chatAttachments.size} file(s) selected locally"}){Text("REMOVE",fontSize=9.sp)}
                                     }
                                 }
-                            },enabled=!chatBusy&&chatDraft.isNotBlank()){
+                                Text("On SEND, selected content is sent to Cloudflare Workers AI. Videos are analyzed as up to 3 still frames (no audio). TXT, MD, CSV and JSON are supported; PDF is not yet supported. Do not attach passwords, OTPs, banking or other private data.",color=muted,fontSize=9.sp)
+                                Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=chatAttachmentConsent,onCheckedChange={chatAttachmentConsent=it});Text("I understand these selected files will be sent to cloud for analysis.",color=Color.White,fontSize=9.sp)}
+                            }
+                        }
+                        if(chatAttachmentStatus.isNotBlank())Text(chatAttachmentStatus,color=muted,fontSize=10.sp)
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            Box{
+                                OutlinedButton(onClick={chatAttachmentMenu=true},enabled=!chatBusy){Text("+")}
+                                DropdownMenu(expanded=chatAttachmentMenu,onDismissRequest={chatAttachmentMenu=false}){
+                                    DropdownMenuItem(text={Text("Photo")},onClick={chatAttachmentMenu=false;chatAttachmentPicker.launch(arrayOf("image/*"))})
+                                    DropdownMenuItem(text={Text("Video")},onClick={chatAttachmentMenu=false;chatAttachmentPicker.launch(arrayOf("video/*"))})
+                                    DropdownMenuItem(text={Text("File")},onClick={chatAttachmentMenu=false;chatAttachmentPicker.launch(arrayOf("*/*"))})
+                                }
+                            }
+                            OutlinedTextField(value=chatDraft,onValueChange={chatDraft=it},modifier=Modifier.weight(1f),placeholder={Text("Message JARVIS…")},singleLine=false,maxLines=3)
+                            Button(onClick={
+                                val typedPrompt=chatDraft.trim()
+                                val selectedUris=chatAttachments.toList()
+                                val prompt=typedPrompt.ifBlank{"Please inspect and summarize the attached media or file."}
+                                val displayPrompt=prompt+(if(selectedUris.isNotEmpty())"\nAttachments: "+selectedUris.joinToString{ChatAttachmentProcessor.displayName(context,it)} else "")
+                                if((typedPrompt.isNotEmpty()||selectedUris.isNotEmpty())&&!chatBusy){
+                                    if(!SafetyPolicy.authorize(prompt)){taskStatus="Blocked by safety policy";taskSource="Chat";mode=5}
+                                    else{
+                                        chatBusy=true;taskSource="Chat";taskStatus="Preparing user-selected attachments";task=prompt;taskPlan=listOf("Process selected files locally","Send explicit user-selected content to Cloudflare Workers AI","Check and display the real response");mode=2
+                                        chatMessages=chatMessages+(displayPrompt to "Thinking…")
+                                        if(!privateMode)saveChatHistory(context,chatMessages)
+                                        chatDraft="";keyboard?.hide()
+                                        chatScope.launch{
+                                            try{
+                                                chatAttachmentStatus=if(selectedUris.isEmpty())"" else "Preparing attachments locally…"
+                                                val payloads=withContext(Dispatchers.IO){ChatAttachmentProcessor.prepare(context,selectedUris)}
+                                                chatAttachmentStatus=if(selectedUris.isEmpty())"" else "Sending ${selectedUris.size} selected file(s) · no file copy is stored by JARVIS"
+                                                cloud.ask(prompt,payloads){ok,answer,model,plan->main.post{
+                                                    chatBusy=false
+                                                    if(!ok && (answer.contains("Session expired",true)||answer.contains("Login required",true)))cloudStatus="SESSION INVALID"
+                                                    val updated=chatMessages.toMutableList()
+                                                    if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to if(ok)answer else "Cloud error: $answer"
+                                                    chatMessages=updated
+                                                    if(!privateMode)saveChatHistory(context,chatMessages)
+                                                    if(ok){
+                                                        chatAttachments=emptyList();chatAttachmentStatus="";chatAttachmentConsent=false
+                                                        val steps=plan?.optJSONArray("steps")
+                                                        taskPlan=if(steps!=null)buildList{for(i in 0 until steps.length()){val step=steps.optJSONObject(i)?:continue;add(step.optString("description").ifBlank{"Step ${i+1}"})}}else listOf("Understand request","Send to shared Cloud Brain","Check the real response")
+                                                        reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";taskStatus="Completed · real cloud response received";mode=3
+                                                        cloud.loadMemory{saved,items->if(saved)main.post{memoryItems=items}}
+                                                    }else{reply=answer;taskStatus="Failed · $answer";modelLabel="CLOUD ERROR";cloudStatus="CLOUD ERROR";mode=5}
+                                                }}
+                                            }catch(e:Exception){main.post{
+                                                chatBusy=false;chatAttachmentStatus="Attachment error: ${e.message?:"unsupported file"}"
+                                                val updated=chatMessages.toMutableList();if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to "Attachment error: ${e.message?:"unsupported file"}"
+                                                chatMessages=updated;if(!privateMode)saveChatHistory(context,chatMessages);taskStatus="Attachment processing failed";mode=5
+                                            }}
+                                        }
+                                    }
+                                }
+                            },enabled=!chatBusy&&(chatDraft.isNotBlank()||chatAttachments.isNotEmpty())&&(chatAttachments.isEmpty()||chatAttachmentConsent)){
                                 if(chatBusy)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp) else Text("SEND")
                             }
                         }
-                        if(chatBusy)Text("JARVIS is contacting the real cloud brain…",color=muted,fontSize=10.sp)
+                        if(chatBusy)Text("JARVIS is processing the request and contacting the real cloud brain…",color=muted,fontSize=10.sp)
                     }
                     "EDIT"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("VIDEO WORKBENCH",color=cyan,fontSize=18.sp)
@@ -770,10 +827,14 @@ class MainActivity:ComponentActivity(){
                         SettingToggle("Check for updates automatically","Preference saved; in-app updater is not yet implemented.",autoUpdate){autoUpdate=it;settingsPrefs.edit().putBoolean("auto_update",it).apply()}
                         Text("Privacy",color=cyan,fontSize=14.sp)
                         SettingToggle("Private mode","Stops local chat-history persistence on future sends only; cloud memory policy remains server-controlled.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply()}
-                        Text("API Options",color=cyan,fontSize=14.sp)
-                        Text("Optional provider key · masked input only · never written to logs or saved by this screen.",color=muted,fontSize=10.sp)
-                        OutlinedTextField(value=apiKeyDraft,onValueChange={apiKeyDraft=it},modifier=Modifier.fillMaxWidth(),label={Text("API key · optional")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
-                        Text("Key is held only in this screen's memory and is not connected to a provider yet.",color=muted,fontSize=9.sp)
+                        Text("Encrypted API Key Vault",color=cyan,fontSize=14.sp)
+                        SettingChoice("Provider",apiKeyProvider){apiKeyProvider=when(apiKeyProvider){"OpenAI"->"Gemini";"Gemini"->"Custom";else->"OpenAI"};apiKeyConfigured=secureApiKeyStore.isConfigured(apiKeyProvider);apiKeyStatus=if(apiKeyConfigured)"Encrypted key stored on this device" else "No key stored"}
+                        OutlinedTextField(value=apiKeyDraft,onValueChange={apiKeyDraft=it},modifier=Modifier.fillMaxWidth(),label={Text("${apiKeyProvider} API key")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            Button(onClick={runCatching{secureApiKeyStore.put(apiKeyProvider,apiKeyDraft)}.onSuccess{apiKeyDraft="";apiKeyConfigured=true;apiKeyStatus="Encrypted with Android Keystore AES-256-GCM"}.onFailure{apiKeyStatus="Could not save key securely: ${it.message?:"storage error"}"}},enabled=apiKeyDraft.isNotBlank(),modifier=Modifier.weight(1f)){Text("SAVE ENCRYPTED")}
+                            OutlinedButton(onClick={secureApiKeyStore.delete(apiKeyProvider);apiKeyDraft="";apiKeyConfigured=false;apiKeyStatus="Key removed from local vault"},enabled=apiKeyConfigured,modifier=Modifier.weight(1f)){Text("REMOVE")}
+                        }
+                        Text("${if(apiKeyConfigured)"Stored securely on this device" else "No key stored"} · $apiKeyStatus. This vault does not send keys to the cloud or connect provider APIs yet.",color=muted,fontSize=10.sp)
                         Text("About",color=cyan,fontSize=14.sp)
                         Text("JARVIS ${com.kingston.jarvis.BuildConfig.VERSION_NAME} · versionCode ${com.kingston.jarvis.BuildConfig.VERSION_CODE} · build ${com.kingston.jarvis.BuildConfig.BUILD_NUMBER} · Cloud-first Android assistant",color=muted,fontSize=10.sp)
                         Text("Local model runtime, live voice, updater and several settings integrations are NOT CONNECTED.",color=muted,fontSize=9.sp)

@@ -25,6 +25,7 @@ import org.junit.runner.RunWith
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import com.kingston.jarvis.voice.PiperRasaTamilTts
+import com.kingston.jarvis.security.SecureApiKeyStore
 
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -166,6 +167,14 @@ class JarvisUiSmokeTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
         outputDir.mkdirs()
+        val keyVault=SecureApiKeyStore(context)
+        val dummyKey="ci-only-not-a-real-provider-secret"
+        keyVault.put("ci-test",dummyKey)
+        check(keyVault.get("ci-test")==dummyKey){"Android Keystore encrypted API-key round-trip failed"}
+        val encryptedRecord=context.getSharedPreferences("jarvis_secure_api_keys_v1",android.content.Context.MODE_PRIVATE).getString("key_ci-test","").orEmpty()
+        check(encryptedRecord.isNotBlank()&&!encryptedRecord.contains(dummyKey)){"API key was not encrypted at rest"}
+        keyVault.delete("ci-test")
+        check(!keyVault.isConfigured("ci-test")){"API-key deletion did not clear the vault entry"}
         val voice = requireNotNull(compose.activity.debugPiperTts) { "App Piper Rasa TTS instance unavailable" }
         run {
             val phrase = "வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை."

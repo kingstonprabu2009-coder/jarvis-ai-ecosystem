@@ -52,6 +52,7 @@ async function dailyNeuronLimitResponse(env:Env,uid:string,day:string,limit:numb
 function tokenNeuronRates(model:string){
  if(model==="@cf/google/gemma-4-26b-a4b-it")return {input:9091,output:27273};
  if(model==="@cf/aisingapore/gemma-sea-lion-v4-27b-it")return {input:31876,output:50488};
+ if(model==="@cf/moondream/moondream3.1-9B-A2B")return {input:27273,output:90909};
  return {input:5500,output:36400};
 }
 const json = (data: unknown, status=200, headers: HeadersInit={}) => {
@@ -67,7 +68,7 @@ function token(){const b=new Uint8Array(32);crypto.getRandomValues(b);return b64
 async function body<T>(r:Request):Promise<T>{return await r.json() as T;}
 async function userId(req:Request,env:Env){const t=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");if(!t)throw new Error("AUTH_REQUIRED");const row=await env.DB.prepare("SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?").bind(await sha(t),now()).first<{user_id:string}>();if(!row)throw new Error("SESSION_EXPIRED");return row.user_id;}
 async function requireAdmin(uid:string,env:Env){const row=await env.DB.prepare("SELECT role FROM users WHERE id=?").bind(uid).first<{role:string}>();if(!row||!["owner","admin"].includes(row.role))throw new Error("ADMIN_REQUIRED");return row.role;}
-function isBlocked(s:string){return /\b(pay|payment|upi|banking|bank account|transfer money|send money|withdraw|deposit money|trade stocks|buy stocks|sell stocks|wire transfer)\b/i.test(s);}
+function isBlocked(s:string){return /\b(pay|payment|gpay|phonepe|paytm|upi|bank|banking|wallet|bank account|transfer money|send money|withdraw|deposit money|trade stocks|buy stocks|sell stocks|wire transfer)\b/i.test(s);}
 function plan(prompt:string){const bits=prompt.split(/\bthen\b|[,;]+/i).map(x=>x.trim()).filter(Boolean);const descriptions=bits.length>1?bits:["Understand: "+prompt,"Prepare a safe plan","Verify the result"];return {goal:prompt,steps:descriptions.map((description,i)=>({id:i+1,description,status:"pending"}))};}
 function normalizeAnswer(prompt:string,raw:any){
  let answer=(typeof raw==="string"?raw:Array.isArray(raw)?raw.map((v:any)=>typeof v==="string"?v:v?.text||"").join(""):String(raw?.text||"")).trim();
@@ -242,8 +243,17 @@ async function route(req:Request,env:Env):Promise<Response>{
  if(path==="/v1/profile"&&method==="GET"){const uid=await userId(req,env),row=await env.DB.prepare("SELECT id,email,name,role,created_at FROM users WHERE id=?").bind(uid).first();return json(row);}
  if(path==="/v1/usage"&&method==="GET"){const uid=await userId(req,env),day=utcDay(),limit=dailyNeuronLimit(env),usage=await readDailyNeurons(env,uid,day),accountUsage=await readDailyNeurons(env,"__account__",day);return json({status:"ok",day,...usage,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),account_used_neurons:accountUsage.used_neurons,account_remaining_neurons:Math.max(0,limit-accountUsage.used_neurons),reset_at:nextUtcReset()});}
  if(path==="/v1/brain/ask"&&method==="POST"){
-  const uid=await userId(req,env),x=await body<{prompt:string;voice_mode?:boolean;audio_seconds?:number}>(req),prompt=(x.prompt||"").trim();if(!prompt||prompt.length>8000)return json({error:"Prompt must contain 1-8000 characters"},400);
-  if(isBlocked(prompt)){await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"blocked_financial_action",now()).run();return json({status:"blocked",answer:"Banking, payment and financial transactions are blocked in JARVIS.",route:{provider:"none",model:"none"}});}
+  const uid=await userId(req,env),x=await body<{prompt:string;voice_mode?:boolean;audio_seconds?:number;attachments?:Array<{name?:string;mime_type?:string;image?:string;text?:string}>}>(req),prompt=(x.prompt||"").trim();if(!prompt||prompt.length>8000)return json({error:"Prompt must contain 1-8000 characters"},400);
+  const attachments=Array.isArray(x.attachments)?x.attachments:[];
+  if(attachments.length>8)return json({error:"Too many attachment parts. Choose up to four files and four image/video frames."},400);
+  const imageAttachments=attachments.filter(a=>typeof a.image==="string");
+  const textAttachments=attachments.filter(a=>typeof a.text==="string");
+  let imagePayloadBytes=0,textPayloadChars=0;
+  for(const a of imageAttachments){const image=String(a.image||"");if(!/^data:image\/(?:jpeg|png|webp);base64,/i.test(image)||image.length>600000)return json({error:"Invalid or oversized image attachment."},400);imagePayloadBytes+=image.length;}
+  for(const a of textAttachments){const content=String(a.text||"");if(content.length>24000)return json({error:"Text attachment exceeds 24,000 characters."},400);textPayloadChars+=content.length;}
+  if(imagePayloadBytes>1800000||textPayloadChars>48000)return json({error:"Combined attachments exceed the free-tier request size limit."},413);
+  const attachmentText=textAttachments.map((a,i)=>"Attachment text ("+String(a.name||`file ${i+1}`).slice(0,160)+"):\n"+String(a.text||"")).join("\n\n");
+  if(isBlocked(prompt+" "+attachmentText)){await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"blocked_financial_action",now()).run();return json({status:"blocked",answer:"Banking, payment and financial transactions are blocked in JARVIS.",route:{provider:"none",model:"none"}});}
   const memories=await env.DB.prepare("SELECT kind,content FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 8").bind(uid).all();
   const terms=prompt.split(/\s+/).filter(x=>x.length>2).slice(0,6).map(x=>'"'+x.replace(/"/g,'')+'"').join(" OR ");
   let docs:any={results:[]};if(terms){try{docs=await env.DB.prepare("SELECT k.title,k.content,k.source FROM knowledge_fts f JOIN knowledge k ON k.id=f.rowid WHERE knowledge_fts MATCH ? LIMIT 5").bind(terms).all();}catch{}}
@@ -258,33 +268,46 @@ async function route(req:Request,env:Env):Promise<Response>{
   const wantsLongReply=/\b(long|detailed|detail|in detail|step by step|explain|full|continue|keep talking|more detail|long ah|full ah)\b|விரிவாக|முழுமையாக|தொடர்ந்து/i.test(prompt);
   const outputBudget=voiceMode?(wantsLongReply?1600:256):tanglish?384:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200)));
   const systemPrompt="You are JARVIS, a truthful assistant. Follow the user language and script. For Tanglish, use only Latin-script Tamil spoken naturally with simple English mixed in; do not append English translations or use Tamil script. Example: user says 'Nee enna help panna mudiyum?'; answer 'Naan ungalukku questions-ku answer solla, coding explain panna, video edit plan create panna help pannuren.' Never answer a Tanglish request in English-only prose. For Tamil script, use natural friendly Tamil and do not describe yourself as a language model. When asked for an edit plan, return valid JSON only, without Markdown fences. Use retrieved context only when relevant. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions.";
-  const userMessage="Context:\n"+(modelContext||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt;
+  const userMessage="Context:\n"+(modelContext||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt+(attachmentText?"\n\nUser-selected text attachments:\n"+attachmentText:"");
   const rates=tokenNeuronRates(model),estimatedInputTokens=Math.max(1,Math.ceil(encoder.encode(systemPrompt+userMessage).length/2));
-  const reservedNeurons=Math.max(1,Math.ceil((estimatedInputTokens*rates.input+outputBudget*rates.output)/1000000)+2);
+  const visionInputTokens=imageAttachments.length*8192,visionOutputTokens=imageAttachments.length*320,visionRates=tokenNeuronRates("@cf/moondream/moondream3.1-9B-A2B");
+  const reservedNeurons=Math.max(1,Math.ceil((estimatedInputTokens*rates.input+outputBudget*rates.output+visionInputTokens*visionRates.input+visionOutputTokens*visionRates.output)/1000000)+2);
   const reservation=await reserveSharedDailyNeurons(env,uid,usageDay,reservedNeurons,limit);
   if(reservation!=="ok")return await dailyNeuronLimitResponse(env,reservation==="account"?"__account__":uid,usageDay,limit,reservation);
   let settled=false;
   try{
    const modelStartedAt=Date.now();
-   const out:any=await env.AI.run(model,{messages:[{role:"system",content:systemPrompt},{role:"user",content:userMessage}],max_tokens:outputBudget,temperature:0.35,...(voiceMode?{reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}}:{})});
+   const visionNotes:string[]=[];
+   for(let i=0;i<imageAttachments.length;i++){
+    const attachment=imageAttachments[i];
+    const vision:any=await env.AI.run("@cf/moondream/moondream3.1-9B-A2B",{task:"query",image:String(attachment.image),question:prompt,reasoning:false,max_tokens:320,temperature:0.2,stream:false});
+    const description=String(vision?.answer??vision?.caption??"").trim();
+    if(!description)throw new Error("Vision model returned no description for an attachment.");
+    visionNotes.push("Image/video frame ("+String(attachment.name||`image ${i+1}`).slice(0,160)+"): "+description);
+   }
+   const multimodalMessage=userMessage+(visionNotes.length?"\n\nVision analysis of user-selected images/video frames:\n"+visionNotes.join("\n\n"):"");
+   const out:any=await env.AI.run(model,{messages:[{role:"system",content:systemPrompt},{role:"user",content:multimodalMessage}],max_tokens:outputBudget,temperature:0.35,...(voiceMode?{reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}}:{})});
    const workerModelTimeMs=Date.now()-modelStartedAt;
    const raw=out?.response??out?.choices?.[0]?.message?.content??"";
    const answer=normalizeAnswer(prompt,raw);if(!answer)throw new Error("empty_model_response");
    const providerUsage=out?.usage||{},providerInput=Number(providerUsage.prompt_tokens??providerUsage.input_tokens),providerOutput=Number(providerUsage.completion_tokens??providerUsage.output_tokens);
    const hasProviderTokens=Number.isFinite(providerInput)&&providerInput>=0&&Number.isFinite(providerOutput)&&providerOutput>=0;
-   const inputTokens=hasProviderTokens?Math.ceil(providerInput):estimatedInputTokens;
-   const outputTokens=hasProviderTokens?Math.ceil(providerOutput):Math.min(outputBudget,Math.max(1,Math.ceil(answer.length/3)));
-   const reportedNeurons=Number(providerUsage.neurons),actualNeurons=Number.isFinite(reportedNeurons)&&reportedNeurons>0?Math.ceil(reportedNeurons):Math.max(1,Math.ceil((inputTokens*rates.input+outputTokens*rates.output)/1000000));
-   await settleSharedDailyNeurons(env,uid,usageDay,reservedNeurons,actualNeurons,audioSeconds,inputTokens,outputTokens,hasProviderTokens?0:1);settled=true;
+   const inputTokens=(hasProviderTokens?Math.ceil(providerInput):estimatedInputTokens)+visionInputTokens;
+   const outputTokens=(hasProviderTokens?Math.ceil(providerOutput):Math.min(outputBudget,Math.max(1,Math.ceil(answer.length/3))))+visionOutputTokens;
+   const reportedNeurons=Number(providerUsage.neurons),mainNeurons=Number.isFinite(reportedNeurons)&&reportedNeurons>0?Math.ceil(reportedNeurons):Math.max(1,Math.ceil(((hasProviderTokens?Math.ceil(providerInput):estimatedInputTokens)*rates.input+(hasProviderTokens?Math.ceil(providerOutput):Math.min(outputBudget,Math.max(1,Math.ceil(answer.length/3))))*rates.output)/1000000));
+   const visionNeurons=Math.ceil((visionInputTokens*visionRates.input+visionOutputTokens*visionRates.output)/1000000);
+   const actualNeurons=mainNeurons+visionNeurons;
+   await settleSharedDailyNeurons(env,uid,usageDay,reservedNeurons,actualNeurons,audioSeconds,inputTokens,outputTokens,(hasProviderTokens?0:1)+imageAttachments.length);settled=true;
    const usage=await readDailyNeurons(env,uid,usageDay),accountUsage=await readDailyNeurons(env,"__account__",usageDay);
    await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"cloud_model_success:"+model,now()).run();
-   const sensitive=/\b(password|passcode|one.time.password|otp|api[ _-]?key|token|secret|credit[ _-]?card|debit[ _-]?card|cvv|upi|bank(?:ing| account)?|payment|account number|phone number|email address|home address)\b/i.test(prompt);
+   const sensitive=attachments.length>0||/\b(password|passcode|one.time.password|otp|api[ _-]?key|token|secret|credit[ _-]?card|debit[ _-]?card|cvv|upi|bank(?:ing| account)?|payment|account number|phone number|email address|home address)\b/i.test(prompt+" "+attachmentText);
    if(!sensitive){
     const memory=("User: "+prompt+"\nJARVIS: "+answer).slice(0,3800);
     await env.DB.prepare("INSERT INTO memories(user_id,kind,content,created_at) VALUES(?,?,?,?)").bind(uid,"interaction",memory,now()).run();
     await env.DB.prepare("DELETE FROM memories WHERE user_id=? AND id NOT IN (SELECT id FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 200)").bind(uid,uid).run();
    }
-   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},worker_model_time_ms:workerModelTimeMs,sources:docs.results||[],memory_used:(memories.results||[]).length,memory_saved:!sensitive,plan:plan(prompt),usage:{input_tokens:inputTokens,output_tokens:outputTokens,neurons:actualNeurons,source:hasProviderTokens?"provider_tokens":"estimated_tokens",daily_used_neurons:usage.used_neurons,account_used_neurons:accountUsage.used_neurons,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),reset_at:nextUtcReset()},self_check:{success:true,check:"non-empty model response"}});
+   const routeModel=imageAttachments.length?model+" + Moondream vision ("+imageAttachments.length+" image/frame"+(imageAttachments.length===1?"":"s")+")":model;
+   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model:routeModel},worker_model_time_ms:workerModelTimeMs,sources:docs.results||[],memory_used:(memories.results||[]).length,memory_saved:!sensitive,plan:plan(prompt),usage:{input_tokens:inputTokens,output_tokens:outputTokens,neurons:actualNeurons,source:hasProviderTokens&&imageAttachments.length===0?"provider_tokens":"estimated_tokens",daily_used_neurons:usage.used_neurons,account_used_neurons:accountUsage.used_neurons,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),reset_at:nextUtcReset()},self_check:{success:true,check:"non-empty model response"}});
   }catch(e:any){if(!settled)await releaseSharedDailyNeurons(env,uid,usageDay,reservedNeurons);const msg=String(e?.message||e);const limited=/limit|quota|neurons|429|rate/i.test(msg);await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,limited?"cloud_limit":"cloud_inference_error",now()).run();return json({status:limited?"limit_reached":"cloud_error",answer:limited?"Daily JARVIS AI Neuron budget reached. Usage resets at 00:00 UTC.":"Cloud AI is temporarily unavailable. No reply was generated. Check connection and retry; Local model is used only if you explicitly enabled it.",error_code:limited?"DAILY_NEURON_LIMIT":"CLOUD_INFERENCE_ERROR",limit_message:limited?"Daily JARVIS AI budget reached. Usage resets at 00:00 UTC.":undefined,route:{provider:"Cloudflare Workers AI",model}},limited?429:503);}
  }
  if(path==="/v1/memory"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT id,kind,content,created_at FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 200").bind(uid).all();return json({items:rows.results||[]});}
