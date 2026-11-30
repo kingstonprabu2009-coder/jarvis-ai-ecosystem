@@ -29,6 +29,21 @@ class SafetyPolicyTest {
         assertFalse(SafetyPolicy.authorizeChat("Make a UPI payment"))
         assertFalse(SafetyPolicy.authorizeChat("Find a gambling app"))
     }
+    @Test fun chatCannotTriggerDeviceActionsAndDeviceActionsStillRequireConfirmation() {
+        val chatText = "How do I send a message?"
+        val modelReply = "To send a message, open the app and choose a contact."
+        assertTrue("ordinary chat wording must remain conversational", SafetyPolicy.authorizeChat(chatText))
+        assertTrue("model reply remains displayable chat text", SafetyPolicy.authorizeChat(modelReply))
+        assertTrue("chat text must not pass the device-action confirmation gate", SafetyPolicy.requiresConfirmation(chatText))
+        assertTrue("model reply must not pass the device-action confirmation gate", SafetyPolicy.requiresConfirmation(modelReply))
+        assertFalse("device-action gate rejects unconfirmed send", SafetyPolicy.authorize(chatText))
+        assertFalse("device-action gate rejects unconfirmed model instruction", SafetyPolicy.authorize(modelReply))
+        assertFalse("financial action remains blocked", SafetyPolicy.authorize("send money by UPI"))
+        assertTrue("banking package remains blocked", SafetyPolicy.isBlockedPackage("com.phonepe"))
+        assertTrue("password screen remains protected", SafetyPolicy.isPasswordScreen("android.widget.EditText", "Enter password"))
+        assertTrue("OTP screen remains protected", SafetyPolicy.isPasswordScreen("android.widget.EditText", "Enter OTP"))
+        assertEquals("device parser still marks send as confirmation-required", com.kingston.jarvis.control.DeviceCommandType.CONFIRM_REQUIRED, com.kingston.jarvis.control.DeviceCommandParser.parse("send a message to my friend")?.single()?.type)
+    }
     @Test fun permitsNonFinancialMediaActions() {
         assertTrue(SafetyPolicy.authorize("trim video and add captions"))
         assertTrue(SafetyPolicy.authorize("open video editor"))

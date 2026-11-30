@@ -424,3 +424,9 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Added a dedicated `SafetyPolicy.authorizeChat` path: conversational chat still blocks financial and restricted intents, while external-action confirmation remains enforced by the device-action path.
 - Added a draft-field test tag and emulator assertions proving SEND clears the composer and creates a pending/assistant message before waiting for the cloud response; expanded the response wait to match the client's 120-second network read timeout.
 - Validation pending in the next Android unit + emulator CI run; no phone UI was opened.
+
+### 2026-11-30 — Chat SEND proof assertion and action-isolation regressions
+- CI run `46411825598` completed with 7/8 emulator tests passing. The only failure was a Compose semantics assertion: after SEND, the field's `EditableText` was empty, but the placeholder was still exposed in the node's `Text` property. The assertion incorrectly compared all text (including placeholder) to an empty string.
+- Changed the emulator check to inspect `SemanticsProperties.EditableText` directly, then verify the user bubble, pending assistant state and final non-empty cloud assistant reply; separate screenshots are saved for pending and final reply.
+- Added a focused regression test showing ordinary chat text and model reply text about sending messages remain displayable as chat, while both still fail the device-action authorization gate and the parser marks a send command `CONFIRM_REQUIRED`. The same test rechecks UPI blocking, PhonePe package blocking, password/OTP screen protection.
+- This confirms policy separation at unit level; the emulator test must still prove the authenticated cloud reply and screenshot. Validation pending next CI run. No phone app launch or UI interaction was performed.

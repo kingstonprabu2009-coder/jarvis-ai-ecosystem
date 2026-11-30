@@ -7,7 +7,6 @@ import java.util.concurrent.TimeUnit
 import java.io.FileOutputStream
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -441,7 +440,10 @@ class JarvisUiSmokeTest {
         val prompt = "Please confirm in one short sentence that you received this cloud test message."
         compose.onNodeWithText("Message JARVIS…").performTextInput(prompt)
         compose.onNodeWithText("SEND").performClick()
-        compose.onNodeWithTag("chat-draft-input").assertTextEquals("")
+        compose.waitUntil(5_000) {
+            val node=compose.onNodeWithTag("chat-draft-input").fetchSemanticsNode()
+            node.config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty().isEmpty()
+        }
         compose.onNodeWithText(prompt).assertIsDisplayed()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Thinking…").fetchSemanticsNodes().isNotEmpty() || compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().any { node -> node.config[SemanticsProperties.Text].any { it.text.isNotBlank() } } }
         saveChatScreenshot("chat-message-bubble.png")
