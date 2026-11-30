@@ -59,6 +59,7 @@ This section supersedes older delivery-order statements below. Current required 
 - Added update-manifest publish/check endpoints. The server pins the existing APK signer SHA256 and accepts only HTTPS release hosts and 64-character APK hashes. The app only checks the manifest and opens the release page on user action; it does not download or install. No release distribution host is configured.
 - Existing admin invite API is retained and now writes audit events; no real invite was generated. Forgot-password email delivery remains BLOCKED until a verified free-tier sender/domain is configured; no email or reset token was created or sent. R2 remains disabled; only Workers + D1 free-tier services are configured.
 - Worker TypeScript check passes and security suite is 19/19; migrations and backup queries pass local SQLite validation. Android CI pending. Cloud deployment remains disabled (`deploy_cloud=false`).
+- Cloud integration CI run `46444950714` caught Kotlin syntax errors from comma-separated local `val` declarations in the update checker; split them into valid declarations. No runtime behaviour or checks were weakened; rerun pending.
 
 ## Current truthful status
 - VOICE: single-engine implementation committed; uppercase-name lexicon fix prepared, **CI pending**; POCO M3 listening `NEEDS-USER-TEST`.

@@ -280,11 +280,14 @@ class CloudBrainClient(context: Context) {
             val result=request("/v1/app/update?version_code=$currentVersionCode","GET",null,false)
             if(!result.optBoolean("update_available")){callback(true,result.optString("reason","No update available."),"","");return@execute}
             val manifest=result.optJSONObject("manifest")?:throw IllegalStateException("Update manifest is missing.")
-            val url=manifest.optString("apk_url"),hash=manifest.optString("apk_sha256").lowercase(),signer=manifest.optString("signer_sha256").lowercase()
+            val url=manifest.optString("apk_url")
+            val hash=manifest.optString("apk_sha256").lowercase()
+            val signer=manifest.optString("signer_sha256").lowercase()
             val host=runCatching{URI(url).host}.getOrNull()
             val allowed=host in setOf("github.com","objects.githubusercontent.com","releases.githubusercontent.com")
             if(!allowed||!hash.matches(Regex("[a-f0-9]{64}"))||signer!="2c4916a820317c8612198239970d2fc8a7c20eb80d6cdb4bef3f905bda3575cf")throw IllegalStateException("Update manifest failed URL, APK hash or signer verification.")
-            val name=manifest.optString("version_name","new release"),notes=manifest.optString("release_notes")
+            val name=manifest.optString("version_name","new release")
+            val notes=manifest.optString("release_notes")
             callback(true,"Update available: $name · ${manifest.optInt("version_code")}\nAPK SHA256: $hash\n$notes",url,hash)
         }catch(error:Exception){callback(false,error.message?:"Update check failed.","","")}}
     }
