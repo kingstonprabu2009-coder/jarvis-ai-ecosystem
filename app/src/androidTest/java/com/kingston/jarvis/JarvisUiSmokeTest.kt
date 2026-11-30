@@ -440,7 +440,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText(prompt).assertIsDisplayed()
         saveChatScreenshot("chat-message-bubble.png")
         fun assistantReplyTexts():List<String> = compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().mapNotNull { node ->
-            node.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }?.trim()
+            node.config[SemanticsProperties.Text].joinToString(" ") { annotated -> annotated.text }.trim()
         }
         compose.waitUntil(60_000) {
             assistantReplyTexts().any { it.isNotBlank() && it!="Thinking…" } &&

@@ -413,3 +413,5 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Updated the video export smoke test to record encoded dimensions and rotation and assert the displayed portrait dimensions; next emulator run will confirm whether Media3 emits a rotation tag or whether the exporter itself needs adjustment.
 - The English/mixed sample generator now produces 10 English WAVs and 10 mixed Tamil/English WAVs after the Kitten TTS model has passed a non-empty waveform check. ASR test consumes those exact files and reports English and mixed anchor-word coverage separately.
 - Android compile and emulator verification are still pending for these uncommitted fixes. No release approval or phone-side testing is claimed.
+
+- CI run [46405008020](https://github.com/kingstonprabu2009-coder/jarvis-ai-ecosystem/actions/runs/46405008020) compiled app main code successfully but caught a Compose test API mismatch (`SemanticsConfiguration.getOrNull` is unavailable in the pinned test library). Replaced it with the supported semantics-key operator; rerunning CI after this compile-only correction. Worker and brain tests passed.
