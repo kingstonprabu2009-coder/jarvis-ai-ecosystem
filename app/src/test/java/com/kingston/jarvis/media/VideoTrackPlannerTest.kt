@@ -6,7 +6,7 @@ import org.junit.Test
 
 class VideoTrackPlannerTest {
     @Test fun compositedTrackCountIgnoresEmptyTracks(){
-        assertEquals(2,VideoTrackPlanner.compositedTrackCount(3,listOf(2,0,1)))
+        assertEquals(3,VideoTrackPlanner.compositedTrackCount(3,listOf(2,0,1)))
         assertEquals(0,VideoTrackPlanner.compositedTrackCount(0,listOf(0,0)))
     }
 

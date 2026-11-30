@@ -94,11 +94,7 @@ class CloudBrainClient(context: Context) {
                 conn.setFixedLengthStreamingMode(bytes.size);conn.outputStream.use{it.write(bytes)}
                 val code=conn.responseCode
                 if(code==404||code==405){
-                    val legacy=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt).put("voice_mode",true).put("audio_seconds",audioSeconds.coerceIn(0.0,60.0)),true,epoch,120000)
-                    if(legacy.optString("status")!="ok")throw IllegalStateException(legacy.optString("limit_message").ifBlank{legacy.optString("answer",legacy.optString("error","Cloud request failed"))})
-                    val answer=legacy.optString("answer").trim();if(answer.isBlank())throw IllegalStateException("Cloud returned an empty response.")
-                    if(voiceRequestCurrent(epoch)){onDelta(answer);val route=legacy.optJSONObject("route");callback(true,answer,(route?.optString("model","Cloud model")?:"Cloud model")+" · buffered compatibility route",legacy.optJSONObject("plan"),legacy.optLong("worker_model_time_ms",-1L))}
-                    return@execute
+                    throw IllegalStateException("Live streaming endpoint is unavailable (HTTP $code). Buffered fallback is disabled; the current Cloud Worker must be deployed for true SSE streaming.")
                 }
                 if(code !in 200..299){val error=JSONObject(conn.errorStream?.bufferedReader()?.use{it.readText()}?:"{}");throw IllegalStateException(error.optString("limit_message").ifBlank{error.optString("answer",error.optString("error","Cloud stream failed ($code)"))})}
                 var event="";val data=StringBuilder();var answer="";var model="Cloud model";var workerModelMs=-1L;var completed=false

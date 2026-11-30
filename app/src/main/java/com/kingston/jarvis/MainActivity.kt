@@ -51,7 +51,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import com.kingston.jarvis.brain.CloudBrainClient
-import com.kingston.jarvis.brain.KnowledgeItem
 import com.kingston.jarvis.brain.KnowledgeSource
 import com.kingston.jarvis.brain.BrainTask
 import com.kingston.jarvis.brain.BrainTaskStore
@@ -260,12 +259,6 @@ class MainActivity:ComponentActivity(){
     var promptCategory by remember{mutableStateOf("Video")}
     var promptStatus by remember{mutableStateOf("Prompts and corrections stay on this device")}
     fun updatePromptEntries(next:List<PromptLibraryEntry>){promptEntries=next;promptStore.save(next)}
-    var knowledgeQuery by remember{mutableStateOf("")}
-    var knowledgeSource by remember{mutableStateOf("Official docs")}
-    var knowledgeResults by remember{mutableStateOf(emptyList<KnowledgeItem>())}
-    var savedKnowledge by remember{mutableStateOf(emptyList<KnowledgeItem>())}
-    var knowledgeStatus by remember{mutableStateOf("Search public, permissively licensed sources or official documentation")}
-
     val editProjectStore=remember{EditProjectStore(context)}
     var editProject by remember{mutableStateOf(editProjectStore.load()?:VideoEditProject())}
     var lastExportUri by remember{mutableStateOf<Uri?>(null)}
@@ -781,13 +774,6 @@ class MainActivity:ComponentActivity(){
             }}
         }
     }
-    LaunchedEffect(tab,authenticated){
-        if(tab=="LIBRARY"&&authenticated){
-            knowledgeStatus="Loading saved public sources…"
-            cloud.loadKnowledge{ok,items,status->main.post{savedKnowledge=items;knowledgeStatus=if(ok)status else status}}
-        }
-    }
-
     MaterialTheme(colorScheme=darkColorScheme(background=bg,surface=panel,primary=cyan,onBackground=Color.White,onSurface=Color.White)){
         Column(Modifier.fillMaxSize().background(bg).imePadding().padding(horizontal=16.dp, vertical=10.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
@@ -995,6 +981,7 @@ class MainActivity:ComponentActivity(){
                         if(chatBusy)Text("JARVIS is processing the request and contacting the real cloud brain…",color=muted,fontSize=10.sp)
                     }
                     "EDIT"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                        TextButton(onClick={tab="WORKSPACE"}){Text("← WORKSPACE",color=cyan)}
                         Text("VIDEO WORKBENCH · 1080P",color=cyan,fontSize=18.sp)
                         Text("Media3 GPU decode preview · hardware export · local autosave + undo",color=muted,fontSize=10.sp)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -1221,7 +1208,7 @@ class MainActivity:ComponentActivity(){
                     }
                     "WORKSPACE"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("WORKSPACE",color=cyan,fontSize=20.sp)
-                        Text("One private folder for your Memory, Tasks and Files.",color=muted,fontSize=11.sp)
+                        Text("One private Workspace for Memory, Tasks, Files and Video Editor.",color=muted,fontSize=11.sp)
                         Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             Text("MEMORY",color=cyan,fontSize=13.sp)
                             Text("Editable account memory and corrections · ${memoryItems.size} entries",color=muted,fontSize=10.sp)
@@ -1236,6 +1223,11 @@ class MainActivity:ComponentActivity(){
                             Text("FILES",color=cyan,fontSize=13.sp)
                             Text("On-device Workspace files · ${workspaceFiles.size} saved",color=muted,fontSize=10.sp)
                             Button(onClick={tab="FILES"},modifier=Modifier.fillMaxWidth()){Text("OPEN FILES")}
+                        }
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text("VIDEO EDITOR",color=cyan,fontSize=13.sp)
+                            Text("Multitrack timeline · timed captions · SFX · 1080p export",color=muted,fontSize=10.sp)
+                            Button(onClick={tab="EDIT"},modifier=Modifier.fillMaxWidth()){Text("OPEN VIDEO EDITOR")}
                         }
                     }
                     "FILES"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){
