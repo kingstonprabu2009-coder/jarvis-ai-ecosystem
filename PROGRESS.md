@@ -23,6 +23,10 @@ This section supersedes older delivery-order statements below. Current required 
 - Committing the matching implementation adds bounded frame-interval sampling, cached GLES shader locations, adaptive particle starting quality, relative pinch scaling and deterministic cluster-count/frame-sample hooks used by the emulator test.
 - This is a CI/test prerequisite and ORB implementation increment, not proof of the complete requested orb. Full emulator re-test is pending; physical clipping/FPS and POCO M3 performance remain `NEEDS-USER-TEST`.
 
+## Item 3 — ORB fullscreen/aspect correction (implementation prepared; CI pending)
+- Changed the OpenGL surface from a centered square-sized view to a transparent full-size view. The GL surface keeps a transparent clear color and translucent pixel format; the orb itself is aspect-corrected in every shader so portrait/landscape viewports remain circular rather than stretched. A 0.78 normalized scale keeps particles/rings within safe margins.
+- Added portrait, landscape and square viewport scale unit tests. The existing multi-touch split/merge/drag/pinch/twist/hold/burst and frame-sample hooks remain. Diagnostics now display FPS, ms/frame and a rolling 512-frame sample recording count with a reset action; this is performance-sample recording, not a screen-video recording. CI emulator screenshots/FPS proof are pending; no physical phone was touched.
+
 ## Current truthful status
 - VOICE: single-engine implementation committed; uppercase-name lexicon fix prepared, **CI pending**; POCO M3 listening `NEEDS-USER-TEST`.
 - LIVE: implementation prepared locally; Android CI/emulator and updated Worker deployment/end-to-end proof pending. Physical microphone latency remains `NEEDS-USER-TEST`.

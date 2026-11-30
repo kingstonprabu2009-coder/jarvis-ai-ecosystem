@@ -34,6 +34,7 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
         setEGLContextClientVersion(2)
         setEGLConfigChooser(8, 8, 8, 8, 16, 0)
         holder.setFormat(PixelFormat.TRANSLUCENT)
+        setBackgroundColor(android.graphics.Color.TRANSPARENT)
         setZOrderOnTop(true)
         setRenderer(renderer)
         renderMode = RENDERMODE_CONTINUOUSLY
@@ -157,6 +158,8 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     private var targetTiltY=0f
     private var width=1
     private var height=1
+    private var aspectScaleX=1f
+    private var aspectScaleY=1f
     private var particleProgram=0
     private var ringProgram=0
     private var sphereProgram=0
@@ -207,6 +210,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         uniform float uSpread;
         uniform float uGather;
         uniform float uBurst;
+        uniform float uScaleX; uniform float uScaleY;
         varying float vGlow;
         vec3 morphPoint(vec3 p,float phase,float strand){
           vec3 d=normalize(p);
@@ -250,7 +254,9 @@ private class OrbRenderer : GLSurfaceView.Renderer {
           float xx=x*cos(uTiltY+uDragX)-zz*sin(uTiltY+uDragX);
           float z2=x*sin(uTiltY+uDragX)+zz*cos(uTiltY+uDragX);
           float persp=1.0/(1.8+z2*0.18);
-          gl_Position=vec4(xx*persp*1.9*uZoom,yy*persp*1.9*uZoom,z2*0.05,1.0);
+          float scaleX=uScaleX*0.78;
+          float scaleY=uScaleY*0.78;
+          gl_Position=vec4(xx*persp*1.9*uZoom*scaleX,yy*persp*1.9*uZoom*scaleY,z2*0.05,1.0);
           gl_PointSize=uSize*(0.85+0.3*(1.0-radial))*(1.0+burst*1.5+uAmp*0.4+uPulse*0.7)*persp;
           vGlow=0.55+0.45*sin(t*2.0+aPhase)+burst*0.3;
         }
@@ -272,7 +278,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         attribute vec3 aPos;
         uniform float uTime; uniform float uTiltX; uniform float uTiltY;
         uniform float uDragX; uniform float uDragY; uniform float uRadius;
-        uniform float uSpeed; uniform float uPerspective; uniform float uZoom;
+        uniform float uSpeed; uniform float uPerspective; uniform float uZoom; uniform float uScaleX; uniform float uScaleY;
         void main(){
           float a=uTime*uSpeed;
           float x=aPos.x*cos(a)-aPos.z*sin(a);
@@ -282,7 +288,9 @@ private class OrbRenderer : GLSurfaceView.Renderer {
           float xx=x*cos(uTiltY+uDragX)-zz*sin(uTiltY+uDragX);
           float z2=x*sin(uTiltY+uDragX)+zz*cos(uTiltY+uDragX);
           float k=1.0/(1.75+z2*uPerspective);
-          gl_Position=vec4(xx*uRadius*k*uZoom, y*uRadius*k*uZoom, z2*0.08,1.0);
+          float scaleX=uScaleX*0.78;
+          float scaleY=uScaleY*0.78;
+          gl_Position=vec4(xx*uRadius*k*uZoom*scaleX, y*uRadius*k*uZoom*scaleY, z2*0.08,1.0);
         }
     """.trimIndent()
     private val fragmentRing = """
@@ -293,7 +301,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         precision mediump float;
         attribute vec3 aPos; uniform float uTime; uniform float uPulse; uniform float uShape;
         uniform float uDragX; uniform float uDragY; uniform float uTiltX; uniform float uTiltY;
-        uniform float uZoom;
+        uniform float uZoom; uniform float uScaleX; uniform float uScaleY;
         varying vec3 vN; varying vec3 vP;
         vec3 morphPoint(vec3 p,float phase){
           vec3 d=normalize(p);
@@ -323,7 +331,9 @@ private class OrbRenderer : GLSurfaceView.Renderer {
           float xx=x*cos(uTiltY+uDragX)-zz*sin(uTiltY+uDragX);
           float z2=x*sin(uTiltY+uDragX)+zz*cos(uTiltY+uDragX);
           vN=normalize(vec3(xx,yy,z2));vP=vec3(xx,yy,z2);
-          gl_Position=vec4(xx*0.92*uZoom,yy*0.92*uZoom,z2*0.08,1.0);
+          float scaleX=uScaleX*0.78;
+          float scaleY=uScaleY*0.78;
+          gl_Position=vec4(xx*0.92*uZoom*scaleX,yy*0.92*uZoom*scaleY,z2*0.08,1.0);
         }
     """.trimIndent()
     private val fragmentSphere = """
@@ -340,7 +350,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         }
     """.trimIndent()
     private val vertexLine = """
-        attribute vec3 aPos; uniform float uTime; uniform float uShape; uniform float uDragX; uniform float uDragY; uniform float uZoom;
+        attribute vec3 aPos; uniform float uTime; uniform float uShape; uniform float uDragX; uniform float uDragY; uniform float uZoom; uniform float uScaleX; uniform float uScaleY;
         vec3 morphPoint(vec3 p,float phase){
           vec3 d=normalize(p);vec3 cube=d*(0.88/max(max(abs(d.x),abs(d.y)),abs(d.z)));
           vec3 wave=vec3(p.x,p.y+sin(p.x*5.5+uTime)*0.14,p.z);
@@ -350,7 +360,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
           float s=mod(phase,5.0);float t=fract(s);t=t*t*(3.0-2.0*t);
           if(s<1.0)return mix(p,cube,t);if(s<2.0)return mix(cube,wave,t);if(s<3.0)return mix(wave,helix,t);if(s<4.0)return mix(helix,torus,t);return mix(torus,p,t);
         }
-        void main(){vec3 p=morphPoint(aPos,uShape);float a=uTime*0.18;float x=p.x*cos(a)-p.z*sin(a);float z=p.x*sin(a)+p.z*cos(a);float y=p.y*cos(uDragY)-z*sin(uDragY);float zz=p.y*sin(uDragY)+z*cos(uDragY);float xx=x*cos(uDragX)-zz*sin(uDragX);gl_Position=vec4(xx*uZoom,y*uZoom,z*0.05,1.0);}
+        void main(){vec3 p=morphPoint(aPos,uShape);float a=uTime*0.18;float x=p.x*cos(a)-p.z*sin(a);float z=p.x*sin(a)+p.z*cos(a);float y=p.y*cos(uDragY)-z*sin(uDragY);float zz=p.y*sin(uDragY)+z*cos(uDragY);float xx=x*cos(uDragX)-zz*sin(uDragX);float sx=uScaleX*0.78;float sy=uScaleY*0.78;gl_Position=vec4(xx*uZoom*sx,y*uZoom*sy,z*0.05,1.0);}
     """.trimIndent()
     private val fragmentLine = """precision mediump float;uniform vec4 uColor;void main(){gl_FragColor=vec4(uColor.rgb,0.42);}"""
 
@@ -378,15 +388,15 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         sphereProgram=make("sphere",vertexSphere,fragmentSphere,"aPos")
         lineProgram=make("lines",vertexLine,fragmentLine,"aPos")
         uniformLocations.clear();attributeLocations.clear()
-        cacheLocations(particleProgram,listOf("uTime","uShape","uPulse","uZoom","uSplit","uSpread","uGather","uBurst","uSize","uDragX","uDragY","uTiltX","uTiltY","uAmp","uColor"),listOf("aPos","aPhase"))
-        cacheLocations(ringProgram,listOf("uColor","uSplit","uZoom","uTime","uDragX","uDragY","uTiltX","uTiltY","uRadius","uSpeed","uPerspective","uAlpha"),listOf("aPos"))
-        cacheLocations(sphereProgram,listOf("uTime","uShape","uPulse","uAmp","uDragX","uDragY","uTiltX","uTiltY","uZoom","uSplit","uColor"),listOf("aPos"))
-        cacheLocations(lineProgram,listOf("uTime","uShape","uDragX","uDragY","uZoom","uColor"),listOf("aPos"))
+        cacheLocations(particleProgram,listOf("uTime","uShape","uPulse","uZoom","uSplit","uSpread","uGather","uBurst","uSize","uDragX","uDragY","uTiltX","uTiltY","uAmp","uColor","uScaleX","uScaleY"),listOf("aPos","aPhase"))
+        cacheLocations(ringProgram,listOf("uColor","uSplit","uZoom","uTime","uDragX","uDragY","uTiltX","uTiltY","uRadius","uSpeed","uPerspective","uAlpha","uScaleX","uScaleY"),listOf("aPos"))
+        cacheLocations(sphereProgram,listOf("uTime","uShape","uPulse","uAmp","uDragX","uDragY","uTiltX","uTiltY","uZoom","uSplit","uColor","uScaleX","uScaleY"),listOf("aPos"))
+        cacheLocations(lineProgram,listOf("uTime","uShape","uDragX","uDragY","uZoom","uColor","uScaleX","uScaleY"),listOf("aPos"))
         useFallbackOrb = listOf(particleProgram,ringProgram,sphereProgram,lineProgram).any { it == 0 }
         if (useFallbackOrb) {
             android.util.Log.e("JarvisOrb", "Orb shader pipeline failed validation; switching to safe fallback orb")
             fallbackProgram=makeFallbackProgram()
-            cacheLocations(fallbackProgram,emptyList(),listOf("aPosition"))
+            cacheLocations(fallbackProgram,listOf("uScaleX","uScaleY"),listOf("aPosition"))
         }
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE)
@@ -445,7 +455,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         wireVertices=wire.size/3
         wireframe=buf(wire.toFloatArray())
     }
-    override fun onSurfaceChanged(gl:GL10?,w:Int,h:Int){width=w;height=h;GLES20.glViewport(0,0,w,h)}
+    override fun onSurfaceChanged(gl:GL10?,w:Int,h:Int){width=w;height=h;val scale=orbViewportScale(w,h);aspectScaleX=scale.x;aspectScaleY=scale.y;GLES20.glViewport(0,0,w,h)}
     override fun onDrawFrame(gl:GL10?){
         val now=System.nanoTime()
         if(lastFrameNs!=0L){
@@ -517,6 +527,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(uniform(sphereProgram,"uTiltX"),tiltX)
         GLES20.glUniform1f(uniform(sphereProgram,"uTiltY"),tiltY)
         GLES20.glUniform1f(uniform(sphereProgram,"uZoom"),zoom)
+        GLES20.glUniform1f(uniform(sphereProgram,"uScaleX"),aspectScaleX);GLES20.glUniform1f(uniform(sphereProgram,"uScaleY"),aspectScaleY)
         GLES20.glUniform1f(uniform(sphereProgram,"uSplit"),split)
         GLES20.glUniform4fv(uniform(sphereProgram,"uColor"),1,color,0)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,sphereVertices);GLES20.glDisableVertexAttribArray(sa)
@@ -529,6 +540,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(uniform(lineProgram,"uDragX"),dragX+tiltY)
         GLES20.glUniform1f(uniform(lineProgram,"uDragY"),dragY+tiltX)
         GLES20.glUniform1f(uniform(lineProgram,"uZoom"),zoom)
+        GLES20.glUniform1f(uniform(lineProgram,"uScaleX"),aspectScaleX);GLES20.glUniform1f(uniform(lineProgram,"uScaleY"),aspectScaleY)
         GLES20.glUniform4fv(uniform(lineProgram,"uColor"),1,color,0)
         GLES20.glLineWidth(1f)
         GLES20.glDrawArrays(GLES20.GL_LINES,0,wireVertices)
@@ -545,6 +557,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(uniform(ringProgram,"uDragY"),dragY)
         GLES20.glUniform1f(uniform(ringProgram,"uTiltX"),tiltX)
         GLES20.glUniform1f(uniform(ringProgram,"uTiltY"),tiltY)
+        GLES20.glUniform1f(uniform(ringProgram,"uScaleX"),aspectScaleX);GLES20.glUniform1f(uniform(ringProgram,"uScaleY"),aspectScaleY)
         GLES20.glLineWidth(1.5f)
         for(i in rings.indices){
             GLES20.glVertexAttribPointer(ra,3,GLES20.GL_FLOAT,false,0,rings[i])
@@ -576,6 +589,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(uniform(particleProgram,"uTiltX"),tiltX)
         GLES20.glUniform1f(uniform(particleProgram,"uTiltY"),tiltY)
         GLES20.glUniform1f(uniform(particleProgram,"uAmp"),amp)
+        GLES20.glUniform1f(uniform(particleProgram,"uScaleX"),aspectScaleX);GLES20.glUniform1f(uniform(particleProgram,"uScaleY"),aspectScaleY)
         GLES20.glUniform4fv(uniform(particleProgram,"uColor"),1,color,0)
         GLES20.glDrawArrays(GLES20.GL_POINTS,0,activeParticles)
         GLES20.glDisableVertexAttribArray(pa);GLES20.glDisableVertexAttribArray(phase)
@@ -637,7 +651,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     }
 
     private fun makeFallbackProgram():Int {
-        val vertex="""attribute vec2 aPosition; void main(){ gl_Position=vec4(aPosition,0.0,1.0); gl_PointSize=180.0; }"""
+        val vertex="""attribute vec2 aPosition; uniform float uScaleX; uniform float uScaleY; void main(){ float sx=uScaleX*0.78; float sy=uScaleY*0.78; gl_Position=vec4(aPosition.x*sx,aPosition.y*sy,0.0,1.0); gl_PointSize=180.0; }"""
         val fragment="""precision mediump float; void main(){ vec2 p=gl_PointCoord-vec2(0.5); float d=length(p); float core=1.0-smoothstep(0.08,0.5,d); float halo=1.0-smoothstep(0.22,0.5,d); gl_FragColor=vec4(0.08,0.72,1.0,core*0.72+halo*0.20); }"""
         return make("fallback orb",vertex,fragment,"aPosition")
     }
@@ -645,6 +659,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     private fun drawFallbackOrb(color:FloatArray) {
         if (fallbackProgram == 0) return // clear transparent frame is the final safe fallback
         GLES20.glUseProgram(fallbackProgram)
+        GLES20.glUniform1f(uniform(fallbackProgram,"uScaleX"),aspectScaleX);GLES20.glUniform1f(uniform(fallbackProgram,"uScaleY"),aspectScaleY)
         val location=attribute(fallbackProgram,"aPosition")
         if (location < 0) return
         GLES20.glEnableVertexAttribArray(location)
