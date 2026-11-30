@@ -13,7 +13,7 @@ class EditProjectStore(context:Context){
         val clips=JSONArray().apply{project.segments.forEach{clip->put(JSONObject()
             .put("uri",clip.uri.toString()).put("start_ms",clip.startMs).put("end_ms",clip.endMs?:-1L)
             .put("speed",clip.speed.toDouble()).put("speed_ramp",clip.speedRamp)
-            .put("product_name",clip.productName).put("price",clip.priceBadge).put("details",clip.suppliedDetails))}}
+            .put("product_name",clip.productName).put("price",clip.priceBadge).put("details",clip.suppliedDetails).put("motion",clip.motionPreset))}}
         val sfx=JSONArray().apply{project.sfxUris.forEach{put(it.toString())}}
         val json=JSONObject().put("clips",clips).put("sfx",sfx).put("aspect",project.aspectRatio)
             .put("speed",project.speed.toDouble()).put("speed_ramp",project.speedRamp)
@@ -30,7 +30,7 @@ class EditProjectStore(context:Context){
         val segments=buildList{for(i in 0 until clips.length()){
             val c=clips.optJSONObject(i)?:continue
             val rawUri=c.optString("uri");if(rawUri.isBlank())continue
-            add(VideoSegment(Uri.parse(rawUri),c.optLong("start_ms",0L),c.optLong("end_ms",-1L).takeIf{it>=0L},c.optDouble("speed",1.0).toFloat(),c.optBoolean("speed_ramp",false),c.optString("product_name"),c.optString("price"),c.optString("details")))
+            add(VideoSegment(Uri.parse(rawUri),c.optLong("start_ms",0L),c.optLong("end_ms",-1L).takeIf{it>=0L},c.optDouble("speed",1.0).toFloat(),c.optBoolean("speed_ramp",false),c.optString("product_name"),c.optString("price"),c.optString("details"),c.optString("motion","NONE")))
         }}
         val sfx=json.optJSONArray("sfx")?:JSONArray()
         val sfxUris=buildList{for(i in 0 until sfx.length())sfx.optString(i).takeIf{it.isNotBlank()}?.let{add(Uri.parse(it))}}

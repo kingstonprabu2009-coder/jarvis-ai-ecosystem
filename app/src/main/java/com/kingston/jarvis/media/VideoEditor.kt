@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
@@ -18,6 +19,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.HslAdjustment
+import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.SpeedChangeEffect
@@ -65,6 +67,16 @@ class VideoEditor(private val context:Context){
                 }.build()
                 val effects=mutableListOf<Effect>()
                 effects+=Presentation.createForWidthAndHeight(width,height,Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
+                if(segment.motionPreset!="NONE") {
+                    val motionDurationMs=(segment.endMs?.minus(segment.startMs)?:5_000L).coerceAtLeast(1_000L)
+                    effects+=MatrixTransformation { presentationTimeUs ->
+                        val frame=ClipMotionPlanner.frame(segment.motionPreset,presentationTimeUs,motionDurationMs)
+                        Matrix().apply {
+                            setScale(frame.scale,frame.scale,0.5f,0.5f)
+                            postTranslate(frame.translateX,frame.translateY)
+                        }
+                    }
+                }
                 if(project.hue!=0f||project.saturation!=0f||project.lightness!=0f){
                     effects+=HslAdjustment.Builder().adjustHue(project.hue.coerceIn(-180f,180f)).adjustSaturation(project.saturation.coerceIn(-100f,100f)).adjustLightness(project.lightness.coerceIn(-100f,100f)).build()
                 }

@@ -332,4 +332,11 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Tightened public GitHub/Hugging Face knowledge discovery to software-development and JARVIS-relevant topics only; unrelated or safety-blocked query strings are rejected before external requests.
 - Hugging Face results are now additionally restricted to an explicit supported ML/software pipeline allowlist (speech, text, vision and feature extraction). Existing SPDX allowlist, HTTPS host restrictions and blocked-topic checks remain in force.
 - No private repository/model access, model-weight downloads, commercial AI output collection, or paid API tier was introduced.
-- Worker TypeScript typecheck is being run locally against the existing installed dependencies before committing this policy-only change. The Android repair CI run `46388368826` is concurrently validating the memory UI compile fix.
+- Worker TypeScript typecheck passed locally against the existing installed dependencies before committing this policy-only change. The Android repair CI run `46388368826` is concurrently validating the memory UI compile fix.
+
+
+## Part 7 — per-clip camera motion presets checkpoint — 30 Nov 2026
+- Added deterministic per-clip slow zoom-in, slow zoom-out, pan-left and pan-right keyframes, applied with Media3 `MatrixTransformation` during export. Presets cycle from each clip's editor control and are persisted in the local edit-project autosave.
+- Added unit coverage for start/end interpolation, pan midpoint and unknown-preset fallback; emulator project persistence fixture now includes a non-default preset. CI verification is pending.
+- Official Media3 Composition documentation explicitly lists crossfading video/audio tracks as unsupported for Compositions. Crossfade transitions therefore remain UNFINISHED rather than being represented by a misleading toggle: https://developer.android.com/media/media3/transformer/composition
+- CI runs `46388368826` (memory Compose repair) and `46388849998` (plus knowledge-search policy) are running independently; this camera-motion commit requires its own CI run.

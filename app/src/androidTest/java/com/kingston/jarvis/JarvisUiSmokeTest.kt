@@ -193,7 +193,7 @@ class JarvisUiSmokeTest {
         keyVault.delete("ci-test")
         check(!keyVault.isConfigured("ci-test")){"API-key deletion did not clear the vault entry"}
         val editStore=EditProjectStore(context)
-        val sampleProject=VideoEditProject(segments=listOf(VideoSegment(Uri.parse("content://ci-test/clip"),100L,900L,1.25f,true,"Sample shirt","₹299","Blue cotton")),sfxUris=listOf(Uri.parse("content://ci-test/sfx")),aspectRatio="9:16",speed=1.25f,speedRamp=true,saturation=12f,lightness=-4f,title="Sample",caption=MeeshoReelPromptBuilder.REQUIRED_CAPTION)
+        val sampleProject=VideoEditProject(segments=listOf(VideoSegment(Uri.parse("content://ci-test/clip"),100L,900L,1.25f,true,"Sample shirt","₹299","Blue cotton","PAN_LEFT")),sfxUris=listOf(Uri.parse("content://ci-test/sfx")),aspectRatio="9:16",speed=1.25f,speedRamp=true,saturation=12f,lightness=-4f,title="Sample",caption=MeeshoReelPromptBuilder.REQUIRED_CAPTION)
         editStore.save(sampleProject)
         check(editStore.load()==sampleProject){"Video edit project autosave/restore did not preserve timeline settings"}
         editStore.clear()

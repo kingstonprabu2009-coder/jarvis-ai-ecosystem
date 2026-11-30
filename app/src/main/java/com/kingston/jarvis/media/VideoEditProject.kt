@@ -10,7 +10,8 @@ data class VideoSegment(
     val speedRamp:Boolean=false,
     val productName:String="",
     val priceBadge:String="",
-    val suppliedDetails:String=""
+    val suppliedDetails:String="",
+    val motionPreset:String="NONE"
 )
 
 data class VideoEditProject(
@@ -59,6 +60,27 @@ object MeeshoReelPromptBuilder {
             appendLine("CAPTION")
             appendLine(REQUIRED_CAPTION)
             appendLine("Do not add unsupported product claims. The user will manually tap Instagram Share.")
+        }
+    }
+}
+
+
+data class ClipMotionFrame(val scale:Float,val translateX:Float,val translateY:Float)
+
+/** Deterministic per-clip camera motion; values are normalized for Media3's texture matrix. */
+object ClipMotionPlanner {
+    val presets=listOf("NONE","SLOW_ZOOM_IN","SLOW_ZOOM_OUT","PAN_LEFT","PAN_RIGHT")
+
+    fun frame(preset:String,timeUs:Long,durationMs:Long):ClipMotionFrame {
+        if(preset !in presets || preset=="NONE") return ClipMotionFrame(1f,0f,0f)
+        val durationUs=durationMs.coerceAtLeast(1L)*1000L
+        val progress=(timeUs.coerceAtLeast(0L).toDouble()/durationUs).coerceIn(0.0,1.0).toFloat()
+        return when(preset) {
+            "SLOW_ZOOM_IN" -> ClipMotionFrame(1f+0.12f*progress,0f,0f)
+            "SLOW_ZOOM_OUT" -> ClipMotionFrame(1.12f-0.12f*progress,0f,0f)
+            "PAN_LEFT" -> ClipMotionFrame(1.12f,0.12f*progress-0.06f,0f)
+            "PAN_RIGHT" -> ClipMotionFrame(1.12f,0.06f-0.12f*progress,0f)
+            else -> ClipMotionFrame(1f,0f,0f)
         }
     }
 }

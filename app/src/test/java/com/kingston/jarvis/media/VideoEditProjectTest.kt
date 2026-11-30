@@ -31,6 +31,17 @@ class VideoEditProjectTest {
         assertEquals(1_000_000L,speed.getNextSpeedChangeTimeUs(0))
     }
 
+    @Test fun clipMotionPresetsProduceBoundedDeterministicKeyframes() {
+        val start=ClipMotionPlanner.frame("SLOW_ZOOM_IN",0L,4_000L)
+        val end=ClipMotionPlanner.frame("SLOW_ZOOM_IN",4_000_000L,4_000L)
+        assertEquals(1f,start.scale,0.001f)
+        assertEquals(1.12f,end.scale,0.001f)
+        val left=ClipMotionPlanner.frame("PAN_LEFT",2_000_000L,4_000L)
+        assertEquals(1.12f,left.scale,0.001f)
+        assertEquals(0f,left.translateX,0.001f)
+        assertEquals(1f,ClipMotionPlanner.frame("UNKNOWN",2_000_000L,4_000L).scale,0.001f)
+    }
+
     @Test fun promptRequiresProductDetails() {
         assertTrue(runCatching{MeeshoReelPromptBuilder.build(emptyList())}.isFailure)
         assertTrue(runCatching{MeeshoReelPromptBuilder.build(listOf(MeeshoProduct("Shirt","")))}.isFailure)
