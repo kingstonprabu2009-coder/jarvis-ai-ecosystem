@@ -1,8 +1,17 @@
+## Part 6 — chat, attachments and encrypted key storage checkpoint (30 Nov 2026)
+- Added a Chat `+` picker for photos, videos and files. Selected photos are downscaled/compressed in memory; videos produce up to three still frames (no audio); TXT/MD/CSV/JSON are parsed locally. PDF and other binary document extraction are not supported yet. A consent checkbox is required before any selected content is sent. Text attachments are preflight-blocked if they appear to contain passwords, OTPs, API keys or financial credentials.
+- Extended the authenticated Worker request to analyze images/video frames with Cloudflare Workers AI `@cf/moondream/moondream3.1-9B-A2B`, then use the existing text model for the final answer. The Worker does not store attachment bytes in D1/R2 and attachment requests are excluded from automatic memory saving. The shared Neuron budget reserves/settles estimated vision tokens and reports `estimated_tokens` when any vision input is used. Official model and pricing references are in `SOURCES.md`; Workers Free includes 10,000 Neurons/day, no paid tier or unofficial endpoint is configured.
+- Added a local Android Keystore AES-256-GCM API-key vault with save/read/delete and masked UI. Keys are not logged, sent to the Worker or used by a provider API yet. Emulator instrumentation now verifies a dummy test-only key round-trip, ciphertext-at-rest and deletion; no real key is included.
+- Chat history remains local and can be disabled with Private mode. File bytes/URIs are not stored in chat history. Chat response streaming and PDF extraction remain unfinished.
+- Part 6 code and source updates are committed and pushed as `e32d997` (`add consent-based chat attachments and encrypted key vault`). CI run `46379742911` is in progress for this commit; Android Keystore instrumentation, app build, Worker typecheck/deployment and emulator smoke are pending proof.
+
+---
+
 ## Part 1 — orb interaction implementation checkpoint (30 Nov 2026)
 - Added pinch zoom (bounded 0.62×–1.55×), two-finger twist rotation, drag-to-spread, long-hold gathering, and release burst. Particle field transitions through 1/2/4/8 moving clusters; cluster centers orbit/wobble so they separate, float, and merge as the spread decays. Sphere and rings fade while split; all orb layers honor zoom. Existing morph shapes, rings, filaments, voice amplitude reaction, transparency and measured adaptive particle quality remain.
 - Added an emulator instrumentation assertion for pinch/twist/cluster split/hold/release and a new `orb-interaction-split.png` proof artifact. This is not yet CI-verified. The physical POCO M3 frame rate remains `NEEDS-USER-TEST`.
 - Part 1 remains PARTIAL: no separately-rendered collision physics or individual sphere meshes for each cluster, no independent multi-orb drag handles, and no device performance measurement yet.
-- Current Part 2/4 commits `12b8292` and `b9fafab` are pushed. Current Part 1 edits are in the working tree and need explicit commit + CI.
+- Current Part 2/4 commits `12b8292` and `b9fafab` are pushed. Part 1 gesture code is committed as `ec57d94` and pushed; CI verification is pending.
 
 ---
 
@@ -12,8 +21,8 @@
 - Safety expanded: financial/banking/wallet/UPI app packages and intents are blocked; password, CVV, OTP, PIN and verification-code screens are blocked; call/send/message/post/delete/purchase/order/share commands are refused for manual confirmation. The app does not automatically perform those external actions.
 - Settings now reports actual microphone/accessibility/modify-settings permission states and links to Android permission pages. Accessibility service still needs the user to enable it in Android Settings.
 - Added unit tests for offline command parsing, multi-step order, STOP, wake-word absence, app/media patterns, finance blocks and confirmation-required actions. These source edits are NOT YET CI-verified or committed.
-- Part 4 remains PARTIAL: no robust context target for `tap that`, no verified action-result loop for gestures, no general semantic planner/corrections across arbitrary tasks, no guarantee of playback in third-party apps, and no automated confirmation dialog. No banking/payment app is opened.
-- Part 2 incremental audio-focus resume and local Live history are in commit `12b8292` (pushed, awaiting CI); dedicated microphone foreground service/STOP notification is still unimplemented. If a phone call causes Activity `ON_STOP`, the existing background-stop rule may end the session before audio focus can resume; physical call/mic testing remains `NEEDS-USER-TEST`.
+- Part 4 remains PARTIAL: the initial action engine is committed as `b9fafab` (included in `ec57d94` CI runs); no robust context target for `tap that`, no verified action-result loop for gestures, no general semantic planner/corrections across arbitrary tasks, no guarantee of playback in third-party apps, and no automated confirmation dialog. No banking/payment app is opened.
+- Part 2 incremental audio-focus resume and local Live history are in commit `12b8292` (pushed); CI runs `46378375001` and `46378438446` for the subsequent `ec57d94` branch state are in progress. Dedicated microphone foreground service/STOP notification is still unimplemented. If a phone call causes Activity `ON_STOP`, the existing background-stop rule may end the session before audio focus can resume; physical call/mic testing remains `NEEDS-USER-TEST`.
 - Run `46375799204` for commit `42481db` was still in the Android emulator runner at last check; its earlier jobs passed. The current working tree includes newer Part 2 and Part 4 edits, so they need a fresh Actions run after this commit.
 
 ---
