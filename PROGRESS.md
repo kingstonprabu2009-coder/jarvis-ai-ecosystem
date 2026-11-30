@@ -48,6 +48,11 @@ This section supersedes older delivery-order statements below. Current required 
 - The earlier emulator run exposed that the test fixture used `file://` URIs while the processor only opened `content://` streams. Added explicit file-scheme stream and descriptor handling for internal/test files; rerun pending.
 - API provider keys remain local-only and are not connected to provider APIs; no secret is printed or transmitted. PDFs/visual attachments cannot be fully scanned for sensitive text, so the explicit consent warning remains. CI validation pending.
 
+## Item 8 — BRAIN automatic research and corrections (implementation prepared; CI pending)
+- Chat now performs invisible on-demand research for allowlisted software-development topics using the curated official documentation index, official GitHub REST Search API and Hugging Face Hub API. Search results are filtered by the existing permissive SPDX license allowlist; at most four references are considered and at most two public pages are fetched. No repository archives or model weights are downloaded; page contents are not persisted. Research is intentionally not run in Live, preserving its low-latency path.
+- Retrieved documentation/repository text is explicitly untrusted reference data in the system prompt. The Brain has no source-editing or shell tools, and the prompt forbids self-editing, third-party AI automation and commercial AI-output collection. Clear, safe user corrections (e.g. explicit “remember”, “from now on”, “I prefer”, “I meant” forms) are stored as separate editable `correction` memory records; credential/financial/restricted content is excluded. `SOURCES.md` documents sources and licence policy.
+- Local Worker typecheck passes; security suite 14/14 passes. Cloud deploy and database changes remain disabled; live auto-research/correction persistence is pending CI and deployment authorization. User-link DNS-rebinding pinning remains a separate unresolved security blocker from Item 5.
+
 ## Current truthful status
 - VOICE: single-engine implementation committed; uppercase-name lexicon fix prepared, **CI pending**; POCO M3 listening `NEEDS-USER-TEST`.
 - LIVE: implementation prepared locally; Android CI/emulator and updated Worker deployment/end-to-end proof pending. Physical microphone latency remains `NEEDS-USER-TEST`.
