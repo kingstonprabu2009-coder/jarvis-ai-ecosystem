@@ -6,8 +6,6 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
-import com.github.csukuangfj.piper.phonemize.piperPhonemizeInitialize
-import com.github.csukuangfj.piper.phonemize.piperPhonemizeText
 import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
@@ -194,28 +192,12 @@ class PiperRasaTamilTts(context: Context) {
         return tts.generateWithConfig("", config)
     }
 
-    private fun phonemize(text: String, voice: String): Array<IntArray> {
-        val result = piperPhonemizeText(text, voice) ?: error("Piper phonemizer could not process Tamil text")
-        return try {
-            Array(result.numSentences) { index -> result.getPhonemes(index) }
-                .filter { it.isNotEmpty() }
-                .toTypedArray()
-                .also { check(it.isNotEmpty()) { "Piper phonemizer returned no Tamil phonemes" } }
-        } finally {
-            result.close()
-        }
-    }
+    private fun phonemize(text: String, voice: String): Array<IntArray> = PiperPhonemizerRuntime.phonemize(text, voice)
 
     @Synchronized
     private fun ensureEngine(): OfflineTts {
         engine?.let { return it }
-        synchronized(PHONEMIZER_LOCK) {
-            if (!phonemizerReady) {
-                val initialized = piperPhonemizeInitialize(app)
-                check(initialized >= 0) { "Piper phonemizer initialization failed ($initialized)" }
-                phonemizerReady = true
-            }
-        }
+        PiperPhonemizerRuntime.ensureInitialized(app)
         val vits = OfflineTtsVitsModelConfig().apply {
             model = "piper-rasa/ta_IN-rasa_male-medium.onnx"
             tokens = "piper-rasa/tokens.txt"
@@ -254,8 +236,4 @@ class PiperRasaTamilTts(context: Context) {
         }
     }
 
-    private companion object {
-        val PHONEMIZER_LOCK = Any()
-        @Volatile var phonemizerReady = false
-    }
 }

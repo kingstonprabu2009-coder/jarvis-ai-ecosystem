@@ -47,6 +47,8 @@ class MultilingualSpeechTts(private val tamil: PiperRasaTamilTts, private val en
 
     fun stopSpeaking() { cancelled.set(true); tamil.stopSpeaking(); english.stopSpeaking() }
 
+    fun release() { stopSpeaking(); tamil.release(); english.release() }
+
     /** Produces one mixed WAV at 24 kHz by joining each voice's generated PCM in sentence order. */
     fun synthesizeWavBlocking(text: String, output: File): SampleMetrics {
         val started = System.nanoTime()

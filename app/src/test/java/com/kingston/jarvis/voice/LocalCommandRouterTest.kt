@@ -35,4 +35,10 @@ class LocalCommandRouterTest {
         val p95 = samples[(kotlin.math.ceil(samples.size * 0.95).toInt() - 1).coerceIn(samples.indices)]
         assertTrue("local command p95=${p95}ms exceeded 500ms", p95 < 500L)
     }
+
+    @Test fun jarvisAloneIsOrdinarySpeechNotAWakeWord() {
+        assertNull(LocalCommandRouter.answer("Jarvis"))
+        assertNull(LocalCommandRouter.answer("Jarvis, hello there"))
+    }
+
 }

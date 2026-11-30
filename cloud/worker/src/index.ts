@@ -324,7 +324,18 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   if(isBlocked(prompt+" "+attachmentText)){await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"blocked_financial_action",now()).run();return json({status:"blocked",answer:"This request is blocked by JARVIS safety policy.",route:{provider:"none",model:"none"}});}
   const memories=await env.DB.prepare("SELECT kind,content FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 8").bind(uid).all();
   const terms=prompt.split(/\s+/).filter(x=>x.length>2).slice(0,6).map(x=>'"'+x.replace(/"/g,'')+'"').join(" OR ");
-  let docs:any={results:[]};if(terms){try{docs=await env.DB.prepare("SELECT k.title,k.content,k.source,k.license,k.url FROM knowledge_fts f JOIN knowledge k ON k.id=f.rowid WHERE knowledge_fts MATCH ? LIMIT 5").bind(terms).all();}catch{}}
+  let docs:any={results:[]};if(terms){try{docs=await env.DB.prepare("SELECT k.title,k.content,k.source,k.license,k.url FROM knowledge_fts f JOIN knowledge k ON k.id=f.rowid WHERE knowledge_fts MATCH ? ORDER BY bm25(knowledge_fts) LIMIT 5").bind(terms).all();}catch{}}
+  // If FTS is empty (for example, a freshly saved source before an index rebuild),
+  // use a bounded parameterized title/content fallback so saved public references
+  // remain citable instead of silently disappearing from the answer.
+  if(!(docs.results||[]).length){
+   const fallbackTerms=prompt.toLowerCase().split(/[^a-z0-9]+/).filter((word:string)=>word.length>3).slice(0,8);
+   if(fallbackTerms.length){
+    const predicates=fallbackTerms.map(()=>"lower(title) LIKE ? OR lower(content) LIKE ?").join(" OR ");
+    const bindings=fallbackTerms.flatMap((word:string)=>["%"+word+"%","%"+word+"%"]);
+    try{docs=await env.DB.prepare("SELECT title,content,source,license,url FROM knowledge WHERE "+predicates+" ORDER BY created_at DESC LIMIT 5").bind(...bindings).all();}catch{}
+   }
+  }
   const context=[...(memories.results||[]).map((m:any)=>"Memory ("+m.kind+"): "+m.content),...(docs.results||[]).map((d:any)=>"Knowledge ("+d.source+"/"+d.title+"): "+d.content.slice(0,1800))].join("\n\n");
   const tamilScript=/[\u0B80-\u0BFF]/.test(prompt);
   const tanglish=/\b(naan|nan|nee|neenga|enna|epdi|epadi|irukku|iruka|pannu|panna|sollu|venum|illai|seri|romba|konjam|tanglish)\b/i.test(prompt);

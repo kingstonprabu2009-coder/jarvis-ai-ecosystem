@@ -132,6 +132,7 @@ jobs:
           MODEL_DIR=app/src/main/assets/kitten-en
           mkdir -p "$MODEL_DIR" app/src/main/assets/licenses
           cp -a "$MODEL_ARCHIVE_ROOT/." "$MODEL_DIR/"
+          rm -rf "$MODEL_DIR/espeak-ng-data"
           test -s "$MODEL_DIR/model.int8.onnx" && test -s "$MODEL_DIR/voices.bin" && test -s "$MODEL_DIR/tokens.txt"
           if [ -s "$MODEL_DIR/LICENSE" ]; then cp "$MODEL_DIR/LICENSE" app/src/main/assets/licenses/KITTEN-TTS-APACHE-2.0.txt; else curl -fL --retry 2 https://www.apache.org/licenses/LICENSE-2.0.txt -o app/src/main/assets/licenses/KITTEN-TTS-APACHE-2.0.txt; fi
       - name: Prepare private release keystore

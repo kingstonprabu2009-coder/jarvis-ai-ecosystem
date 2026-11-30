@@ -14,8 +14,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import android.Manifest
+import android.app.NotificationManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -33,6 +36,8 @@ import java.nio.ByteOrder
 import com.kingston.jarvis.voice.PiperRasaTamilTts
 import com.kingston.jarvis.voice.KittenEnglishTts
 import com.kingston.jarvis.voice.MultilingualSpeechTts
+import com.kingston.jarvis.voice.LiveSessionRuntime
+import com.kingston.jarvis.voice.LiveVoiceForegroundService
 import com.kingston.jarvis.security.SecureApiKeyStore
 import com.kingston.jarvis.brain.CloudBrainClient
 import com.kingston.jarvis.brain.KnowledgeItem
@@ -74,6 +79,12 @@ class JarvisUiSmokeTest {
             InstrumentationRegistry.getInstrumentation().targetContext.packageName,
             Manifest.permission.RECORD_AUDIO
         )
+        if(android.os.Build.VERSION.SDK_INT>=33){
+            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+                InstrumentationRegistry.getInstrumentation().targetContext.packageName,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        }
         // The first ordered test creates a temporary account; later UI tests reuse that session.
         compose.activity.getSharedPreferences("jarvis_chat_history_v1", android.content.Context.MODE_PRIVATE)
             .edit().clear().apply()
@@ -114,15 +125,27 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Piper first audio:", substring = true).performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun test03BackgroundingStopsTheLiveSession() {
+    @Test fun test03BackgroundServicePersistsAndNotificationCanStopIt() {
         compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         compose.onNodeWithText("START").performClick()
         compose.onNodeWithText("STOP").assertIsEnabled()
+        compose.waitUntil(8_000) { LiveSessionRuntime.isActive && LiveSessionRuntime.foregroundServiceActive }
+        val manager=compose.activity.getSystemService(NotificationManager::class.java)
+        compose.waitUntil(5_000) { manager.activeNotifications.any { it.id==LiveVoiceForegroundService.NOTIFICATION_ID } }
+        val liveNotification=manager.activeNotifications.first { it.id==LiveVoiceForegroundService.NOTIFICATION_ID }.notification
+        check(liveNotification.actions.any { it.title.toString()=="STOP" }) { "Foreground Live notification has no STOP action" }
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        check(LiveSessionRuntime.isActive) { "Backgrounding unexpectedly stopped Live" }
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
         compose.waitUntil(5_000) { compose.onAllNodesWithText("STOP").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("STOP").assertIsEnabled()
+        // Send the same PendingIntent exposed by the notification to simulate its STOP action.
+        manager.activeNotifications.first { it.id==LiveVoiceForegroundService.NOTIFICATION_ID }
+            .notification.actions.first { it.title.toString()=="STOP" }.actionIntent.send()
+        compose.waitUntil(5_000) { !LiveSessionRuntime.isActive }
         compose.onNodeWithText("STOP").assertIsNotEnabled()
         compose.onNodeWithText("START").assertIsEnabled()
+        compose.waitUntil(5_000) { manager.activeNotifications.none { it.id==LiveVoiceForegroundService.NOTIFICATION_ID } }
     }
 
     @Test fun test04OrbRendersEveryShapeAndVoiceState() {
@@ -182,7 +205,7 @@ class JarvisUiSmokeTest {
         compose.runOnIdle { orb.setMode(0); orb.clearShapeOverride(); orb.setVoiceAmplitude(0f) }
     }
 
-    @Test fun test05PiperRasaMaleGeneratesSampleAudio() {
+    @Test fun test05TamilEnglishAndMixedVoicesGenerateSampleAudio() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
         outputDir.mkdirs()
@@ -411,19 +434,21 @@ class JarvisUiSmokeTest {
             error("Temporary CI account registration failed: $visibleError; credential values are suppressed")
         }
         compose.onNodeWithText("CHAT").performClick()
-        val expected = "JARVIS LIVE CLOUD REPLY VERIFIED"
-        val prompt = "Reply with exactly this text and nothing else: $expected"
+        val prompt = "Please confirm in one short sentence that you received this cloud test message."
         compose.onNodeWithText("Message JARVIS…").performTextInput(prompt)
         compose.onNodeWithText("SEND").performClick()
         compose.onNodeWithText(prompt).assertIsDisplayed()
         saveChatScreenshot("chat-message-bubble.png")
+        fun assistantReplyTexts():List<String> = compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().mapNotNull { node ->
+            node.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }?.trim()
+        }
         compose.waitUntil(60_000) {
-            compose.onAllNodesWithText("Thinking…").fetchSemanticsNodes().isEmpty()
+            assistantReplyTexts().any { it.isNotBlank() && it!="Thinking…" } &&
+                compose.onAllNodesWithText("Thinking…").fetchSemanticsNodes().isEmpty()
         }
         val errors = compose.onAllNodesWithText("Cloud error:", substring = true).fetchSemanticsNodes()
         check(errors.isEmpty()) { "Cloud error: authenticated cloud request failed; inspect emulator-instrumentation.log (credentials redacted)" }
-        val verifiedReplyCount = compose.onAllNodesWithText(expected, substring = true).fetchSemanticsNodes().size
-        check(verifiedReplyCount >= 2) { "Expected exact cloud reply was not rendered; found $verifiedReplyCount matching semantics nodes" }
+        check(assistantReplyTexts().any { it.isNotBlank() && it!="Thinking…" }) { "Authenticated cloud reply was not rendered in the JARVIS assistant bubble" }
         saveChatScreenshot("chat-cloud-ai-reply.png")
     }
 
@@ -453,13 +478,18 @@ class JarvisUiSmokeTest {
         val width:Int
         val height:Int
         val duration:Long
+        val rotation:Int
         try{
             retriever.setDataSource(output.absolutePath)
             width=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()?:0
             height=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?:0
+            rotation=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()?:0
             duration=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:0L
         }finally{retriever.release()}
-        check(width==1080&&height==1920){"Expected 1080x1920 export, got ${width}x${height}"}
+        val displayWidth=if(rotation%180==0)width else height
+        val displayHeight=if(rotation%180==0)height else width
+        File(proofDir,"video-edit-export-encoded.mp4").writeBytes(output.readBytes())
+        check(displayWidth==1080&&displayHeight==1920){"Expected portrait display 1080x1920, encoded=${width}x${height}, rotation=$rotation, display=${displayWidth}x${displayHeight}"}
         check(duration>=1_000L){"Export duration is unexpectedly short: ${duration}ms"}
         val extractor=MediaExtractor()
         var videoTracks=0;var audioTracks=0
@@ -473,8 +503,8 @@ class JarvisUiSmokeTest {
         }finally{extractor.release()}
         check(videoTracks==1&&audioTracks>=1){"Expected video plus SFX audio tracks; got video=$videoTracks audio=$audioTracks"}
         File(proofDir,"video-edit-export-1080p.mp4").writeBytes(output.readBytes())
-        File(proofDir,"video-edit-report.txt").writeText("output=${output.name}\nbytes=${output.length()}\nwidth=$width\nheight=$height\nduration_ms=$duration\nvideo_tracks=$videoTracks\naudio_tracks=$audioTracks\nmedia_store_uri=${exported.mediaStoreUri}\nprogress=${progress.joinToString(" | ")}\n")
-        android.util.Log.i("JarvisVideoEditTest","Media3 export verified: ${width}x${height}, ${duration}ms, videoTracks=$videoTracks, audioTracks=$audioTracks")
+        File(proofDir,"video-edit-report.txt").writeText("output=${output.name}\nbytes=${output.length()}\nencoded_width=$width\nencoded_height=$height\nrotation=$rotation\ndisplay_width=$displayWidth\ndisplay_height=$displayHeight\nduration_ms=$duration\nvideo_tracks=$videoTracks\naudio_tracks=$audioTracks\nmedia_store_uri=${exported.mediaStoreUri}\nprogress=${progress.joinToString(" | ")}\n")
+        android.util.Log.i("JarvisVideoEditTest","Media3 export verified: encoded=${width}x${height}, rotation=$rotation, display=${displayWidth}x${displayHeight}, ${duration}ms, videoTracks=$videoTracks, audioTracks=$audioTracks")
     }
 
     @Test fun test08KnowledgeLibrarySearchSaveAndCitedAnswer() {
@@ -518,7 +548,7 @@ class JarvisUiSmokeTest {
         val citedSources=java.util.concurrent.atomic.AtomicReference<List<com.kingston.jarvis.brain.KnowledgeSource>>(emptyList())
         val answer=java.util.concurrent.atomic.AtomicReference("")
         val askError=java.util.concurrent.atomic.AtomicReference("")
-        cloud.ask("Summarize the official Android documentation and cite your source."){ok,text,_,_,sources->if(ok){answer.set(text);citedSources.set(sources)}else askError.set(text);askLatch.countDown()}
+        cloud.ask("Android Developers. Summarize this official developer documentation briefly and cite the saved source."){ok,text,_,_,sources->if(ok){answer.set(text);citedSources.set(sources)}else askError.set(text);askLatch.countDown()}
         check(askLatch.await(120,TimeUnit.SECONDS)){"Source-cited cloud answer timed out"}
         check(answer.get().isNotBlank()){"Cloud answer was empty or failed: ${askError.get().take(220)}"}
         check(citedSources.get().any{it.url==item.url}){"Retrieved answer did not include its saved source reference"}

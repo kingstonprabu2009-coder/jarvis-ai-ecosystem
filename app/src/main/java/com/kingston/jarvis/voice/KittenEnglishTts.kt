@@ -12,8 +12,6 @@ import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKittenModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
@@ -24,6 +22,7 @@ class KittenEnglishTts(context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private val cancelled = AtomicBoolean(false)
+    private val synthesisLock = Any()
     @Volatile private var engine: OfflineTts? = null
     @Volatile private var audioTrack: AudioTrack? = null
 
@@ -98,19 +97,24 @@ class KittenEnglishTts(context: Context) {
         return if (cancelled.get()) "Kitten English speech stopped." else "Speaking with Kitten English Male · offline · sherpa-onnx."
     }
 
-    private fun synthesize(text: String, sid: Int): com.k2fsa.sherpa.onnx.GeneratedAudio {
+    private fun synthesize(text: String, sid: Int): com.k2fsa.sherpa.onnx.GeneratedAudio = synchronized(synthesisLock) {
         val tts = ensureEngine()
-        val config = GenerationConfig().apply { this.sid = sid; speed = 1.0f; silenceScale = 0.2f }
-        return tts.generateWithConfig(text, config)
+        // sherpa-onnx 2.0+ ignores Kitten dataDir; the text must be phonemized
+        // and passed as codepoints, otherwise Kitten returns an empty waveform.
+        val language = tts.lang().takeIf { it.isNotBlank() } ?: "en-us"
+        val phonemeCodepoints = PiperPhonemizerRuntime.phonemize(text, language)
+        val config = GenerationConfig().apply { this.sid = sid; speed = 1.0f; silenceScale = 0.2f; this.phonemeCodepoints = phonemeCodepoints }
+        tts.generateWithConfig("", config)
     }
 
     @Synchronized private fun ensureEngine(): OfflineTts {
         engine?.let { return it }
+        PiperPhonemizerRuntime.ensureInitialized(app)
         val kitten = OfflineTtsKittenModelConfig().apply {
             model = "kitten-en/model.int8.onnx"
             voices = "kitten-en/voices.bin"
             tokens = "kitten-en/tokens.txt"
-            dataDir = "kitten-en/espeak-ng-data"
+            // Speaker 0 is expr-voice-2-m (male). Phonemes are supplied per request.
         }
         val model = OfflineTtsModelConfig().apply { this.kitten = kitten; numThreads = 1; provider = "cpu"; debug = false }
         val config = OfflineTtsConfig().apply { this.model = model; silenceScale = 0.2f }
@@ -124,6 +128,7 @@ class KittenEnglishTts(context: Context) {
 
     fun release() {
         stopSpeaking(); executor.shutdownNow()
-        synchronized(this) { engine?.release(); engine = null }
+        synchronized(synthesisLock) { synchronized(this) { engine?.release(); engine = null } }
     }
+
 }

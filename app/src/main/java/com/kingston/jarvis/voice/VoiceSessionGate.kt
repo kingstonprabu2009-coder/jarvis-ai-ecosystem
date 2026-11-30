@@ -29,6 +29,26 @@ class VoiceSessionGate {
 }
 
 object VoiceActivityGate {
+    const val END_OF_SPEECH_SILENCE_MS = 3000L
+
     /** RMS level is normalized and amplified by the capture path; this rejects quiet room noise. */
     fun isSpeech(level: Float): Boolean = level >= 0.025f
+
+    /** Shared pause detector: silence before speech never ends a turn; pauses reset on speech. */
+    class EndOfSpeechDetector {
+        var hasSpeech: Boolean = false
+            private set
+        private var silenceStartedAt: Long? = null
+
+        fun observe(level: Float, nowMs: Long): Boolean {
+            if (isSpeech(level)) {
+                hasSpeech = true
+                silenceStartedAt = null
+                return false
+            }
+            if (!hasSpeech) return false
+            val started = silenceStartedAt ?: nowMs.also { silenceStartedAt = it }
+            return nowMs - started >= END_OF_SPEECH_SILENCE_MS
+        }
+    }
 }

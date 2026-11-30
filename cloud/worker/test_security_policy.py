@@ -57,3 +57,13 @@ def test_open_source_research_index_migration_is_small_licensed_and_searchable()
     db.executescript(migration)
     assert db.execute("SELECT COUNT(*) FROM knowledge").fetchone()[0] == 8
     db.close()
+
+
+def test_knowledge_fts_results_are_ranked_by_relevance():
+    assert 'ORDER BY bm25(knowledge_fts) LIMIT 5' in SOURCE
+
+
+def test_brain_retrieval_falls_back_to_saved_public_sources():
+    assert 'if(!(docs.results||[]).length)' in SOURCE
+    assert 'lower(title) LIKE ? OR lower(content) LIKE ?' in SOURCE
+    assert 'ORDER BY created_at DESC LIMIT 5' in SOURCE

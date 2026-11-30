@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -20,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
@@ -28,6 +30,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,6 +69,8 @@ import com.kingston.jarvis.ui.OrbView
 import com.kingston.jarvis.voice.VoiceAvailability
 import com.kingston.jarvis.voice.PiperRasaTamilTts
 import com.kingston.jarvis.voice.KittenEnglishTts
+import com.kingston.jarvis.voice.LiveVoiceForegroundService
+import com.kingston.jarvis.voice.LiveSessionRuntime
 import com.kingston.jarvis.voice.MultilingualSpeechTts
 import com.kingston.jarvis.voice.MicrophoneCapture
 import com.kingston.jarvis.voice.SherpaTamilAsr
@@ -148,7 +153,6 @@ class MainActivity:ComponentActivity(){
 @Composable private fun JarvisApp(onPickVideo:()->Unit,onPickSfx:()->Unit,selectedVideoUris:List<Uri>,selectedSfxUris:List<Uri>,onExportProject:(VideoEditProject)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit,onTtsCreated:(PiperRasaTamilTts)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
-    var notificationsOn by remember{mutableStateOf(settingsPrefs.getBoolean("notifications",true))}
     var batterySaver by remember{mutableStateOf(settingsPrefs.getBoolean("battery_saver",false))}
     var soundsOn by remember{mutableStateOf(settingsPrefs.getBoolean("sounds",true))}
     var hapticsOn by remember{mutableStateOf(settingsPrefs.getBoolean("haptics",true))}
@@ -224,7 +228,12 @@ class MainActivity:ComponentActivity(){
     }
     LaunchedEffect(selectedSfxUris){if(selectedSfxUris.isNotEmpty())updateEditProject(editProject.copy(sfxUris=selectedSfxUris))}
     var liveTranscript by remember{mutableStateOf(loadLiveHistory(context))}
+    val permissionPrefs=remember{context.getSharedPreferences("jarvis_permission_prompts",android.content.Context.MODE_PRIVATE)}
     var micPermissionGranted by remember{mutableStateOf(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)}
+    var micPermissionAsked by remember{mutableStateOf(permissionPrefs.getBoolean("microphone_asked",false))}
+    var notificationPermissionGranted by remember{mutableStateOf(Build.VERSION.SDK_INT<33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)}
+    var notificationPermissionAsked by remember{mutableStateOf(permissionPrefs.getBoolean("notifications_asked",false))}
+    var backgroundServiceStatus by remember{mutableStateOf(if(notificationPermissionGranted)"BACKGROUND LIVE: notification control available" else "BACKGROUND LIVE: notification permission not yet granted")}
     var accessibilityEnabled by remember{mutableStateOf(accessibilityServiceEnabled(context))}
     var writeSettingsGranted by remember{mutableStateOf(android.provider.Settings.System.canWrite(context))}
     var showMicExplanation by remember{mutableStateOf(false)}
@@ -234,7 +243,10 @@ class MainActivity:ComponentActivity(){
     var ttsStepStatus by remember{mutableStateOf("TTS: Tamil Rasa + English Kitten Male · offline") }
     var audioOutputStatus by remember{mutableStateOf("AUDIO OUTPUT: Idle")}
     var neuronUsageSummary by remember{mutableStateOf("Daily budget not loaded")}
-    var liveSessionActive by remember{mutableStateOf(false)}
+    var liveSessionActive by remember{mutableStateOf(LiveSessionRuntime.isActive)}
+    var ownsLiveSession by remember{mutableStateOf(false)}
+    val ownsLiveSessionState by rememberUpdatedState(ownsLiveSession)
+    LaunchedEffect(Unit){LiveSessionRuntime.activeState.collect{liveSessionActive=it}}
     var liveSessionId by remember{mutableIntStateOf(0)}
     val micCapture=remember{MicrophoneCapture()}
     val voiceSessionGate=remember{VoiceSessionGate()}
@@ -320,7 +332,10 @@ class MainActivity:ComponentActivity(){
             ttsWarmStatus="Ready · warm Tamil and English offline voices"
         }
     }
-    DisposableEffect(ttsController,englishTtsController,micCapture,sherpaAsr,audioManager,audioFocusRequest){onDispose{audioManager.abandonAudioFocusRequest(audioFocusRequest);multilingualTts.stopSpeaking();ttsController.release();englishTtsController.release();micCapture.shutdown();sherpaAsr.release()}}
+    DisposableEffect(ttsController,englishTtsController,micCapture,sherpaAsr,audioManager,audioFocusRequest){onDispose{
+        if(LiveSessionRuntime.isActive && ownsLiveSessionState) LiveSessionRuntime.markActivityDisposed()
+        else { audioManager.abandonAudioFocusRequest(audioFocusRequest);multilingualTts.release();micCapture.shutdown();sherpaAsr.release() }
+    }}
     val keyboard=LocalSoftwareKeyboardController.current
     val stopVoiceSession:()->Unit = {
         voiceSessionGate.stop()
@@ -333,6 +348,9 @@ class MainActivity:ComponentActivity(){
         audioInterrupted=false
         interruptedStage=null
         audioManager.abandonAudioFocusRequest(audioFocusRequest)
+        LiveSessionRuntime.deactivate()
+        LiveVoiceForegroundService.stop(context.applicationContext)
+        ownsLiveSession=false
         orbView?.setVoiceAmplitude(0f)
         mode=0
         micStepStatus="MIC: Session stopped"
@@ -340,6 +358,7 @@ class MainActivity:ComponentActivity(){
         brainStepStatus="CLOUD BRAIN: Stopped"
         ttsStepStatus="TTS: Stopped"
         audioOutputStatus="AUDIO OUTPUT: Stopped"
+        backgroundServiceStatus="BACKGROUND LIVE: stopped"
     }
     DisposableEffect(liveSessionActive) {
         val window = (context as? ComponentActivity)?.window
@@ -352,10 +371,14 @@ class MainActivity:ComponentActivity(){
         val observer = LifecycleEventObserver { _, event ->
             if(event==Lifecycle.Event.ON_RESUME){
                 micPermissionGranted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
+                notificationPermissionGranted=Build.VERSION.SDK_INT<33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED
+                if(liveSessionActive && !micPermissionGranted) { if(!LiveSessionRuntime.requestStop()) stopVoiceSession() }
+                else if(liveSessionActive && !notificationPermissionGranted && LiveSessionRuntime.foregroundServiceActive) { if(!LiveSessionRuntime.requestStop()) stopVoiceSession() }
+                else if(liveSessionActive && notificationPermissionGranted && !LiveSessionRuntime.foregroundServiceActive){runCatching{LiveVoiceForegroundService.start(context.applicationContext)}.onSuccess{LiveSessionRuntime.setForegroundServiceActive(true);backgroundServiceStatus="BACKGROUND LIVE: visible STOP notification active"}.onFailure{backgroundServiceStatus="BACKGROUND LIVE unavailable · session will stop when app is backgrounded"}}
                 writeSettingsGranted=android.provider.Settings.System.canWrite(context)
                 accessibilityEnabled=accessibilityServiceEnabled(context)
             }
-            if (event == Lifecycle.Event.ON_STOP && liveSessionActive) stopVoiceSession()
+            if (event == Lifecycle.Event.ON_STOP && liveSessionActive && !LiveSessionRuntime.foregroundServiceActive) { if(!LiveSessionRuntime.requestStop()) stopVoiceSession() }
         }
         owner?.lifecycle?.addObserver(observer)
         onDispose { owner?.lifecycle?.removeObserver(observer) }
@@ -544,13 +567,47 @@ class MainActivity:ComponentActivity(){
             }
         }
     }
+    lateinit var requestNotificationPermissionThenStart: () -> Unit
+    val notificationPermissionLauncher=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+        notificationPermissionGranted=granted || Build.VERSION.SDK_INT<33
+        if(!liveSessionActive){
+            LiveSessionRuntime.setForegroundServiceActive(false)
+            backgroundServiceStatus="BACKGROUND LIVE: stopped"
+        }else{
+            if(notificationPermissionGranted){
+                runCatching{LiveVoiceForegroundService.start(context.applicationContext)}.onSuccess{LiveSessionRuntime.setForegroundServiceActive(true);backgroundServiceStatus="BACKGROUND LIVE: visible STOP notification active"}.onFailure{LiveSessionRuntime.setForegroundServiceActive(false);backgroundServiceStatus="BACKGROUND LIVE unavailable · session will stop when app is backgrounded"}
+            }else{
+                LiveSessionRuntime.setForegroundServiceActive(false)
+                backgroundServiceStatus="BACKGROUND LIVE: notifications denied · session stops when app is backgrounded"
+            }
+            if(ownsLiveSession) startVoiceCapture()
+        }
+    }
+    requestNotificationPermissionThenStart={
+        val needsNotificationPermission=Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED
+        if(!needsNotificationPermission){
+            runCatching{LiveVoiceForegroundService.start(context.applicationContext)}.onSuccess{LiveSessionRuntime.setForegroundServiceActive(true);backgroundServiceStatus="BACKGROUND LIVE: visible STOP notification active"}.onFailure{LiveSessionRuntime.setForegroundServiceActive(false);backgroundServiceStatus="BACKGROUND LIVE unavailable · session will stop when app is backgrounded"}
+            startVoiceCapture()
+        }else if(!notificationPermissionAsked){
+            notificationPermissionAsked=true
+            permissionPrefs.edit().putBoolean("notifications_asked",true).apply()
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }else{
+            LiveSessionRuntime.setForegroundServiceActive(false)
+            backgroundServiceStatus="BACKGROUND LIVE: enable notifications in App info for background use"
+            startVoiceCapture()
+        }
+    }
     val micPermissionLauncher=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
         micPermissionGranted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
-        if(granted&&micPermissionGranted && liveSessionActive) {
+        micPermissionAsked=true
+        permissionPrefs.edit().putBoolean("microphone_asked",true).apply()
+        if(granted&&micPermissionGranted && liveSessionActive && ownsLiveSession) {
             micStepStatus="MIC: Permission granted · starting capture"
-            startVoiceCapture()
+            requestNotificationPermissionThenStart()
         } else {
-            micStepStatus="MIC BLOCKED: Android denied RECORD_AUDIO permission. Open App info → Permissions → Microphone and allow it."
+            if(!LiveSessionRuntime.requestStop()) stopVoiceSession()
+            micStepStatus="MIC BLOCKED: Open App info → Permissions → Microphone to allow access."
         }
     }
     val chatAttachmentPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){selected->
@@ -558,24 +615,6 @@ class MainActivity:ComponentActivity(){
         chatAttachments=(chatAttachments+selected).distinct().take(4)
         if(selected.isNotEmpty())chatAttachmentConsent=false
         chatAttachmentStatus=if(selected.isEmpty())"" else "${chatAttachments.size} file(s) selected locally"
-    }
-    DisposableEffect(tab) {
-        onDispose {
-            if(tab=="LIVE") {
-                voiceSessionGate.stop()
-                liveSessionId += 1
-                liveSessionActive=false
-                micCapture.cancel()
-                cloud.cancelVoiceRequests()
-                multilingualTts.stopSpeaking()
-                activeSpeechText=null
-                audioInterrupted=false
-                interruptedStage=null
-                audioManager.abandonAudioFocusRequest(audioFocusRequest)
-                orbView?.setVoiceAmplitude(0f)
-                mode=0
-            }
-        }
     }
     LaunchedEffect(tab,authenticated){
         if(authenticated && endpoint.isNotBlank()) {
@@ -649,7 +688,7 @@ class MainActivity:ComponentActivity(){
                         OutlinedTextField(value=password,onValueChange={password=it},modifier=Modifier.fillMaxWidth(),label={Text("Password · 10+ characters")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
                         OutlinedTextField(value=name,onValueChange={name=it},modifier=Modifier.fillMaxWidth(),label={Text("Name · invite registration")},singleLine=true)
                         OutlinedTextField(value=invite,onValueChange={invite=it},modifier=Modifier.fillMaxWidth(),label={Text("Invite code · registration only")},singleLine=true)
-                        Text("MIUI / POCO: App info → Battery saver → No restrictions. Allow microphone permission. Live stops when JARVIS is backgrounded.",color=muted,fontSize=9.sp)
+                        Text("Xiaomi / MIUI: Settings → Apps → Manage apps → JARVIS → Autostart ON → Battery saver → No restrictions. Allow notifications. Live continues in background with a visible STOP notification.",color=muted,fontSize=9.sp)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             Button(onClick={
                                 if(!authBusy){
@@ -710,17 +749,23 @@ class MainActivity:ComponentActivity(){
                                 if(!liveSessionActive){
                                     liveSessionId=voiceSessionGate.start()
                                     liveSessionActive=true
-                                    if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) startVoiceCapture()
+                                    ownsLiveSession=true
+                                    LiveSessionRuntime.activate(
+                                        stop={stopVoiceSession()},
+                                        releaseWhenDisposed={multilingualTts.release();micCapture.shutdown();sherpaAsr.release()}
+                                    )
+                                    if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) requestNotificationPermissionThenStart()
+                                    else if(micPermissionAsked) { stopVoiceSession();micStepStatus="MIC BLOCKED: Open App info → Permissions → Microphone to allow access." }
                                     else showMicExplanation=true
                                 }
                             },modifier=Modifier.weight(1f),enabled=!liveSessionActive){Text("START")}
-                            OutlinedButton(onClick=stopVoiceSession,modifier=Modifier.weight(1f),enabled=liveSessionActive){Text("STOP")}
+                            OutlinedButton(onClick={if(!LiveSessionRuntime.requestStop())stopVoiceSession()},modifier=Modifier.weight(1f),enabled=liveSessionActive){Text("STOP")}
                         }
                         if(showMicExplanation) AlertDialog(
                             onDismissRequest={showMicExplanation=false;stopVoiceSession()},
                             title={Text("Microphone permission")},
                             text={Text("JARVIS listens while Live is active, recognizes speech on-device when the local Tamil model is ready, and sends only the recognized transcript to your configured cloud brain. Silence and background noise are ignored. Allow microphone access to continue.")},
-                            confirmButton={TextButton(onClick={showMicExplanation=false;micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)}){Text("CONTINUE")}},
+                            confirmButton={TextButton(onClick={showMicExplanation=false;micPermissionAsked=true;permissionPrefs.edit().putBoolean("microphone_asked",true).apply();micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)}){Text("CONTINUE")}},
                             dismissButton={TextButton(onClick={showMicExplanation=false;stopVoiceSession()}){Text("CANCEL")}}
                         )
                     }
@@ -736,7 +781,7 @@ class MainActivity:ComponentActivity(){
                                 }
                                 Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.Start){
                                     Text("JARVIS",color=green,fontSize=9.sp)
-                                    Text(pair.second,color=Color.White,fontSize=12.sp,modifier=Modifier.fillMaxWidth(.94f).background(panel,RoundedCornerShape(12.dp)).padding(10.dp))
+                                    Text(pair.second,color=Color.White,fontSize=12.sp,modifier=Modifier.fillMaxWidth(.94f).background(panel,RoundedCornerShape(12.dp)).padding(10.dp).testTag("chat-assistant-message"))
                                 }
                             }
                             if(chatSources.isNotEmpty())Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
@@ -1047,7 +1092,10 @@ class MainActivity:ComponentActivity(){
                         Text("Cloud memory is account-scoped. Eligible chat interactions are saved; sensitive prompts are excluded by the Worker. View and delete entries from your cloud account.",color=muted,fontSize=10.sp)
                         OutlinedButton(onClick={tab="MEMORY";if(authenticated){memoryStatus="SYNCING CLOUD MEMORY…";cloud.loadMemory{ok,items->main.post{memoryItems=items;memoryStatus=if(ok)"${items.size} saved interactions · cloud synced" else "Could not load cloud memory."}}}},modifier=Modifier.fillMaxWidth()){Text("MANAGE CLOUD MEMORY")}
                         Text("Notifications",color=cyan,fontSize=14.sp)
-                        SettingToggle("Notifications","Local preference only; notification channel is not yet wired.",notificationsOn){notificationsOn=it;settingsPrefs.edit().putBoolean("notifications",it).apply()}
+                        Text("Notifications: ${if(notificationPermissionGranted)"ALLOWED" else "NOT ALLOWED"} · required for background Live STOP control",color=muted,fontSize=10.sp)
+                        OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,context.packageName))},modifier=Modifier.fillMaxWidth()){Text("OPEN NOTIFICATION SETTINGS")}
+                        Text("Xiaomi / MIUI background guidance",color=cyan,fontSize=13.sp)
+                        Text("For background Live: enable JARVIS Autostart, set Battery saver to No restrictions, and allow notifications. A persistent JARVIS Live notification provides STOP at all times. Opening Settings does not reset the session.",color=muted,fontSize=10.sp)
                         Text("Permissions",color=cyan,fontSize=14.sp)
                         Text("Microphone: ${if(micPermissionGranted)"GRANTED" else "NOT GRANTED"} · Accessibility: ${if(accessibilityEnabled)"ON" else "OFF"} · Modify system settings: ${if(writeSettingsGranted)"GRANTED" else "NOT GRANTED"}",color=muted,fontSize=10.sp)
                         OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+context.packageName)))},modifier=Modifier.fillMaxWidth()){Text("OPEN APP PERMISSIONS")}

@@ -53,4 +53,21 @@ class VoiceSessionGateTest {
         assertTrue(longReply.length > 900)
         assertEquals(longReply, longReply) // TTS entry point now receives the complete response.
     }
+
+    @Test fun midSentencePauseDoesNotEndBeforeThreeSeconds() {
+        val detector = VoiceActivityGate.EndOfSpeechDetector()
+        assertFalse(detector.observe(0.08f, 1_000L))
+        assertFalse(detector.observe(0.0f, 1_100L))
+        assertFalse(detector.observe(0.0f, 3_999L))
+        assertFalse(detector.observe(0.08f, 4_000L)) // resumed speech resets the pause timer
+        assertFalse(detector.observe(0.0f, 4_100L))
+        assertTrue(detector.observe(0.0f, 7_100L))
+    }
+
+    @Test fun silenceAndNoiseNeverStartAnUtterance() {
+        val detector = VoiceActivityGate.EndOfSpeechDetector()
+        repeat(20) { assertFalse(detector.observe(if (it % 2 == 0) 0.0f else 0.02f, it * 1_000L)) }
+        assertFalse(detector.hasSpeech)
+    }
+
 }

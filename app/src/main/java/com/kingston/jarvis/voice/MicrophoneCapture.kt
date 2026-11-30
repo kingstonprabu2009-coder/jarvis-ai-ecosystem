@@ -38,14 +38,13 @@ class MicrophoneCapture {
                 try {
                     recorder.startRecording()
                     check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone capture did not enter RECORDING state" }
-                    var speechDetected = false
-                    var silenceStartedAt = 0L
+                    val detector = VoiceActivityGate.EndOfSpeechDetector()
+                    val preRoll = ArrayDeque<ByteArray>()
                     while (requestId == generation.get()) {
                         val count = recorder.read(buffer, 0, buffer.size)
                         if (requestId != generation.get()) throw CancellationException("Microphone capture stopped")
                         if (count < 0) error("Microphone read failed: AudioRecord error $count")
                         if (count > 0) {
-                            pcm.write(buffer, 0, count)
                             var energy = 0.0
                             var samples = 0
                             var i = 0
@@ -57,14 +56,20 @@ class MicrophoneCapture {
                             }
                             val level = if (samples == 0) 0f else (sqrt(energy / samples) * 3.2).toFloat().coerceIn(0f, 1f)
                             onAmplitude(level)
-                            val current = SystemClock.elapsedRealtime()
-                            if (VoiceActivityGate.isSpeech(level)) {
-                                speechDetected = true
-                                silenceStartedAt = 0L
-                            } else if (speechDetected) {
-                                if (silenceStartedAt == 0L) silenceStartedAt = current
-                                if (current - silenceStartedAt >= 2200L) break
+                            val wasSpeech = detector.hasSpeech
+                            val frame = buffer.copyOf(count)
+                            if (!wasSpeech) {
+                                preRoll.addLast(frame)
+                                while (preRoll.size > 2) preRoll.removeFirst()
                             }
+                            val ended = detector.observe(level, SystemClock.elapsedRealtime())
+                            if (!wasSpeech && detector.hasSpeech) {
+                                // Keep only a short pre-roll; noise before the first real speech is discarded.
+                                while (preRoll.isNotEmpty()) pcm.write(preRoll.removeFirst())
+                            } else if (wasSpeech && VoiceActivityGate.isSpeech(level)) {
+                                pcm.write(frame)
+                            }
+                            if (ended) break
                         }
                     }
                 } finally {
@@ -107,8 +112,7 @@ class MicrophoneCapture {
                 stream = asr.newStream()
                 val shortBuffer = ShortArray(320)
                 var sampleCount = 0L
-                var speechDetected = false
-                var silenceStartedAt = 0L
+                val detector = VoiceActivityGate.EndOfSpeechDetector()
                 var lastPartial = ""
                 val preRoll = ArrayDeque<FloatArray>()
                 recorder.startRecording()
@@ -127,23 +131,22 @@ class MicrophoneCapture {
                         }
                         val level = (sqrt(energy / count) * 3.2).toFloat().coerceIn(0f, 1f)
                         onAmplitude(level)
-                        // Keep only speech plus a short leading buffer. Silence remains local and
-                        // never becomes a cloud request. The stream is reset after each turn.
-                        if (!speechDetected) {
+                        // Keep only speech plus a short leading buffer. Silence/noise remains local.
+                        val wasSpeech = detector.hasSpeech
+                        if (!wasSpeech) {
                             preRoll.addLast(floats)
                             while (preRoll.size > 4) preRoll.removeFirst()
-                            if (VoiceActivityGate.isSpeech(level)) {
-                                speechDetected = true
-                                silenceStartedAt = 0L
-                                // Feed the preceding 80 ms too, avoiding clipped first syllables.
-                                while (preRoll.isNotEmpty()) {
-                                    val frame = preRoll.removeFirst()
-                                    sampleCount += frame.size
-                                    asr.accept(stream, frame, sampleRate)
-                                    asr.decodeReady(stream)
-                                }
+                        }
+                        val ended = detector.observe(level, SystemClock.elapsedRealtime())
+                        if (!wasSpeech && detector.hasSpeech) {
+                            // Feed the preceding 80 ms too, avoiding clipped first syllables.
+                            while (preRoll.isNotEmpty()) {
+                                val frame = preRoll.removeFirst()
+                                sampleCount += frame.size
+                                asr.accept(stream, frame, sampleRate)
+                                asr.decodeReady(stream)
                             }
-                        } else {
+                        } else if (wasSpeech && VoiceActivityGate.isSpeech(level)) {
                             sampleCount += count
                             asr.accept(stream, floats, sampleRate)
                             asr.decodeReady(stream)
@@ -153,20 +156,13 @@ class MicrophoneCapture {
                             lastPartial = partial
                             onPartialTranscript(partial)
                         }
-                        val current = SystemClock.elapsedRealtime()
-                        if (speechDetected && !VoiceActivityGate.isSpeech(level)) {
-                            if (silenceStartedAt == 0L) silenceStartedAt = current
-                            // 2.2 seconds of quiet are required; ordinary thinking pauses are retained.
-                            if (current - silenceStartedAt >= 2200L && partial.isNotBlank()) break
-                        } else if (VoiceActivityGate.isSpeech(level)) {
-                            silenceStartedAt = 0L
-                        }
-                        if (speechDetected && asr.isEndpoint(stream) && partial.isNotBlank() &&
-                            silenceStartedAt != 0L && current - silenceStartedAt >= 2000L) break
+                        // A 3-second pause is tolerated; speech resumes the timer. Silence alone
+                        // never sends a request or ends the Live session.
+                        if (ended && partial.isNotBlank()) break
                     }
                 }
                 if (requestId != generation.get()) throw CancellationException("Microphone capture stopped")
-                if (!speechDetected) {
+                if (!detector.hasSpeech) {
                     // Silence/noise-only input is ignored; keep the same session waiting.
                     callback(Result.failure(IllegalStateException("No speech detected; continue listening")))
                 } else {
