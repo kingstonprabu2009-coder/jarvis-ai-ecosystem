@@ -37,6 +37,7 @@ class TamilSpeechTextTest {
         assertTrue(speech.contains("சாட்ஜிபிடி"))
         assertTrue(speech.contains("கிளவுட்ஃப்ளேர்"))
         assertTrue(speech.contains("போகோ"))
+        assertFalse(speech.contains("POCO"))
         assertFalse(speech.contains("Kingston"))
         assertFalse(speech.contains("ChatGPT"))
     }

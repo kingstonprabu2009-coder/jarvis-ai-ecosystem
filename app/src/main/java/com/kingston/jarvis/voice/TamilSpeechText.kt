@@ -90,8 +90,11 @@ object TamilSpeechText {
         text = text.replace(Regex("\\b[0-9]+\\b")) { numberWords(it.value.toLongOrNull() ?: 0L) }
         text = text.replace(Regex("\\bJARVIS\\b"), "ஜார்விஸ்").replace(Regex("\\bOK\\b"), "ஓகே")
         text = text.replace(Regex("\\b[A-Z]{2,5}\\b")) { token ->
-            val letters = mapOf('A' to "ஏ", 'B' to "பி", 'C' to "சி", 'D' to "டி", 'E' to "ஈ", 'F' to "எஃப்", 'G' to "ஜி", 'H' to "எச்", 'I' to "ஐ", 'J' to "ஜே", 'K' to "கே", 'L' to "எல்", 'M' to "எம்", 'N' to "என்", 'O' to "ஓ", 'P' to "பி", 'Q' to "க்யூ", 'R' to "ஆர்", 'S' to "எஸ்", 'T' to "டி", 'U' to "யூ", 'V' to "வி", 'W' to "டபிள்யூ", 'X' to "எக்ஸ்", 'Y' to "வை", 'Z' to "ஸெட்")
-            token.value.mapNotNull { letters[it] }.joinToString(" ")
+            val key = token.value.lowercase()
+            englishPronunciationOverrides[key] ?: englishWords[key] ?: run {
+                val letters = mapOf('A' to "ஏ", 'B' to "பி", 'C' to "சி", 'D' to "டி", 'E' to "ஈ", 'F' to "எஃப்", 'G' to "ஜி", 'H' to "எச்", 'I' to "ஐ", 'J' to "ஜே", 'K' to "கே", 'L' to "எல்", 'M' to "எம்", 'N' to "என்", 'O' to "ஓ", 'P' to "பி", 'Q' to "க்யூ", 'R' to "ஆர்", 'S' to "எஸ்", 'T' to "டி", 'U' to "யூ", 'V' to "வி", 'W' to "டபிள்யூ", 'X' to "எக்ஸ்", 'Y' to "வை", 'Z' to "ஸெட்")
+                token.value.mapNotNull { letters[it] }.joinToString(" ")
+            }
         }
         text = text.replace(Regex("[^\\p{L}\\p{M}\\s.,!?;:]"), " ")
         text = text.split(Regex("\\s+")).filter { it.isNotBlank() }.joinToString(" ") { token ->

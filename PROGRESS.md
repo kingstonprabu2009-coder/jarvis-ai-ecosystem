@@ -6,6 +6,7 @@ This section supersedes older delivery-order statements below. Current required 
 - Removed the English-only Kitten TTS runtime and language-based voice router. `MultilingualSpeechTts` now normalizes every Tamil, Tanglish and English reply and sends it through the one selected Piper Rasa Male Medium engine.
 - Added reviewed Tamil-script readings for common English terms, acronyms and named products/services; added regression tests for JARVIS and named entities. Visible transcript/subtitle text is not changed. The current English/Tanglish sample corpus fails CI if Latin words remain unnormalized.
 - CI instrumentation now creates 10 Tamil, 10 English and 10 Tanglish WAVs through the same Piper engine. No alternate voice currently passes the Tamil + English same-voice gate, so no alternative is listed. Generated WAVs establish synthesis, not human intelligibility; POCO M3 listening/pronunciation remains `NEEDS-USER-TEST`.
+- Run `46436781861` first failed because pre-existing Orb UI test hooks were not included in the voice commit. Run `46437408934` included the Orb hooks and compiled the Android APKs/tests, but a lexicon test caught uppercase `POCO` being spelled out by the acronym fallback before its reviewed name mapping. Fixed the precedence; the next CI run must verify it.
 - Fixed `final-release-proof` dependencies so free-tier runs can verify the signed APK and local Piper proof even when optional Cloudflare deployment/remote latency jobs are skipped. The remote cloud latency benchmark remains optional and cloud deployment remains off.
 - Commit `13e4850` (Chat history restore + attachment safety tests) has been pushed; its CI result is being checked. Voice correction is in the working tree and awaits its own commit/run.
 
@@ -14,7 +15,8 @@ This section supersedes older delivery-order statements below. Current required 
 - Reduced trailing-silence endpoint from 3,000 ms to 700 ms; pauses shorter than 700 ms reset the timer, preserving natural mid-sentence pauses. sherpa-onnx endpoint rules are aligned to 700 ms. Finalization now appends 100 ms rather than 660 ms of synthetic silence before `inputFinished()`.
 - Added measured fields for STT first partial, capture/end-of-speech, ASR finalization, cloud RTT, Worker model time, Piper first audio and total turn-to-first-audio. Values are shown in the diagnostics UI; they are measurements, not claimed targets.
 - Added a unit test proving a 600 ms pause is tolerated, resumed speech resets the timer, 699 ms does not close the utterance, and 700 ms does. CI/emulator validation is pending.
-- Still UNFINISHED: Worker model response is currently buffered JSON (not token-streamed), so the app cannot yet speak the first sentence while later tokens arrive. A real continuous-turn/interrupt/background-service test and physical microphone latency test are also pending.
+- Added an authenticated Cloudflare Workers AI `stream:true` voice route, SSE delta/done/error events, shared Neuron reservation/settlement, and memory save after successful completion. Android now parses SSE, feeds sentence-boundary chunks to a single Piper speech queue, displays partial words/reply text, and speaks the first complete sentence while later tokens continue. Existing deployed Worker gets a buffered compatibility fallback on 404/405; cloud deploy remains disabled pending authorization. End-to-end streaming is not verified until the updated Worker is deployed and tested.
+- A real continuous-turn/interrupt/background-service test and physical microphone latency test are also pending.
 
 ## Item 3 — ORB CI prerequisite (implementation committed separately; emulator proof pending)
 - The existing emulator smoke test had begun calling orb frame-sample and 1/2/4/8 cluster debug hooks, but the matching `OrbView.kt` implementation was still uncommitted. This caused the first voice CI run to fail at `compileDebugAndroidTestKotlin` with unresolved `resetFrameSamples`, `debugFrameSamples` and `debugClusterCount` references; it was not a voice-source compile failure.
@@ -22,7 +24,7 @@ This section supersedes older delivery-order statements below. Current required 
 - This is a CI/test prerequisite and ORB implementation increment, not proof of the complete requested orb. Full emulator re-test is pending; physical clipping/FPS and POCO M3 performance remain `NEEDS-USER-TEST`.
 
 ## Current truthful status
-- VOICE: implementation prepared, **CI pending**; POCO M3 listening `NEEDS-USER-TEST`.
+- VOICE: single-engine implementation committed; uppercase-name lexicon fix prepared, **CI pending**; POCO M3 listening `NEEDS-USER-TEST`.
 - LIVE: PARTIAL; streaming/latency optimization and continuous-turn proof still needed.
 - ORB: PARTIAL; gestures and orb states have emulator proof, visual clipping/physical FPS need review.
 - EDITING: PARTIAL; advanced effects and POCO M3 render-time proof remain.
