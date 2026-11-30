@@ -1,3 +1,38 @@
+# JARVIS — active continuation checkpoint (30 Nov 2026)
+
+## Current repository state
+- Repo: `kingstonprabu2009-coder/jarvis-ai-ecosystem`, branch `ui-auth-cloud-smoke`.
+- Checked remote before edits; latest HEAD was `4e25fd06339bef71ae501c93ae681982a1b49d12` (`4e25fd0 speed up live voice with prewarm and local fast path`), matching local HEAD. No newer remote commits were present.
+- Previous proven baseline remains run `46350760356` / commit `a7db8a9`; subsequent branch commits include continuous voice/Tamil text changes and release signer setup.
+- Current untracked private/debug directories and `cloud/worker/node_modules` are preserved. Do not stage them or use `git add .`.
+- Release signer required: `2c4916a820317c8612198239970d2fc8a7c20eb80d6cdb4bef3f905bda3575cf`. Never create a new keystore.
+
+## Latest CI checkpoint
+- Run `46371831057`, commit `4e25fd0`: Android build/unit tests and permanent signer check passed; emulator instrumentation passed `OK (6 tests)`; backend tests, Worker typecheck/deployment, and voice-latency probes passed.
+- Overall workflow failed only in `final-release-proof`: the job expected `emulator-proof/piper-rasa-benchmark.txt` at a flattened path. The uploaded emulator artifact actually preserves nested workspace path prefixes, and the WAV/report exist inside `emulator-chat-screenshots/`. This is an artifact-path bug, not a missing TTS test result.
+- Actual emulator artifact contains the Piper benchmark + sample WAV, 30 WAVs (10 Tamil, 10 English, 10 Tanglish), long-reply WAV, CSV report, ASR benchmark, orb screenshots for 5 shapes and 6 states, and frame benchmark. Instrumentation log reports `OK (6 tests)`.
+- Corrected final proof step to locate the unique Piper benchmark with `Path.rglob()` and validate its adjacent WAV. This change is awaiting CI.
+- Release APK was built and signed with the required permanent signer in the successful `android-build` job, but final hash publication and release checkpoint were skipped due the final proof path bug. Do not install until a green final proof and exact APK/signer hashes are published.
+
+## Delivery order and item status
+1. **Part 2 — LIVE (priority 1): PARTIAL / NEEDS MORE PROOF.** Existing implementation has no wake-word gate; continuous LISTENING → THINKING → SPEAKING → LISTENING loop; silence/noise gate; 2.2 s endpoint pause; speech is locally recognized and only transcript goes to cloud; TTS is chunked; STOP invalidates session callbacks; keep-screen-on; backgrounding stops session. Unit tests cover 20 simulated turns, low-noise rejection, recoverable error, long text pass-through and STOP in every stage. Emulator smoke covers START/STOP and background stop. Not yet proven: 20 real continuous live turns with inserted pauses, injected forced STT/network failure, actual STOP during each live stage, audio-focus/call resume, microphone foreground-service notification, and history persistence. Physical mic/hearing remains `NEEDS-USER-TEST`.
+2. **Part 3 — VOICE: PARTIAL.** sherpa-onnx Tamil ASR 20-run emulator benchmark and Piper Rasa 20-run first-audio benchmark passed; 10 Tamil + 10 English + 10 Tanglish speech WAVs and long-reply WAV generated. Tanglish subtitles remain original; separate speech normalization exists. Needs pronunciation review for mixed English terms, abbreviations and number edge cases; no human hearing test.
+3. **Part 4 — DO ANYTHING: UNFINISHED.** Accessibility service and safety gate exist, but broad natural-language action planner, action verification/recovery, volume/brightness/media playback and full settings state not yet implemented or tested. Never control banking/payment/password/OTP screens or expose private content to cloud.
+4. **Part 1 — ORB: PARTIAL.** Emulator generated proof screenshots for 5 shapes and 6 states plus frame timing. Drag/zoom/twist/hold/multi-orb interactions and real voice reactivity are not fully implemented/verified.
+5. **Part 6 — CHAT: PARTIAL.** Authenticated cloud chat, local history and file/video picker foundations exist; encrypted API key management, attachments end-to-end and history UX need completion.
+6. **Part 7 — EDITING: PARTIAL.** Media3 sequence export foundation exists; full multitrack timeline/effects/keyframes/masks/tracking/caption/render benchmark and POCO M3 limits remain unfinished.
+7. **Part 5 — BRAIN: PARTIAL.** Cloud Worker/D1 and model inference verified in earlier run `46244050837`; public licensed sources and RAG foundations exist. Editable memory/tasks, source-cited web answers, offline inference, agent orchestration and image/video guide library need completion.
+8. **Part 8 — CLOUD/EXTRAS: PARTIAL.** Worker and D1 deployed; Neuron budget exists; R2 intentionally disabled; backup, password reset, complete admin/invites, updater, private crash logs, routines, widget and quick tile remain unfinished.
+
+## Next exact steps
+1. Run CI for the final-release-proof artifact path correction; if it fails, inspect only the failing step and fix from evidence.
+2. When final proof is green, record run URL, commit, release artifact name, APK SHA256 and signer SHA256; require signer exact match above. Only then `adb install -r` (never launch the app).
+3. Continue Part 2 LIVE: add testable audio interruption/recovery and history; do not claim physical microphone proof.
+4. Continue Part 3 pronunciation fixes from WAV/report evidence; preserve original Tanglish subtitles and the same Piper voice.
+5. Then Part 4 accessibility action planner, followed by Parts 1, 6, 7, 5 and 8.
+
+---
+
 # JARVIS Progress
 ## Current checkpoint
 - Independent repository: kingstonprabu2009-coder/jarvis-ai-ecosystem (private, main).

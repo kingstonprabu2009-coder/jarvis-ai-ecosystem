@@ -504,10 +504,16 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
-          report = Path('emulator-proof/piper-rasa-benchmark.txt')
-          sample = Path('emulator-proof/piper-rasa-male-sample.wav')
+          # upload-artifact preserves the workspace's common directory prefix when
+          # multiple paths are uploaded. Locate the report by its unique filename
+          # instead of assuming the downloaded archive is flattened.
+          reports = list(Path('emulator-proof').rglob('piper-rasa-benchmark.txt'))
+          if len(reports) != 1:
+              raise SystemExit(f'Expected one Piper benchmark report, found {len(reports)}.')
+          report = reports[0]
+          sample = report.with_name('piper-rasa-male-sample.wav')
           if not report.is_file() or not sample.is_file() or sample.stat().st_size < 10000:
-              raise SystemExit('Piper Rasa sample or benchmark report is missing.')
+              raise SystemExit(f'Piper Rasa sample or benchmark report is missing beside {report}.')
           values = dict(line.split('=', 1) for line in report.read_text().splitlines() if '=' in line)
           print(report.read_text())
           if values.get('p95_under_target') != 'true':
