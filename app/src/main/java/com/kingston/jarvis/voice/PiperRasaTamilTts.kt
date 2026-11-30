@@ -15,21 +15,11 @@ import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import java.io.File
 import java.util.concurrent.Executors
-import kotlin.jvm.functions.Function1
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.sqrt
 
 /** Offline Tamil speech using the CC-BY-4.0 Piper Rasa male voice and sherpa-onnx. */
-/** A named Kotlin Function1 is required by sherpa-onnx JNI, which resolves invoke(FloatArray): Integer by JNI signature.
- * Avoid passing a compiler-generated lambda class directly across this native boundary.
- */
-private class SherpaAudioChunkCallback(
-    private val handler: (FloatArray) -> Int
-) : Function1<FloatArray, Int> {
-    override fun invoke(samples: FloatArray): Int = handler(samples)
-}
-
 class PiperRasaTamilTts(context: Context) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -49,24 +39,13 @@ class PiperRasaTamilTts(context: Context) {
         }
     }
 
-    /** Measures time until sherpa-onnx produces its first audio chunk, without playing audio. */
+    /** Measures time until complete synthesized audio is ready (the bundled JNI callback API is intentionally avoided). */
     fun benchmarkFirstAudioMs(text: String): Long {
         require(text.isNotBlank()) { "No Tamil text to benchmark" }
         val started = System.nanoTime()
-        val tts = ensureEngine()
-        val codepoints = phonemize(text, tts.lang().ifBlank { "ta" })
-        val config = GenerationConfig().apply {
-            phonemeCodepoints = codepoints
-            speed = 1.0f
-            silenceScale = 0.16f
-        }
-        var firstAudioMs = -1L
-        tts.generateWithConfigAndCallback("", config, SherpaAudioChunkCallback { _ ->
-            if (firstAudioMs < 0L) firstAudioMs = (System.nanoTime() - started) / 1_000_000L
-            0 // Stop after the first generated chunk; this is a latency probe, not playback.
-        })
-        check(firstAudioMs >= 0L) { "sherpa-onnx did not emit a first audio chunk" }
-        return firstAudioMs
+        val generated = synthesize(text)
+        check(generated.samples.isNotEmpty()) { "sherpa-onnx produced no audio samples" }
+        return (System.nanoTime() - started) / 1_000_000L
     }
 
     /** Used by CI instrumentation to produce a real WAV from the bundled model. */
@@ -80,14 +59,10 @@ class PiperRasaTamilTts(context: Context) {
 
     private fun streamSpeech(text: String, onAmplitude: (Float) -> Unit): String {
         require(text.isNotBlank()) { "No Tamil text to speak" }
-        val tts = ensureEngine()
-        val codepoints = phonemize(text, tts.lang().ifBlank { "ta" })
-        val config = GenerationConfig().apply {
-            phonemeCodepoints = codepoints
-            speed = 1.0f
-            silenceScale = 0.16f
-        }
-        val sampleRate = tts.sampleRate()
+        val generated = synthesize(text)
+        val samples = generated.samples
+        check(samples.isNotEmpty()) { "Piper Rasa generated no audio samples" }
+        val sampleRate = generated.sampleRate
         val minBuffer = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minBuffer > 0) { "Android audio output is unavailable ($minBuffer)" }
         val track = AudioTrack.Builder()
@@ -99,22 +74,27 @@ class PiperRasaTamilTts(context: Context) {
         audioTrack = track
         track.play()
         try {
-            tts.generateWithConfigAndCallback("", config, SherpaAudioChunkCallback { samples ->
-                if (cancelled.get()) 0 else {
-                    var energy = 0f
-                    for (sample in samples) energy += sample * sample
-                    val level = if (samples.isEmpty()) 0f else (sqrt(energy / samples.size) * 3.2f).coerceIn(0f, 1f)
-                    main.post { if (!cancelled.get()) onAmplitude(level) }
-                    val pcm = ShortArray(samples.size) { i -> (samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
-                    var offset = 0
-                    while (offset < pcm.size && !cancelled.get()) {
-                        val written = track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
-                        if (written <= 0) break
-                        offset += written
-                    }
-                    if (offset == pcm.size && !cancelled.get()) 1 else 0
+            var offset = 0
+            val chunkSize = 2048
+            while (offset < samples.size && !cancelled.get()) {
+                val count = minOf(chunkSize, samples.size - offset)
+                var energy = 0f
+                val pcm = ShortArray(count) { i ->
+                    val sample = samples[offset + i]
+                    energy += sample * sample
+                    (sample.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
                 }
-            })
+                val level = (sqrt(energy / count) * 3.2f).coerceIn(0f, 1f)
+                main.post { if (!cancelled.get()) onAmplitude(level) }
+                var writtenOffset = 0
+                while (writtenOffset < pcm.size && !cancelled.get()) {
+                    val written = track.write(pcm, writtenOffset, pcm.size - writtenOffset, AudioTrack.WRITE_BLOCKING)
+                    if (written <= 0) break
+                    writtenOffset += written
+                }
+                if (writtenOffset != pcm.size) break
+                offset += count
+            }
         } finally {
             runCatching { track.stop() }
             track.release()
