@@ -165,7 +165,7 @@ class JarvisUiSmokeTest {
         val attachDeadline=System.currentTimeMillis()+5000L
         while((candidate==null||!candidate.isAttachedToWindow||candidate.width<=0||candidate.height<=0)&&System.currentTimeMillis()<attachDeadline){Thread.sleep(50);candidate=compose.activity.debugOrbView}
         val orb = requireNotNull(candidate) { "Live orb view was not created or attached" }
-        assertTrue("Live orb view is not attached: ${orb.debugRenderState()}",orb.isAttachedToWindow&&orb.width>0&&orb.height>0)
+        check(orb.isAttachedToWindow&&orb.width>0&&orb.height>0) { "Live orb view is not attached: ${orb.debugRenderState()}" }
         val frameSamples = mutableListOf<Float>()
         fun collectFrames() {
             orb.resetFrameSamples()
