@@ -49,8 +49,8 @@ class SherpaTamilAsr(context: Context) {
                         modelType = "zipformer2",
                     ),
                     endpointConfig = EndpointConfig(
-                        rule1 = EndpointRule(false, 2.2f, 0.0f),
-                        rule2 = EndpointRule(true, 2.2f, 0.0f),
+                        rule1 = EndpointRule(false, 0.7f, 0.0f),
+                        rule2 = EndpointRule(true, 0.7f, 0.0f),
                         rule3 = EndpointRule(false, 0.0f, 20.0f),
                     ),
                     enableEndpoint = true,
@@ -84,7 +84,7 @@ class SherpaTamilAsr(context: Context) {
     fun text(stream: OnlineStream): String = requireNotNull(recognizer).getResult(stream).text
     fun isEndpoint(stream: OnlineStream): Boolean = requireNotNull(recognizer).isEndpoint(stream)
     fun finish(stream: OnlineStream) {
-        stream.acceptWaveform(FloatArray(16000 * 66 / 100), 16000)
+        stream.acceptWaveform(FloatArray(1600), 16000) // 100 ms trailing silence for final phoneme stabilization
         stream.inputFinished()
         decodeReady(stream)
     }

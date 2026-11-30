@@ -72,6 +72,51 @@ class CloudBrainClient(context: Context) {
             callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"),r.optLong("worker_model_time_ms",-1L))
         }catch(e:Exception){if(voiceRequestCurrent(epoch)) callback(false,e.message?:"Cloud error","",null,-1L)} }
     }
+    /** Streams Workers AI text deltas so the first complete sentence can be spoken immediately. */
+    fun askVoiceStream(prompt:String,audioSeconds:Double=0.0,onDelta:(String)->Unit,callback:(Boolean,String,String,JSONObject?,Long)->Unit){
+        val epoch=voiceGeneration
+        voiceExecutor.execute {
+            var connection:HttpURLConnection?=null
+            try {
+                if(!voiceRequestCurrent(epoch)) return@execute
+                val auth=token();if(auth.isBlank())throw IllegalStateException("Sign in to the cloud brain in Settings first.")
+                val conn=URL(endpoint()+"/v1/brain/ask/stream").openConnection() as HttpURLConnection
+                connection=conn
+                synchronized(voiceLock){if(!voiceRequestCurrent(epoch))throw CancellationException("Voice session stopped");activeVoiceConnection=conn}
+                conn.requestMethod="POST";conn.connectTimeout=9000;conn.readTimeout=120000;conn.doOutput=true;conn.useCaches=false
+                conn.setRequestProperty("Accept","text/event-stream");conn.setRequestProperty("Content-Type","application/json; charset=utf-8");conn.setRequestProperty("Authorization","Bearer $auth")
+                val bytes=JSONObject().put("prompt",prompt).put("audio_seconds",audioSeconds.coerceIn(0.0,60.0)).toString().toByteArray(Charsets.UTF_8)
+                conn.setFixedLengthStreamingMode(bytes.size);conn.outputStream.use{it.write(bytes)}
+                val code=conn.responseCode
+                if(code==404||code==405){
+                    val legacy=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt).put("voice_mode",true).put("audio_seconds",audioSeconds.coerceIn(0.0,60.0)),true,epoch,120000)
+                    if(legacy.optString("status")!="ok")throw IllegalStateException(legacy.optString("limit_message").ifBlank{legacy.optString("answer",legacy.optString("error","Cloud request failed"))})
+                    val answer=legacy.optString("answer").trim();if(answer.isBlank())throw IllegalStateException("Cloud returned an empty response.")
+                    if(voiceRequestCurrent(epoch)){onDelta(answer);val route=legacy.optJSONObject("route");callback(true,answer,(route?.optString("model","Cloud model")?:"Cloud model")+" · buffered compatibility route",legacy.optJSONObject("plan"),legacy.optLong("worker_model_time_ms",-1L))}
+                    return@execute
+                }
+                if(code !in 200..299){val error=JSONObject(conn.errorStream?.bufferedReader()?.use{it.readText()}?:"{}");throw IllegalStateException(error.optString("limit_message").ifBlank{error.optString("answer",error.optString("error","Cloud stream failed ($code)"))})}
+                var event="";val data=StringBuilder();var answer="";var model="Cloud model";var workerModelMs=-1L;var completed=false
+                fun dispatch(){
+                    if(data.isEmpty())return
+                    val payload=data.toString().trim();data.setLength(0)
+                    when(event){
+                        "delta"->{val delta=JSONObject(payload).optString("text");if(delta.isNotEmpty()&&voiceRequestCurrent(epoch)){answer+=delta;onDelta(delta)}}
+                        "done"->{val result=JSONObject(payload);answer=result.optString("answer",answer).ifBlank{answer};model=result.optString("model",model);workerModelMs=result.optLong("worker_model_time_ms",-1L);completed=true}
+                        "error"->throw IllegalStateException(JSONObject(payload).optString("message","Cloud stream failed"))
+                    }
+                    event=""
+                }
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use{reader->while(voiceRequestCurrent(epoch)){val line=reader.readLine()?:break;if(line.isEmpty())dispatch() else if(line.startsWith("event:"))event=line.substringAfter(':').trim() else if(line.startsWith("data:")){if(data.isNotEmpty())data.append('\n');data.append(line.substringAfter(':').trimStart())}}}
+                if(data.isNotEmpty())dispatch()
+                if(!voiceRequestCurrent(epoch))return@execute
+                if(!completed||answer.isBlank())throw IllegalStateException("Cloud stream ended before a complete answer arrived.")
+                callback(true,answer,model,null,workerModelMs)
+            }catch(error:Exception){if(voiceRequestCurrent(epoch))callback(false,error.message?:"Cloud streaming failed","",null,-1L)}
+            finally{synchronized(voiceLock){if(activeVoiceConnection===connection)activeVoiceConnection=null};connection?.disconnect()}
+        }
+    }
+
     private fun requestAudio(path:String,audio:ByteArray,epoch:Long):JSONObject{
         if(!voiceRequestCurrent(epoch)) throw CancellationException("Voice session stopped")
         val c=(URL(endpoint()+path).openConnection() as HttpURLConnection)

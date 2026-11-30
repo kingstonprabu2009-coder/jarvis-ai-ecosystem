@@ -29,7 +29,7 @@ class VoiceSessionGate {
 }
 
 object VoiceActivityGate {
-    const val END_OF_SPEECH_SILENCE_MS = 3000L
+    const val END_OF_SPEECH_SILENCE_MS = 700L
 
     /** RMS level is normalized and amplified by the capture path; this rejects quiet room noise. */
     fun isSpeech(level: Float): Boolean = level >= 0.025f

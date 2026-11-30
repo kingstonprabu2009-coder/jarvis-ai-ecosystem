@@ -73,6 +73,7 @@ import com.kingston.jarvis.voice.LiveSessionRuntime
 import com.kingston.jarvis.voice.MultilingualSpeechTts
 import com.kingston.jarvis.voice.SpeechSpeed
 import com.kingston.jarvis.voice.MicrophoneCapture
+import com.kingston.jarvis.voice.TranscriptCapture
 import com.kingston.jarvis.voice.SherpaTamilAsr
 import com.kingston.jarvis.voice.TamilSpeechText
 import com.kingston.jarvis.voice.LocalCommandRouter
@@ -274,6 +275,8 @@ class MainActivity:ComponentActivity(){
     var ttsPrewarmMs by remember{mutableStateOf<Long?>(null)}
     var cloudRoundTripMs by remember{mutableStateOf<Long?>(null)}
     var cloudWorkerMs by remember{mutableStateOf<Long?>(null)}
+    var liveStageTimings by remember{mutableStateOf("not measured")}
+    var liveTurnStartedMs by remember{mutableLongStateOf(0L)}
     var localCommandLatencyMs by remember{mutableStateOf<Long?>(null)}
     var localModelStatus by remember{mutableStateOf(localModel.status())}
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
@@ -396,7 +399,11 @@ class MainActivity:ComponentActivity(){
         voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
         ttsStepStatus="TTS: Piper Rasa single voice · offline"
         multilingualTts.setSpeechSpeed(speechSpeed)
-        multilingualTts.speak(speechText,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{
+        multilingualTts.speak(speechText,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{
+            ttsFirstAudioMs=latency
+            val total=if(liveTurnStartedMs>0L)SystemClock.elapsedRealtime()-liveTurnStartedMs else -1L
+            liveStageTimings=(liveStageTimings+" · TTS first audio ${latency}ms"+(if(total>=0L)" · total-to-audio ${total}ms" else "" )).take(700)
+        }}){status->main.post{
             if(liveSessionActive && liveSessionId==sessionId && !audioInterrupted){
                 activeSpeechText=null
                 ttsStepStatus=status
@@ -420,8 +427,11 @@ class MainActivity:ComponentActivity(){
             }
         }
     }
-    val submitTranscript:(Int,String,Double,String)->Unit = { sessionId, transcript, audioSeconds, detail ->
+    val submitTranscript:(Int,TranscriptCapture,String)->Unit = { sessionId, capture, detail ->
+        val transcript=capture.text
+        val audioSeconds=capture.audioSeconds
         if(liveSessionActive && liveSessionId==sessionId) {
+            liveStageTimings="STT first partial ${capture.firstPartialMs}ms · capture ${capture.captureMs}ms · finalization ${capture.finalizationMs}ms"
             voiceSessionGate.transition(sessionId, VoiceStage.THINKING)
             sttStepStatus="STT OK: $detail"
             val base=if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript.dropLast(1) else liveTranscript
@@ -443,37 +453,84 @@ class MainActivity:ComponentActivity(){
                     mode=3
                     speakLive(sessionId,localAnswer)
                 }else{
-                    brainStepStatus="CLOUD BRAIN: Sending authenticated transcript…"
+                    brainStepStatus="CLOUD BRAIN: Streaming authenticated reply…"
+                    ttsStepStatus="TTS: Waiting for the first complete streamed sentence"
+                    audioOutputStatus="AUDIO OUTPUT: Streaming reply to the selected Piper voice"
                     val cloudStarted=SystemClock.elapsedRealtime()
-                    cloud.askVoice(transcript,audioSeconds){brainOk,answer,model,_,workerModelMs->
+                    var firstModelTokenMs=-1L
+                    val streamedReply=StringBuilder()
+                    val speechStream=multilingualTts.beginStreaming(
+                        onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},
+                        onFirstAudio={latency->main.post{
+                            if(liveSessionActive && liveSessionId==sessionId){
+                                voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                                ttsFirstAudioMs=latency
+                                val total=if(liveTurnStartedMs>0L)SystemClock.elapsedRealtime()-liveTurnStartedMs else -1L
+                                liveStageTimings=(liveStageTimings+" · first streamed sentence audio ${latency}ms"+(if(total>=0L)" · total-to-audio ${total}ms" else "")).take(700)
+                                ttsStepStatus="TTS: Speaking first streamed sentence · Piper Rasa"
+                                mode=3
+                            }
+                        }},
+                        onComplete={main.post{
+                            if(liveSessionActive && liveSessionId==sessionId){
+                                activeSpeechText=null
+                                ttsStepStatus="TTS: Streamed reply spoken completely · Piper Rasa"
+                                audioOutputStatus="AUDIO OUTPUT: Complete"
+                                retryListening(sessionId,350L)
+                            }
+                        }},
+                        onError={failure->main.post{
+                            if(liveSessionActive && liveSessionId==sessionId){
+                                activeSpeechText=null
+                                ttsStepStatus="TTS FAILED: $failure"
+                                audioOutputStatus="AUDIO OUTPUT: Failed"
+                                retryListening(sessionId,900L)
+                            }
+                        }}
+                    )
+                    cloud.askVoiceStream(transcript,audioSeconds,onDelta={delta->
+                        if(firstModelTokenMs<0L){
+                            firstModelTokenMs=SystemClock.elapsedRealtime()-cloudStarted
+                            val firstToken=firstModelTokenMs
+                            main.post{if(liveSessionActive && liveSessionId==sessionId)liveStageTimings=(liveStageTimings+" · first model token ${firstToken}ms").take(700)}
+                        }
+                        speechStream.append(delta)
+                        main.post{
+                            if(liveSessionActive && liveSessionId==sessionId){
+                                streamedReply.append(delta)
+                                activeSpeechText=streamedReply.toString()
+                                val current=if(liveTranscript.lastOrNull()?.first==transcript)liveTranscript.dropLast(1) else liveTranscript
+                                liveTranscript=(current+(transcript to streamedReply.toString())).takeLast(100)
+                            }
+                        }
+                    }){brainOk,answer,model,_,workerModelMs->
                         val roundTrip=SystemClock.elapsedRealtime()-cloudStarted
-                        main.post {
-                            if(liveSessionActive && liveSessionId==sessionId) {
+                        main.post{
+                            if(liveSessionActive && liveSessionId==sessionId){
                                 cloudRoundTripMs=roundTrip
                                 cloudWorkerMs=workerModelMs.takeIf{it>=0L}
-                                if(!brainOk) {
-                                    brainStepStatus="CLOUD BRAIN FAILED: $answer"
-                                    liveTranscript=liveTranscript.dropLast(1)+(transcript to "Cloud error: $answer")
-                                    modelLabel="CLOUD ERROR · no model reply"
-                                    ttsStepStatus="TTS: Not started"
-                                    audioOutputStatus="AUDIO OUTPUT: Not started"
+                                liveStageTimings=(liveStageTimings+" · cloud stream complete ${roundTrip}ms"+(if(workerModelMs>=0L)" · Worker model ${workerModelMs}ms" else " · Worker model unreported")).take(700)
+                                if(!brainOk){
+                                    speechStream.cancel()
+                                    activeSpeechText=null
+                                    brainStepStatus="CLOUD BRAIN STREAM FAILED: $answer"
+                                    val current=if(liveTranscript.lastOrNull()?.first==transcript)liveTranscript.dropLast(1) else liveTranscript
+                                    liveTranscript=(current+(transcript to "Cloud error: $answer")).takeLast(100)
+                                    modelLabel="CLOUD ERROR · no complete model reply"
                                     mode=5
-                                    // A free-tier limit must be spoken explicitly; transient errors recover.
-                                    val limitMessage = answer.contains("daily", true) || answer.contains("limit", true) || answer.contains("Neuron", true)
-                                    if (limitMessage && answer.isNotBlank()) {
-                                        ttsStepStatus="TTS: Speaking usage-limit notice"
-                                        speakLive(sessionId,answer)
-                                    } else retryListening(sessionId, 1400L)
-                                } else {
-                                    voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
-                                    brainStepStatus="CLOUD BRAIN OK: $model · ${roundTrip} ms round trip"
-                                    liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"}+(transcript to answer)).takeLast(100)
+                                    val limitMessage=answer.contains("daily",true)||answer.contains("limit",true)||answer.contains("Neuron",true)
+                                    if(limitMessage&&answer.isNotBlank()){ttsStepStatus="TTS: Speaking usage-limit notice";speakLive(sessionId,answer)}else retryListening(sessionId,1400L)
+                                }else{
+                                    brainStepStatus="CLOUD BRAIN STREAM OK: $model · ${roundTrip} ms"
+                                    val current=if(liveTranscript.lastOrNull()?.first==transcript)liveTranscript.dropLast(1) else liveTranscript
+                                    liveTranscript=(current+(transcript to answer)).takeLast(100)
                                     saveLiveHistory(context,liveTranscript)
-                                    modelLabel="MODEL RESPONSE · $model"
+                                    modelLabel="STREAMING MODEL RESPONSE · $model"
+                                    activeSpeechText=answer
                                     mode=3
-                                    speakLive(sessionId,answer)
+                                    speechStream.finish()
                                 }
-                            }
+                            }else speechStream.cancel()
                         }
                     }
                 }
@@ -483,6 +540,7 @@ class MainActivity:ComponentActivity(){
     startVoiceCapture = capture@{
         val sessionId=liveSessionId
         if(liveSessionActive && voiceSessionGate.isActive(sessionId)) {
+            liveTurnStartedMs=SystemClock.elapsedRealtime()
             val focus=audioManager.requestAudioFocus(audioFocusRequest)
             if(focus!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){
                 audioInterrupted=true
@@ -518,7 +576,7 @@ class MainActivity:ComponentActivity(){
                         if(liveSessionActive && liveSessionId==sessionId) captured.fold(
                             onSuccess={result->
                                 micStepStatus="MIC: Captured ${(result.audioSeconds*10).toInt()/10.0}s · on-device"
-                                submitTranscript(sessionId,result.text,result.audioSeconds,"sherpa-onnx local streaming · 16 kHz")
+                                submitTranscript(sessionId,result,"sherpa-onnx local streaming · 16 kHz")
                             },
                             onFailure={error->
                                 micStepStatus="MIC/ASR FAILED: ${error.message?:error.javaClass.simpleName}"
@@ -541,7 +599,7 @@ class MainActivity:ComponentActivity(){
                                 sttStepStatus="STT: Cloudflare Whisper fallback"
                                 cloud.transcribeAudio(wav){ok,transcript,detail->main.post{
                                     if(liveSessionActive && liveSessionId==sessionId) {
-                                        if(ok) submitTranscript(sessionId,transcript,0.0,detail) else {
+                                        if(ok) submitTranscript(sessionId,TranscriptCapture(transcript,0.0,-1L,0L,0L),detail) else {
                                             sttStepStatus="STT FAILED: $detail"
                                             brainStepStatus="CLOUD BRAIN: Not started"
                                             ttsStepStatus="TTS: Not started"
@@ -991,7 +1049,7 @@ class MainActivity:ComponentActivity(){
                             ttsEngineStatus="Generating selected-voice Tamil + English sample…"
                             multilingualTts.setSpeechSpeed(speechSpeed)
                             multilingualTts.speak("வணக்கம். Hello. Naan JARVIS. Your app is ready.",onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{ttsEngineStatus=status}}
-                        },modifier=Modifier.fillMaxWidth()){Text("TEST SELECTED VOICE · TAMIL")}
+                        },modifier=Modifier.fillMaxWidth()){Text("TEST SELECTED VOICE · TAMIL + ENGLISH")}
                         Text("Voice model: tinisoft · Piper Tamil Rasa Male medium · CC-BY-4.0. One voice handles every language.",color=muted,fontSize=10.sp)
                         Text("English words use a reviewed Tamil-script pronunciation lexicon. Unreviewed names may need a lexicon update; human listening verification is still pending.",color=muted,fontSize=9.sp)
                         Text("Attribution: AI4Bharat Rasa expressive speech dataset; Varadhan et al., INTERSPEECH 2024. Full credit is recorded in SOURCES.md.",color=muted,fontSize=9.sp)
@@ -1101,7 +1159,7 @@ class MainActivity:ComponentActivity(){
                         Text("Diagnostics",color=cyan,fontSize=14.sp)
                         Text("Connection: $connectionStatus\nLocal ASR: $sherpaAsrStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nTTS warm: $ttsWarmStatus\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker model: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nRender: $renderStatus",color=muted,fontSize=9.sp)
                         Text("Live device performance · NEEDS-USER-TEST",color=cyan,fontSize=11.sp)
-                        Text("Orb FPS: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "waiting for live render"}\nPiper first audio: ${ttsFirstAudioMs?.let{"$it ms"}?:"not measured on this device"}\nTTS prewarm: ${ttsPrewarmMs?.let{"$it ms"}?:"not measured"}\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · worker: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command route: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nMetrics are measured on this phone during real rendering and speech playback.",color=muted,fontSize=9.sp)
+                        Text("Orb FPS: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "waiting for live render"}\nPiper first audio: ${ttsFirstAudioMs?.let{"$it ms"}?:"not measured on this device"}\nTTS prewarm: ${ttsPrewarmMs?.let{"$it ms"}?:"not measured"}\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · worker: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command route: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nLIVE stages: $liveStageTimings\nMetrics are measured on this phone during real rendering and speech playback.",color=muted,fontSize=9.sp)
                         Text("Shared daily Neuron budget: $neuronUsageSummary",color=muted,fontSize=9.sp)
                         if(authenticated)OutlinedButton(onClick={neuronUsageSummary="Refreshing…";cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}},modifier=Modifier.fillMaxWidth()){Text("REFRESH NEURON USAGE")}
                         Text("Memory",color=cyan,fontSize=14.sp)

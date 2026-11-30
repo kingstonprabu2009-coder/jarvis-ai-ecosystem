@@ -67,3 +67,13 @@ def test_brain_retrieval_falls_back_to_saved_public_sources():
     assert 'if(!(docs.results||[]).length)' in SOURCE
     assert 'lower(title) LIKE ? OR lower(content) LIKE ?' in SOURCE
     assert 'ORDER BY created_at DESC LIMIT 5' in SOURCE
+
+
+def test_voice_stream_route_uses_workers_ai_sse_and_settles_neuron_budget():
+    assert 'path==="/v1/brain/ask/stream"' in SOURCE
+    assert 'stream:true' in SOURCE
+    assert 'event: "+event' in SOURCE
+    assert 'emit("delta",{text:delta})' in SOURCE
+    assert 'emit("done",{status:"ok"' in SOURCE
+    assert 'releaseSharedDailyNeurons(env,uid,usageDay,reservedNeurons)' in SOURCE
+    assert 'settleSharedDailyNeurons(env,uid,usageDay,reservedNeurons,actualNeurons' in SOURCE

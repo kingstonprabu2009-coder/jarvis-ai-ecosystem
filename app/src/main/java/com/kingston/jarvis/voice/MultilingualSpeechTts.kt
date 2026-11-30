@@ -1,37 +1,80 @@
 package com.kingston.jarvis.voice
 
 import java.io.File
+import java.util.ArrayDeque
 
 /** One selected offline voice for every language; English/Tanglish is normalized before Piper Rasa. */
 class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
+    @Volatile private var activeStreamingSession: StreamingSession? = null
     fun setSpeechSpeed(value: Float) = voice.setSpeechSpeed(value)
+    fun prepare(callback: (Boolean, String) -> Unit) { voice.prepare { ready, _, error -> callback(ready, error) } }
 
-    fun prepare(callback: (Boolean, String) -> Unit) {
-        voice.prepare { ready, _, error -> callback(ready, error) }
-    }
-
-    fun speak(
-        text: String,
-        onAmplitude: (Float) -> Unit = {},
-        onFirstAudio: (Long) -> Unit = {},
-        callback: (String) -> Unit
-    ) {
+    fun speak(text: String, onAmplitude: (Float) -> Unit = {}, onFirstAudio: (Long) -> Unit = {}, callback: (String) -> Unit) {
+        activeStreamingSession?.cancel(); activeStreamingSession = null
         val speechText = TamilSpeechText.forSpeech(text)
-        if (speechText.isBlank()) {
-            callback("No readable speech text.")
-            return
-        }
+        if (speechText.isBlank()) { callback("No readable speech text."); return }
         voice.speakTamil(speechText, onAmplitude, onFirstAudio) { status ->
-            callback(if (status.startsWith("Speaking")) {
-                "Speaking with Piper Rasa Male · one offline voice for Tamil, Tanglish and English."
-            } else status)
+            callback(if (status.startsWith("Speaking")) "Speaking with Piper Rasa Male · one offline voice for Tamil, Tanglish and English." else status)
         }
     }
 
-    fun stopSpeaking() = voice.stopSpeaking()
-    fun release() = voice.release()
+    fun beginStreaming(onAmplitude: (Float) -> Unit = {}, onFirstAudio: (Long) -> Unit = {}, onComplete: () -> Unit, onError: (String) -> Unit): StreamingSession {
+        activeStreamingSession?.cancel()
+        return StreamingSession(onAmplitude, onFirstAudio, onComplete, onError).also { activeStreamingSession = it }
+    }
 
-    /** CI proof uses this same single voice for Tamil, English and mixed-language samples. */
-    fun synthesizeWavBlocking(text: String, output: File): PiperRasaTamilTts.SampleMetrics =
-        voice.synthesizeWavBlocking(TamilSpeechText.forSpeech(text), output)
+    inner class StreamingSession internal constructor(
+        private val onAmplitude: (Float) -> Unit,
+        private val onFirstAudio: (Long) -> Unit,
+        private val onComplete: () -> Unit,
+        private val onError: (String) -> Unit,
+    ) {
+        private val lock = Any()
+        private val sentenceBuffer = SpeechSentenceBuffer()
+        private val queued = ArrayDeque<String>()
+        private var speaking = false
+        private var finished = false
+        private var cancelled = false
+        private var completed = false
+        private var firstAudioReported = false
+
+        fun append(delta: String) {
+            synchronized(lock) { if (cancelled || finished || completed) return; sentenceBuffer.append(delta).forEach(queued::addLast) }
+            pump()
+        }
+        fun finish() {
+            synchronized(lock) { if (cancelled || finished || completed) return; sentenceBuffer.finish().forEach(queued::addLast); finished = true }
+            pump()
+        }
+        fun cancel() {
+            synchronized(lock) { if (cancelled || completed) return; cancelled = true; queued.clear() }
+            if (activeStreamingSession === this) activeStreamingSession = null
+            voice.stopSpeaking()
+        }
+        private fun pump() {
+            var next: String? = null
+            var notifyComplete = false
+            synchronized(lock) {
+                if (cancelled || speaking || completed) return
+                if (queued.isNotEmpty()) { next = queued.removeFirst(); speaking = true }
+                else if (finished) { completed = true; notifyComplete = true }
+            }
+            if (notifyComplete) { if (activeStreamingSession === this) activeStreamingSession = null; onComplete(); return }
+            val sentence = next ?: return
+            val speechText = TamilSpeechText.forSpeech(sentence)
+            if (speechText.isBlank()) { synchronized(lock) { speaking = false }; pump(); return }
+            voice.speakTamil(speechText, onAmplitude, { latency ->
+                val report = synchronized(lock) { if (firstAudioReported || cancelled) false else { firstAudioReported = true; true } }
+                if (report) onFirstAudio(latency)
+            }) { status ->
+                val failed = status.startsWith("Piper Rasa TTS failed", ignoreCase = true)
+                synchronized(lock) { speaking = false; if (failed) cancelled = true }
+                if (failed) { if (activeStreamingSession === this) activeStreamingSession = null; onError(status) } else pump()
+            }
+        }
+    }
+
+    fun stopSpeaking() { activeStreamingSession?.cancel(); activeStreamingSession = null; voice.stopSpeaking() }
+    fun release() { stopSpeaking(); voice.release() }
+    fun synthesizeWavBlocking(text: String, output: File): PiperRasaTamilTts.SampleMetrics = voice.synthesizeWavBlocking(TamilSpeechText.forSpeech(text), output)
 }

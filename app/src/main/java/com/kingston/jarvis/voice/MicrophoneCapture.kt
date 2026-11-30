@@ -13,7 +13,13 @@ import kotlin.math.sqrt
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicLong
 
-data class TranscriptCapture(val text: String, val audioSeconds: Double)
+data class TranscriptCapture(
+    val text: String,
+    val audioSeconds: Double,
+    val firstPartialMs: Long,
+    val captureMs: Long,
+    val finalizationMs: Long,
+)
 
 class MicrophoneCapture {
     private val executor = Executors.newSingleThreadExecutor()
@@ -101,6 +107,8 @@ class MicrophoneCapture {
         executor.execute {
             var recorder: AudioRecord? = null
             var stream: com.k2fsa.sherpa.onnx.OnlineStream? = null
+            var captureStartedMs = 0L
+            var firstPartialMs = -1L
             try {
                 check(asr.isReady) { "Local Tamil ASR is still loading" }
                 val sampleRate = 16000
@@ -117,6 +125,7 @@ class MicrophoneCapture {
                 val preRoll = ArrayDeque<FloatArray>()
                 recorder.startRecording()
                 check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone did not enter recording state" }
+                captureStartedMs = SystemClock.elapsedRealtime()
                 while (requestId == generation.get()) {
                     val count = recorder.read(shortBuffer, 0, shortBuffer.size)
                     if (requestId != generation.get()) throw CancellationException("Microphone capture stopped")
@@ -154,10 +163,11 @@ class MicrophoneCapture {
                         val partial = asr.text(stream).trim()
                         if (partial.isNotBlank() && partial != lastPartial) {
                             lastPartial = partial
+                            if (firstPartialMs < 0L) firstPartialMs = SystemClock.elapsedRealtime() - captureStartedMs
                             onPartialTranscript(partial)
                         }
-                        // A 3-second pause is tolerated; speech resumes the timer. Silence alone
-                        // never sends a request or ends the Live session.
+                        // A short pause ends the utterance; any resumed speech resets the timer.
+                        // Partial words stay visible while the local recognizer continues decoding.
                         if (ended && partial.isNotBlank()) break
                     }
                 }
@@ -166,11 +176,14 @@ class MicrophoneCapture {
                     // Silence/noise-only input is ignored; keep the same session waiting.
                     callback(Result.failure(IllegalStateException("No speech detected; continue listening")))
                 } else {
+                    val captureMs = SystemClock.elapsedRealtime() - captureStartedMs
+                    val finalizeStartedNs = SystemClock.elapsedRealtimeNanos()
                     asr.finish(stream)
+                    val finalizationMs = (SystemClock.elapsedRealtimeNanos() - finalizeStartedNs) / 1_000_000L
                     val finalText = asr.text(stream).trim().ifBlank { lastPartial }
                     check(finalText.isNotBlank()) { "Local Tamil ASR returned an empty transcript" }
                     val audioSeconds = sampleCount.toDouble() / sampleRate
-                    callback(Result.success(TranscriptCapture(finalText, audioSeconds)))
+                    callback(Result.success(TranscriptCapture(finalText, audioSeconds, firstPartialMs, captureMs, finalizationMs)))
                 }
             } catch (error: Exception) {
                 if (requestId == generation.get()) callback(Result.failure(error))
