@@ -51,7 +51,9 @@ object TamilSpeechText {
 
     fun forSpeech(input: String): String {
         var text = input
-            .replace(Regex("\\([^)]*\\)|\\[[^]]*]|\\{[^}]*}"), " ")
+            .replace(Regex("\\([^)]*\\)"), " ")
+            .replace(Regex("\\[[^\\]]*\\]"), " ")
+            .replace(Regex("\\{[^}]*\\}"), " ")
             .replace(Regex("https?://\\S+|www\\.\\S+"), " ")
             .replace(Regex("[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]"), " ")
         text = text.replace(Regex("₹\\s*([0-9][0-9,]*)")) { "${numberWords(it.groupValues[1].replace(",", "").toLongOrNull() ?: 0)} ரூபாய்" }
