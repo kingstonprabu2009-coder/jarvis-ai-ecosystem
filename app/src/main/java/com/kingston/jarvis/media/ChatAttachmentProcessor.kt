@@ -7,10 +7,14 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.Base64
 import com.kingston.jarvis.brain.ChatAttachmentPayload
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 
 /** Processes only files the user explicitly picked and sends compact, transient representations. */
 object ChatAttachmentProcessor {
@@ -19,11 +23,14 @@ object ChatAttachmentProcessor {
     private const val MAX_IMAGE_BYTES=330_000
     private const val MAX_TEXT_CHARS=24_000
 
-    fun displayName(context:Context,uri:Uri):String = runCatching {
+    fun displayName(context:Context,uri:Uri):String = if(uri.scheme=="file")File(uri.path.orEmpty()).name else runCatching {
         context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { c ->
             if(c.moveToFirst())c.getString(0) else null
         }
     }.getOrNull()?.takeIf{it.isNotBlank()}?:uri.lastPathSegment?.substringAfterLast('/')?:"Attachment"
+
+    private fun openInputStream(context:Context,uri:Uri):InputStream? = if(uri.scheme=="file")uri.path?.let(::FileInputStream) else context.contentResolver.openInputStream(uri)
+    private fun openFileDescriptor(context:Context,uri:Uri):ParcelFileDescriptor? = if(uri.scheme=="file")uri.path?.let{ParcelFileDescriptor.open(File(it),ParcelFileDescriptor.MODE_READ_ONLY)} else context.contentResolver.openFileDescriptor(uri,"r")
 
     fun prepare(context:Context,uris:List<Uri>):List<ChatAttachmentPayload>{
         require(uris.size<=MAX_ATTACHMENTS){"Choose at most $MAX_ATTACHMENTS attachments at a time."}
@@ -51,7 +58,7 @@ object ChatAttachmentProcessor {
                     output+=ChatAttachmentPayload(name,"application/pdf",pages)
                 }
                 mime.startsWith("text/")||mime in setOf("application/json","application/xml","application/csv")||isTextExtension(name)-> {
-                    val bytes=context.contentResolver.openInputStream(uri)?.use{input->
+                    val bytes=openInputStream(context,uri)?.use{input->
                         val out=ByteArrayOutputStream();val buffer=ByteArray(4096);var total=0
                         while(true){val count=input.read(buffer);if(count<0)break;total+=count;require(total<=MAX_TEXT_CHARS*4){"$name is too large. Text attachments are limited to $MAX_TEXT_CHARS characters."};out.write(buffer,0,count)}
                         out.toByteArray()
@@ -79,12 +86,12 @@ object ChatAttachmentProcessor {
 
     private fun decodeImage(context:Context,uri:Uri):Bitmap{
         val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
-        context.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,bounds)}?:throw IllegalArgumentException("Could not open image")
+        openInputStream(context,uri)?.use{BitmapFactory.decodeStream(it,null,bounds)}?:throw IllegalArgumentException("Could not open image")
         require(bounds.outWidth>0&&bounds.outHeight>0){"Selected image is invalid."}
         var sample=1
         while(maxOf(bounds.outWidth,bounds.outHeight)/sample>1024)sample*=2
         val options=BitmapFactory.Options().apply{inSampleSize=sample;inPreferredConfig=Bitmap.Config.RGB_565}
-        return context.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,options)}?:throw IllegalArgumentException("Could not decode image")
+        return openInputStream(context,uri)?.use{BitmapFactory.decodeStream(it,null,options)}?:throw IllegalArgumentException("Could not decode image")
     }
 
     private fun encodeImage(context:Context,uri:Uri):String{
@@ -111,7 +118,7 @@ object ChatAttachmentProcessor {
 
     /** Render at most the first three PDF pages as compact images; no PDF is stored or uploaded as a raw file. */
     private fun extractPdfPages(context:Context,uri:Uri):List<String>{
-        val descriptor=context.contentResolver.openFileDescriptor(uri,"r")?:throw IllegalArgumentException("Could not open selected PDF.")
+        val descriptor=openFileDescriptor(context,uri)?:throw IllegalArgumentException("Could not open selected PDF.")
         val renderer=try{PdfRenderer(descriptor)}catch(error:Exception){descriptor.close();throw IllegalArgumentException("This PDF is invalid, encrypted or unsupported.",error)}
         try{
             require(renderer.pageCount>0){"This PDF has no readable pages."}
@@ -132,7 +139,7 @@ object ChatAttachmentProcessor {
     private fun extractVideoFrames(context:Context,uri:Uri):List<String>{
         val retriever=MediaMetadataRetriever()
         try{
-            retriever.setDataSource(context,uri)
+            if(uri.scheme=="file")retriever.setDataSource(uri.path!!) else retriever.setDataSource(context,uri)
             val durationMs=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:0L
             require(durationMs>0L){"Could not read video duration."}
             val positions=listOf(0.12,0.5,0.88).map{(durationMs*it*1000.0).toLong()}

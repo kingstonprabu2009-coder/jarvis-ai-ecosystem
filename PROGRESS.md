@@ -45,6 +45,7 @@ This section supersedes older delivery-order statements below. Current required 
 
 ## Item 7 — CHAT reliability increment (implementation prepared; CI pending)
 - Existing Chat already persists the last 100 local message pairs, has a `+` picker for photos/videos/files, requires explicit consent before selected content is sent, processes media locally (up to three silent video frames), and uses the AES-256-GCM Android Keystore API-key vault. Added PDF support by rendering at most three pages to compact previews; no raw PDF is stored or uploaded. Failed cloud/attachment requests now restore the prompt to the composer so the user can tap SEND to retry. The Chat header links to the encrypted key vault; references are labelled as references, not source choices.
+- The earlier emulator run exposed that the test fixture used `file://` URIs while the processor only opened `content://` streams. Added explicit file-scheme stream and descriptor handling for internal/test files; rerun pending.
 - API provider keys remain local-only and are not connected to provider APIs; no secret is printed or transmitted. PDFs/visual attachments cannot be fully scanned for sensitive text, so the explicit consent warning remains. CI validation pending.
 
 ## Current truthful status
