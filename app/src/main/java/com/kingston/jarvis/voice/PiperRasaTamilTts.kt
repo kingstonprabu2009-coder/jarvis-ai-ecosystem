@@ -27,13 +27,16 @@ class PiperRasaTamilTts(context: Context) {
     private val cancelled = AtomicBoolean(false)
     @Volatile private var engine: OfflineTts? = null
     @Volatile private var audioTrack: AudioTrack? = null
+    @Volatile var lastFirstAudioLatencyMs: Long? = null
+        private set
 
     data class SampleMetrics(val synthesisMs: Long, val durationSeconds: Float, val sampleRate: Int, val sampleCount: Int)
 
-    fun speakTamil(text: String, onAmplitude: (Float) -> Unit = {}, callback: (String) -> Unit) {
+    fun speakTamil(text: String, onAmplitude: (Float) -> Unit = {}, onFirstAudio: (Long) -> Unit = {}, callback: (String) -> Unit) {
         cancelled.set(false)
+        lastFirstAudioLatencyMs = null
         executor.execute {
-            val message = runCatching { streamSpeech(text.take(900), onAmplitude) }
+            val message = runCatching { streamSpeech(text.take(900), onAmplitude, onFirstAudio) }
                 .fold(onSuccess = { it }, onFailure = { "Piper Rasa TTS failed: ${it.message ?: it.javaClass.simpleName}" })
             main.post { onAmplitude(0f); callback(message) }
         }
@@ -58,15 +61,17 @@ class PiperRasaTamilTts(context: Context) {
         return SampleMetrics(elapsed, generated.samples.size.toFloat() / generated.sampleRate, generated.sampleRate, generated.samples.size)
     }
 
-    private fun streamSpeech(text: String, onAmplitude: (Float) -> Unit): String {
+    private fun streamSpeech(text: String, onAmplitude: (Float) -> Unit, onFirstAudio: (Long) -> Unit): String {
         require(text.isNotBlank()) { "No Tamil text to speak" }
         val sentences = splitSentences(text)
         var track: AudioTrack? = null
+        var firstAudioStartedNs = 0L
         try {
             sentences.forEach { sentence ->
                 if (cancelled.get()) return@forEach
                 // Synthesize only the next sentence, then immediately enqueue it for playback.
                 // This avoids waiting for an entire paragraph before the user hears anything.
+                if (firstAudioStartedNs == 0L) firstAudioStartedNs = System.nanoTime()
                 val generated = synthesize(sentence)
                 val samples = generated.samples
                 check(samples.isNotEmpty()) { "Piper Rasa generated no audio samples" }
@@ -98,6 +103,11 @@ class PiperRasaTamilTts(context: Context) {
                     while (writtenOffset < pcm.size && !cancelled.get()) {
                         val written = outputTrack.write(pcm, writtenOffset, pcm.size - writtenOffset, AudioTrack.WRITE_BLOCKING)
                         if (written <= 0) break
+                        if (lastFirstAudioLatencyMs == null) {
+                            val latency = (System.nanoTime() - firstAudioStartedNs) / 1_000_000L
+                            lastFirstAudioLatencyMs = latency
+                            main.post { onFirstAudio(latency) }
+                        }
                         writtenOffset += written
                     }
                     if (writtenOffset != pcm.size) break

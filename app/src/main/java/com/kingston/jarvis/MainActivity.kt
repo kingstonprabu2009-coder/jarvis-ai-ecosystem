@@ -151,6 +151,7 @@ class MainActivity:ComponentActivity(){
     var verifyBusy by remember{mutableStateOf(false)}
     var frameMs by remember{mutableFloatStateOf(0f)}
     var fps by remember{mutableIntStateOf(0)}
+    var ttsFirstAudioMs by remember{mutableStateOf<Long?>(null)}
     var localModelStatus by remember{mutableStateOf(localModel.status())}
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
@@ -206,7 +207,7 @@ class MainActivity:ComponentActivity(){
                         modelLabel="MODEL RESPONSE · $model"
                         mode=3
                         ttsStepStatus="TTS: Piper Rasa Male · synthesizing offline Tamil audio"
-                        ttsController.speakTamil(answer,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)}){status->main.post{
+                        ttsController.speakTamil(answer,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{
                             if(liveSessionActive && liveSessionId==sessionId) {
                                 ttsStepStatus=status
                                 audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa Male · 22.05 kHz" else "AUDIO OUTPUT: $status"
@@ -521,7 +522,7 @@ class MainActivity:ComponentActivity(){
                         Text("Status: $ttsEngineStatus",color=muted,fontSize=10.sp)
                         OutlinedButton(onClick={
                             ttsEngineStatus="Generating offline Tamil voice sample…"
-                            ttsController.speakTamil("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை.",onAmplitude={amp->orbView?.setVoiceAmplitude(amp)}){status->main.post{ttsEngineStatus=status}}
+                            ttsController.speakTamil("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை.",onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{ttsEngineStatus=status}}
                         },modifier=Modifier.fillMaxWidth()){Text("TEST MALE TAMIL VOICE")}
                         Text("Voice model: tinisoft · Piper Tamil Rasa Male medium · CC-BY-4.0",color=muted,fontSize=10.sp)
                         Text("Attribution: AI4Bharat Rasa expressive speech dataset; Varadhan et al., INTERSPEECH 2024. Full credit is recorded in SOURCES.md.",color=muted,fontSize=9.sp)
@@ -551,7 +552,9 @@ class MainActivity:ComponentActivity(){
                         Text("Model",color=cyan,fontSize=14.sp)
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
                         Text("Diagnostics",color=cyan,fontSize=14.sp)
-                        Text("Connection: $connectionStatus\nLocal ASR: $sherpaAsrStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nRender: $renderStatus\nOrb frame rate: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "not measured"}",color=muted,fontSize=9.sp)
+                        Text("Connection: $connectionStatus\nLocal ASR: $sherpaAsrStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nRender: $renderStatus",color=muted,fontSize=9.sp)
+                        Text("Live device performance · NEEDS-USER-TEST",color=cyan,fontSize=11.sp)
+                        Text("Orb FPS: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "waiting for live render"}\nPiper first audio: ${ttsFirstAudioMs?.let{"$it ms"}?:"not measured on this device"}\nMetrics are measured on this phone during real rendering and speech playback.",color=muted,fontSize=9.sp)
                         Text("Shared daily Neuron budget: $neuronUsageSummary",color=muted,fontSize=9.sp)
                         if(authenticated)OutlinedButton(onClick={neuronUsageSummary="Refreshing…";cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}},modifier=Modifier.fillMaxWidth()){Text("REFRESH NEURON USAGE")}
                         Text("Memory",color=cyan,fontSize=14.sp)

@@ -97,8 +97,11 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     private lateinit var wireframe: FloatBuffer
     private var wireVertices=0
     private var sphereVertices=0
-    private val maxParticles=3200
-    private var activeParticles=1600
+    private val maxParticles=5600
+    private var activeParticles=maxParticles
+    private var adaptiveParticleCap=maxParticles
+    private var lowFpsWindows=0
+    private var highFpsWindows=0
     private var angle=0f
     private var lastFrameNs=0L
     private var fpsFrames=0
@@ -280,13 +283,13 @@ private class OrbRenderer : GLSurfaceView.Renderer {
             data[i*4+3]=rand.nextFloat()*6.283185f
         }
         particles=buf(data)
-        rings=(0 until 3).map{idx->
+        rings=(0 until 5).map{idx->
             val q=FloatArray(3*241)
             for(i in 0..240){val t=i/240f*6.283185f;q[i*3]=cos(t);q[i*3+1]=0f;q[i*3+2]=sin(t)}
             buf(q)
         }
         val mesh=ArrayList<Float>()
-        val lat=14;val lon=28
+        val lat=22;val lon=44
         for(y in 0 until lat){
             val p0=Math.PI*y/lat;val p1=Math.PI*(y+1)/lat
             for(x in 0 until lon){
@@ -305,17 +308,17 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         }
         filaments=buf(lines)
         val wire=ArrayList<Float>()
-        for(latIndex in 1..10){
+        for(latIndex in 1..14){
             val p=Math.PI*latIndex/15.0
-            for(i in 0 until 40){
-                val t0=2*Math.PI*i/40.0;val t1=2*Math.PI*(i+1)/40.0
+            for(i in 0 until 64){
+                val t0=2*Math.PI*i/64.0;val t1=2*Math.PI*(i+1)/64.0
                 wire.addAll(point(p,t0).map{it*.88f});wire.addAll(point(p,t1).map{it*.88f})
             }
         }
-        for(lonIndex in 0 until 16){
-            val t=2*Math.PI*lonIndex/16.0
-            for(i in 0 until 20){
-                val p0=Math.PI*i/20.0;val p1=Math.PI*(i+1)/20.0
+        for(lonIndex in 0 until 24){
+            val t=2*Math.PI*lonIndex/24.0
+            for(i in 0 until 32){
+                val p0=Math.PI*i/32.0;val p1=Math.PI*(i+1)/32.0
                 wire.addAll(point(p0,t).map{it*.88f});wire.addAll(point(p1,t).map{it*.88f})
             }
         }
@@ -331,9 +334,25 @@ private class OrbRenderer : GLSurfaceView.Renderer {
             if(now-fpsStartNs>1_000_000_000L){
                 val fps=fpsFrames*1_000_000_000f/(now-fpsStartNs).coerceAtLeast(1L)
                 frameListener?.let{listener->postFrame(listener,ms,fps.toInt())}
-                val fpsCap=if(fps<48f)1200 else if(fps<55f)2200 else maxParticles
-                val qualityCap=if(batterySaver)800 else when(qualityLevel){0->1200;1->2200;else->maxParticles}
-                activeParticles=minOf(fpsCap,qualityCap)
+                // Only adapt the full-quality orb after sustained, measured frame-rate pressure.
+                // Keep the complete mesh, five rings, filaments and other effects intact.
+                if(batterySaver || qualityLevel<2) {
+                    lowFpsWindows=0;highFpsWindows=0;adaptiveParticleCap=maxParticles
+                } else if(fps<42f) {
+                    lowFpsWindows++;highFpsWindows=0
+                    if(lowFpsWindows>=2) {
+                        adaptiveParticleCap=(adaptiveParticleCap-1400).coerceAtLeast(1800)
+                        lowFpsWindows=0
+                    }
+                } else if(fps>56f) {
+                    highFpsWindows++;lowFpsWindows=0
+                    if(highFpsWindows>=3) {
+                        adaptiveParticleCap=(adaptiveParticleCap+1400).coerceAtMost(maxParticles)
+                        highFpsWindows=0
+                    }
+                } else { lowFpsWindows=0;highFpsWindows=0 }
+                val qualityCap=if(batterySaver)1200 else when(qualityLevel){0->1800;1->3200;else->adaptiveParticleCap}
+                activeParticles=minOf(maxParticles,qualityCap)
                 fpsFrames=0;fpsStartNs=now
             }
         }else fpsStartNs=now
@@ -393,14 +412,14 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltX"),tiltX)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltY"),tiltY)
         GLES20.glLineWidth(1.5f)
-        val radii=floatArrayOf(1.05f,1.3f,1.55f)
-        val tilts=floatArrayOf(.18f,.9f,1.72f)
-        val speeds=floatArrayOf(.5f,-.32f,.2f)
+        val radii=floatArrayOf(1.05f,1.2f,1.35f,1.5f,1.65f)
+        val tilts=floatArrayOf(.18f,.66f,1.14f,1.72f,2.2f)
+        val speeds=floatArrayOf(.5f,-.38f,.28f,-.22f,.16f)
         for(i in rings.indices){
             GLES20.glVertexAttribPointer(ra,3,GLES20.GL_FLOAT,false,0,rings[i])
             GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uRadius"),radii[i])
             GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltX"),tilts[i])
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltY"),tilts[(i+1)%3]*.65f)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltY"),tilts[(i+2)%5]*.65f)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uSpeed"),speeds[i])
             GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uPerspective"),.16f)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uAlpha"),.55f+(i%2)*.18f)

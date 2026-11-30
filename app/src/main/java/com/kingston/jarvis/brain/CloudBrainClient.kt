@@ -11,6 +11,9 @@ class CloudBrainClient(context: Context) {
     private val prefs=context.getSharedPreferences("jarvis_cloud_v1",Context.MODE_PRIVATE)
     companion object { const val DEFAULT_ENDPOINT = "https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev" }
     private val executor=Executors.newSingleThreadExecutor()
+    // Keep live voice requests off the general account/settings queue so unrelated work
+    // cannot delay transcription or the next brain reply.
+    private val voiceExecutor=Executors.newSingleThreadExecutor()
     private val voiceLock=Any()
     @Volatile private var voiceGeneration=0L
     @Volatile private var activeVoiceConnection:HttpURLConnection?=null
@@ -44,7 +47,7 @@ class CloudBrainClient(context: Context) {
     }
     fun transcribeAudio(wav:ByteArray,callback:(Boolean,String,String)->Unit){
         val epoch=voiceGeneration
-        executor.execute { try {
+        voiceExecutor.execute { try {
             if(!voiceRequestCurrent(epoch)) return@execute
             if(token().isBlank()) throw IllegalStateException("Cloud session token is missing")
             val result=requestAudio("/v1/voice/stt",wav,epoch)
@@ -55,7 +58,7 @@ class CloudBrainClient(context: Context) {
     }
     fun askVoice(prompt:String,audioSeconds:Double=0.0,callback:(Boolean,String,String,JSONObject?)->Unit){
         val epoch=voiceGeneration
-        executor.execute { try {
+        voiceExecutor.execute { try {
             if(!voiceRequestCurrent(epoch)) return@execute
             if(token().isBlank()) throw IllegalStateException("Sign in to the cloud brain in Settings first.")
             val r=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt).put("voice_mode",true).put("audio_seconds",audioSeconds.coerceIn(0.0,60.0)),true,epoch)

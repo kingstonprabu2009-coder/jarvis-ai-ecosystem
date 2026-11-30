@@ -79,6 +79,9 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("versionCode 2", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("Diagnostics").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Live device performance · NEEDS-USER-TEST").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Orb FPS:", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Piper first audio:", substring = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun test03BackgroundingStopsTheLiveSession() {
