@@ -72,6 +72,7 @@ import com.kingston.jarvis.voice.KittenEnglishTts
 import com.kingston.jarvis.voice.LiveVoiceForegroundService
 import com.kingston.jarvis.voice.LiveSessionRuntime
 import com.kingston.jarvis.voice.MultilingualSpeechTts
+import com.kingston.jarvis.voice.SpeechSpeed
 import com.kingston.jarvis.voice.MicrophoneCapture
 import com.kingston.jarvis.voice.SherpaTamilAsr
 import com.kingston.jarvis.voice.TamilSpeechText
@@ -153,6 +154,8 @@ class MainActivity:ComponentActivity(){
 @Composable private fun JarvisApp(onPickVideo:()->Unit,onPickSfx:()->Unit,selectedVideoUris:List<Uri>,selectedSfxUris:List<Uri>,onExportProject:(VideoEditProject)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit,onTtsCreated:(PiperRasaTamilTts)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
+    val voicePrefs=remember{context.getSharedPreferences("jarvis_voice_prefs_v1",android.content.Context.MODE_PRIVATE)}
+    var speechSpeed by remember{mutableStateOf(SpeechSpeed.clamp(voicePrefs.getFloat("speech_speed",SpeechSpeed.DEFAULT)))}
     var batterySaver by remember{mutableStateOf(settingsPrefs.getBoolean("battery_saver",false))}
     var soundsOn by remember{mutableStateOf(settingsPrefs.getBoolean("sounds",true))}
     var hapticsOn by remember{mutableStateOf(settingsPrefs.getBoolean("haptics",true))}
@@ -394,6 +397,7 @@ class MainActivity:ComponentActivity(){
         if(audioInterrupted){ttsStepStatus="TTS PAUSED · waiting for audio focus";return}
         voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
         ttsStepStatus="TTS: Selecting Tamil or English male voice · offline"
+        multilingualTts.setSpeechSpeed(speechSpeed)
         multilingualTts.speak(speechText,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{
             if(liveSessionActive && liveSessionId==sessionId && !audioInterrupted){
                 activeSpeechText=null
@@ -972,9 +976,22 @@ class MainActivity:ComponentActivity(){
                         Text("DEFAULT · PIPER RASA MALE (MEDIUM)",color=green,fontSize=12.sp)
                         Text("Offline neural TTS · sherpa-onnx 2.0.3 · 22,050 Hz · CPU",color=muted,fontSize=11.sp)
                         Text("Status: $ttsEngineStatus",color=muted,fontSize=10.sp)
+                        Text("Speech speed · ${"%.2f".format(speechSpeed)}×",color=cyan,fontSize=12.sp)
+                        Slider(
+                            value=speechSpeed,
+                            onValueChange={speed->
+                                speechSpeed=SpeechSpeed.clamp(speed)
+                                voicePrefs.edit().putFloat("speech_speed",speechSpeed).apply()
+                                multilingualTts.setSpeechSpeed(speechSpeed)
+                            },
+                            valueRange=SpeechSpeed.MIN..SpeechSpeed.MAX,
+                            modifier=Modifier.fillMaxWidth().testTag("speech-speed-slider")
+                        )
+                        Text("Applies to both offline male voices · saved on this device",color=muted,fontSize=9.sp)
                         Text("Warm engine: ${if(ttsWarmReady) "READY" else "LOADING"} · $ttsWarmStatus",color=muted,fontSize=10.sp)
                         OutlinedButton(onClick={
                             ttsEngineStatus="Generating offline Tamil voice sample…"
+                            ttsController.setSpeechSpeed(speechSpeed)
                             ttsController.speakTamil("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை.",onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{ttsEngineStatus=status}}
                         },modifier=Modifier.fillMaxWidth()){Text("TEST MALE TAMIL VOICE")}
                         Text("Voice model: tinisoft · Piper Tamil Rasa Male medium · CC-BY-4.0",color=muted,fontSize=10.sp)

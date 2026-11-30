@@ -7,6 +7,12 @@ import java.nio.ByteOrder
 
 /** Sequentially routes Tamil/Tanglish and English runs to their licensed offline voices. */
 class MultilingualSpeechTts(private val tamil: PiperRasaTamilTts, private val english: KittenEnglishTts) {
+    fun setSpeechSpeed(value: Float) {
+        val speed = SpeechSpeed.clamp(value)
+        tamil.setSpeechSpeed(speed)
+        english.setSpeechSpeed(speed)
+    }
+
     private val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
     fun prepare(callback: (Boolean, String) -> Unit) {
         var remaining = 2

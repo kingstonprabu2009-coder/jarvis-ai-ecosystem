@@ -25,10 +25,13 @@ class KittenEnglishTts(context: Context) {
     private val synthesisLock = Any()
     @Volatile private var engine: OfflineTts? = null
     @Volatile private var audioTrack: AudioTrack? = null
+    @Volatile private var speechSpeed: Float = SpeechSpeed.DEFAULT
 
     data class SampleMetrics(val synthesisMs: Long, val durationSeconds: Float, val sampleRate: Int, val sampleCount: Int)
 
     fun isReady(): Boolean = engine != null
+
+    fun setSpeechSpeed(value: Float) { speechSpeed = SpeechSpeed.clamp(value) }
 
     fun prepare(callback: (Boolean, Long, String) -> Unit = { _, _, _ -> }) {
         if (engine != null) { main.post { callback(true, 0L, "already prepared") }; return }
@@ -103,7 +106,7 @@ class KittenEnglishTts(context: Context) {
         // and passed as codepoints, otherwise Kitten returns an empty waveform.
         val language = tts.lang().takeIf { it.isNotBlank() } ?: "en-us"
         val phonemeCodepoints = PiperPhonemizerRuntime.phonemize(text, language)
-        val config = GenerationConfig().apply { this.sid = sid; speed = 1.0f; silenceScale = 0.2f; this.phonemeCodepoints = phonemeCodepoints }
+        val config = GenerationConfig().apply { this.sid = sid; speed = speechSpeed; silenceScale = 0.2f; this.phonemeCodepoints = phonemeCodepoints }
         tts.generateWithConfig("", config)
     }
 

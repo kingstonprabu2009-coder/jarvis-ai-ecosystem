@@ -155,6 +155,10 @@ class JarvisUiSmokeTest {
 
     @Test fun test04OrbRendersEveryShapeAndVoiceState() {
         compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
+        compose.onNodeWithText("VOICE").performClick()
+        compose.onNodeWithText("Speech speed", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("speech-speed-slider").assertIsDisplayed()
+        compose.onNodeWithText("LIVE").performClick()
         val orb = requireNotNull(compose.activity.debugOrbView) { "Live orb view was not created" }
         val frameSamples = mutableListOf<Float>()
         val fpsSamples = mutableListOf<Int>()

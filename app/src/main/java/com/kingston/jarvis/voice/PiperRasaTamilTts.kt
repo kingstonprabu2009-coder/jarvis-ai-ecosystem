@@ -25,12 +25,15 @@ class PiperRasaTamilTts(context: Context) {
     private val cancelled = AtomicBoolean(false)
     @Volatile private var engine: OfflineTts? = null
     @Volatile private var audioTrack: AudioTrack? = null
+    @Volatile private var speechSpeed: Float = SpeechSpeed.DEFAULT
     @Volatile var lastFirstAudioLatencyMs: Long? = null
         private set
 
     data class SampleMetrics(val synthesisMs: Long, val durationSeconds: Float, val sampleRate: Int, val sampleCount: Int)
 
     fun isReady(): Boolean = engine != null
+
+    fun setSpeechSpeed(value: Float) { speechSpeed = SpeechSpeed.clamp(value) }
 
     /** Load the local voice engine in the background before the first live reply is needed. */
     fun prepare(callback: (Boolean, Long, String) -> Unit = { _, _, _ -> }) {
@@ -186,7 +189,7 @@ class PiperRasaTamilTts(context: Context) {
         val codepoints = phonemize(text, tts.lang().ifBlank { "ta" })
         val config = GenerationConfig().apply {
             phonemeCodepoints = codepoints
-            speed = 1.0f
+            speed = speechSpeed
             silenceScale = 0.16f
         }
         return tts.generateWithConfig("", config)
