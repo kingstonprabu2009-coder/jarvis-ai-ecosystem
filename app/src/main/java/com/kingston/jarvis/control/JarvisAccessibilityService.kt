@@ -7,12 +7,18 @@ import android.accessibilityservice.GestureDescription
 import android.os.Bundle
 import android.content.Intent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.media.AudioManager
+import android.provider.Settings
 import com.kingston.jarvis.security.SafetyPolicy
 class JarvisAccessibilityService:AccessibilityService(){
+ companion object { @Volatile var active:JarvisAccessibilityService?=null; private set }
  @Volatile private var blockedWindow=false
+ override fun onServiceConnected(){super.onServiceConnected();active=this}
+ override fun onDestroy(){if(active===this)active=null;super.onDestroy()}
  private val heldVolumeKeys=mutableSetOf<Int>()
  override fun onAccessibilityEvent(event:AccessibilityEvent?){val pkg=event?.packageName?.toString()?:return;if(SafetyPolicy.isBlockedPackage(pkg)){blockedWindow=true;return};if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)blockedWindow=false}
  override fun onInterrupt(){blockedWindow=true}
+ fun canControlCurrentWindow():Boolean=isSafeWindow()
  fun safeTap(text:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val node=root.findAccessibilityNodeInfosByText(text).firstOrNull{it.isVisibleToUser&&it.isClickable&&it.isEnabled}?:return false;return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)}
  fun readVisibleText():String{if(!isSafeWindow())return "Blocked: banking/payment or credential screen";val root=rootInActiveWindow?:return "No active screen";val out=StringBuilder();collectText(root,out);return out.toString().take(12000)}
  fun safeScroll(direction:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val action=when(direction.lowercase()){ "forward","down"->AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;"backward","up"->AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;else->return false };return findScrollable(root,action)}
@@ -20,6 +26,10 @@ class JarvisAccessibilityService:AccessibilityService(){
  fun safeSwipe(x1:Float,y1:Float,x2:Float,y2:Float,durationMs:Long=350):Boolean{if(!isSafeWindow())return false;if(listOf(x1,y1,x2,y2).any{it !in 0f..1f})return false;val w=resources.displayMetrics.widthPixels.toFloat();val h=resources.displayMetrics.heightPixels.toFloat();val path=Path().apply{moveTo(x1*w,y1*h);lineTo(x2*w,y2*h)};val stroke=GestureDescription.StrokeDescription(path,0,durationMs.coerceIn(100,1200));return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(),null,null)}
  fun safeBack():Boolean{if(!isSafeWindow())return false;return performGlobalAction(GLOBAL_ACTION_BACK)}
  fun safeHome():Boolean{if(!isSafeWindow())return false;return performGlobalAction(GLOBAL_ACTION_HOME)}
+ fun safeRecents():Boolean{if(!isSafeWindow())return false;return performGlobalAction(GLOBAL_ACTION_RECENTS)}
+ fun safeMove(direction:String):Boolean{if(!isSafeWindow())return false;return when(direction.lowercase()){ "left"->safeSwipe(.72f,.5f,.28f,.5f);"right"->safeSwipe(.28f,.5f,.72f,.5f);"up"->safeSwipe(.5f,.76f,.5f,.24f);"down"->safeSwipe(.5f,.24f,.5f,.76f);else->false}}
+ fun safeAdjustVolume(direction:String):Boolean{if(!isSafeWindow())return false;val audio=getSystemService(AUDIO_SERVICE) as AudioManager;when(direction){"up"->audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_RAISE,0);"down"->audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_LOWER,0);"mute"->audio.setStreamVolume(AudioManager.STREAM_MUSIC,0,0);else->return false};return true}
+ fun safeSetBrightness(percent:Int):Boolean{if(!isSafeWindow()||percent !in 0..100||!Settings.System.canWrite(this))return false;return Settings.System.putInt(contentResolver,Settings.System.SCREEN_BRIGHTNESS,(percent*255)/100)}
  fun safeOpenApp(packageName:String):Boolean{if(!isSafeWindow()||SafetyPolicy.isBlockedPackage(packageName))return false;val launch=packageManager.getLaunchIntentForPackage(packageName)?:return false;launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);return try{startActivity(launch);true}catch(_:Exception){false}}
  private fun isSafeWindow():Boolean{if(blockedWindow)return false;val root=rootInActiveWindow?:return false;if(SafetyPolicy.isBlockedPackage(root.packageName?.toString())||containsPassword(root))return false;return true}
  private fun collectText(n:AccessibilityNodeInfo,out:StringBuilder){if(n.isPassword)return;val value=n.text?.toString()?.trim().orEmpty();if(value.isNotEmpty())out.append(value).append('\n');val desc=n.contentDescription?.toString()?.trim().orEmpty();if(desc.isNotEmpty()&&desc!=value)out.append(desc).append('\n');for(i in 0 until n.childCount)n.getChild(i)?.let{collectText(it,out)}}

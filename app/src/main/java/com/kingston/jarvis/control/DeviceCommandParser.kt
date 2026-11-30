@@ -1,0 +1,73 @@
+package com.kingston.jarvis.control
+
+/** Deterministic, offline parser for common safe device commands. Unknown speech is not an action. */
+enum class DeviceCommandType {
+    STOP, BACK, HOME, RECENTS, SCROLL_UP, SCROLL_DOWN, MOVE_LEFT, MOVE_RIGHT, MOVE_UP, MOVE_DOWN,
+    TAP, READ_SCREEN, VOLUME_UP, VOLUME_DOWN, MUTE, BRIGHTNESS, OPEN_APP,
+    OPEN_AND_PLAY, PLAY_LAST, PAUSE_MEDIA, SEARCH_MUSIC, SEARCH_VIDEO, BLOCKED, CONFIRM_REQUIRED
+}
+
+data class DeviceCommand(val type: DeviceCommandType, val value: String = "")
+
+object DeviceCommandParser {
+    fun parse(input: String): List<DeviceCommand>? {
+        val raw = input.trim()
+        if (raw.isEmpty()) return null
+        if (raw.equals("stop", true) || raw.equals("jarvis stop", true) || raw.equals("jarvis, stop", true)) {
+            return listOf(DeviceCommand(DeviceCommandType.STOP))
+        }
+        val clean = raw.replace(Regex("(?i)^jarvis[, ]+"), "").trim()
+        if (clean.isEmpty()) return null
+        if (com.kingston.jarvis.security.SafetyPolicy.isFinancialIntent(clean)) return listOf(DeviceCommand(DeviceCommandType.BLOCKED))
+        if (com.kingston.jarvis.security.SafetyPolicy.requiresConfirmation(clean)) return listOf(DeviceCommand(DeviceCommandType.CONFIRM_REQUIRED))
+
+        if (clean.equals("open something and play",true) || clean.equals("open something play",true)) return listOf(DeviceCommand(DeviceCommandType.OPEN_AND_PLAY))
+        Regex("(?i)^search and play video(?: for)?\\s+(.+)$").find(clean)?.let { return listOf(DeviceCommand(DeviceCommandType.SEARCH_VIDEO,it.groupValues[1].trim())) }
+        val parts = clean.split(Regex("(?i)\\s*(?:\\band then\\b|\\bthen\\b|\\band\\b|\\bpanni\\b|பிறகு|அப்புறம்|[,;])\\s*"))
+            .map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return null
+        val parsed = parts.map { parseOne(it) ?: return null }
+        return parsed
+    }
+
+    private fun parseOne(input: String): DeviceCommand? {
+        val s = input.lowercase().trim().trimEnd('.', '!', '?')
+        if (s in setOf("stop", "cancel", "niruthu", "நிறுத்து")) return DeviceCommand(DeviceCommandType.STOP)
+        if (s in setOf("back", "go back", "back po", "pinnaadi po", "திரும்பு")) return DeviceCommand(DeviceCommandType.BACK)
+        if (s in setOf("home", "go home", "home ku po", "வீடு")) return DeviceCommand(DeviceCommandType.HOME)
+        if (s in setOf("recents", "recent apps", "show recents", "recent")) return DeviceCommand(DeviceCommandType.RECENTS)
+        if (s in setOf("scroll down", "scroll more", "more down", "innum keezha", "konjam keezha", "கீழே")) return DeviceCommand(DeviceCommandType.SCROLL_DOWN)
+        if (s in setOf("scroll up", "more up", "konjam mela", "மேலே")) return DeviceCommand(DeviceCommandType.SCROLL_UP)
+        if (s in setOf("move left", "swipe left", "left")) return DeviceCommand(DeviceCommandType.MOVE_LEFT)
+        if (s in setOf("move right", "swipe right", "right")) return DeviceCommand(DeviceCommandType.MOVE_RIGHT)
+        if (s in setOf("move up", "swipe up")) return DeviceCommand(DeviceCommandType.MOVE_UP)
+        if (s in setOf("move down", "swipe down")) return DeviceCommand(DeviceCommandType.MOVE_DOWN)
+        if (s in setOf("read screen", "what is on screen", "screen la enna irukku")) return DeviceCommand(DeviceCommandType.READ_SCREEN)
+        if (s in setOf("volume up", "increase volume", "sound up", "saththam athigama")) return DeviceCommand(DeviceCommandType.VOLUME_UP)
+        if (s in setOf("volume down", "decrease volume", "sound down", "saththam kammi")) return DeviceCommand(DeviceCommandType.VOLUME_DOWN)
+        if (s in setOf("mute", "mute volume", "silent")) return DeviceCommand(DeviceCommandType.MUTE)
+        if (s in setOf("stop music", "pause music", "pause", "music pause")) return DeviceCommand(DeviceCommandType.PAUSE_MEDIA)
+        if (s in setOf("play", "play that", "play it", "adha play pannu", "and play", "play last") || Regex("(?i)^(?:indha|andha|this|that).*?(?:song|paattu).*play.*$").matches(s)) return DeviceCommand(DeviceCommandType.PLAY_LAST)
+        if (s in setOf("open something and play", "open something play", "play something", "play music")) return DeviceCommand(DeviceCommandType.OPEN_AND_PLAY)
+        if (s == "tap that" || s == "tap it") return DeviceCommand(DeviceCommandType.TAP, "")
+        Regex("(?i)^tap\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.TAP, it.groupValues[1].trim()) }
+        Regex("(?i)^(?:set )?brightness(?: to)?\\s+([0-9]{1,3})%?$|^brightness\\s+([0-9]{1,3})%?$").find(input)?.let {
+            val value = (it.groupValues[1].ifBlank { it.groupValues[2] }.toIntOrNull() ?: return null).coerceIn(0, 100)
+            return DeviceCommand(DeviceCommandType.BRIGHTNESS, value.toString())
+        }
+        Regex("(?i)^search (?:and play )?(?:a )?video(?: for)?\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
+        Regex("(?i)^play video\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
+        Regex("(?i)^play\\s+(.+)$").find(input)?.let {
+            val query = it.groupValues[1].trim()
+            if (query in setOf("that", "it", "last", "this")) return DeviceCommand(DeviceCommandType.PLAY_LAST)
+            if (query in setOf("music", "something")) return DeviceCommand(DeviceCommandType.OPEN_AND_PLAY)
+            return DeviceCommand(DeviceCommandType.SEARCH_MUSIC, query)
+        }
+        Regex("(?i)^open (?:app )?(.+)$").find(input)?.let {
+            val app = it.groupValues[1].trim().removeSuffix(" app")
+            if (app.isNotBlank() && app !in setOf("something","anything")) return DeviceCommand(DeviceCommandType.OPEN_APP, app)
+        }
+        Regex("(?i)^(.+)\\s+open$").find(input)?.let { return DeviceCommand(DeviceCommandType.OPEN_APP,it.groupValues[1].trim()) }
+        return null
+    }
+}

@@ -1,0 +1,127 @@
+package com.kingston.jarvis.control
+
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.provider.Settings
+import com.kingston.jarvis.security.SafetyPolicy
+
+ data class DeviceActionResult(val message:String,val sensitive:Boolean=false,val stopSession:Boolean=false)
+
+object DeviceActionExecutor {
+    fun execute(context:Context,input:String):DeviceActionResult? {
+        val commands=DeviceCommandParser.parse(input)?:return null
+        if(commands.any{it.type==DeviceCommandType.STOP})return DeviceActionResult("Stopping the Live session.",stopSession=true)
+        val messages=mutableListOf<String>()
+        var sensitive=false
+        commands.forEachIndexed { index,command ->
+            val mediaDelay=if(index>0 && commands[index-1].type==DeviceCommandType.OPEN_APP && command.type==DeviceCommandType.PLAY_LAST)900L else 0L
+            val result=executeOne(context,command,mediaDelay)
+            messages+=result.message
+            sensitive=sensitive||result.sensitive
+            if(result.message.startsWith("Could not")||result.message.startsWith("Blocked")||result.message.startsWith("This action"))return DeviceActionResult(messages.joinToString(" "),sensitive)
+        }
+        return DeviceActionResult(messages.joinToString(" "),sensitive)
+    }
+
+    private fun executeOne(context:Context,command:DeviceCommand,mediaDelay:Long=0L):DeviceActionResult {
+        if(command.type==DeviceCommandType.BLOCKED)return DeviceActionResult("Blocked: banking, payment and financial actions are not available.")
+        if(command.type==DeviceCommandType.CONFIRM_REQUIRED)return DeviceActionResult("This action needs your confirmation. I will not call, send, post, delete, buy or share anything automatically.")
+        val service=JarvisAccessibilityService.active
+        fun accessibilityMissing()=DeviceActionResult("Enable JARVIS Accessibility in Android Settings to control this screen.")
+        return when(command.type){
+            DeviceCommandType.BACK->if(service?.safeBack()==true)DeviceActionResult("Going back.") else accessibilityMissing()
+            DeviceCommandType.HOME->if(service?.safeHome()==true)DeviceActionResult("Going to Home.") else accessibilityMissing()
+            DeviceCommandType.RECENTS->if(service?.safeRecents()==true)DeviceActionResult("Opening recent apps.") else accessibilityMissing()
+            DeviceCommandType.SCROLL_UP->if(service?.safeScroll("up")==true)DeviceActionResult("Scrolling up.") else DeviceActionResult("Could not scroll up on this screen.")
+            DeviceCommandType.SCROLL_DOWN->if(service?.safeScroll("down")==true)DeviceActionResult("Scrolling down.") else DeviceActionResult("Could not scroll down on this screen.")
+            DeviceCommandType.MOVE_LEFT->if(service?.safeMove("left")==true)DeviceActionResult("Moving left.") else DeviceActionResult("Could not move left on this screen.")
+            DeviceCommandType.MOVE_RIGHT->if(service?.safeMove("right")==true)DeviceActionResult("Moving right.") else DeviceActionResult("Could not move right on this screen.")
+            DeviceCommandType.MOVE_UP->if(service?.safeMove("up")==true)DeviceActionResult("Moving up.") else DeviceActionResult("Could not move up on this screen.")
+            DeviceCommandType.MOVE_DOWN->if(service?.safeMove("down")==true)DeviceActionResult("Moving down.") else DeviceActionResult("Could not move down on this screen.")
+            DeviceCommandType.TAP->if(command.value.isBlank())DeviceActionResult("Tell me the visible button or label to tap.") else if(service?.safeTap(command.value)==true)DeviceActionResult("Tapped ${command.value}.") else DeviceActionResult("Could not safely tap ${command.value} on this screen.")
+            DeviceCommandType.READ_SCREEN->{
+                val text=service?.readVisibleText()?:return accessibilityMissing()
+                if(text.startsWith("Blocked:"))DeviceActionResult(text) else DeviceActionResult(text.ifBlank{"No visible text found on this screen."},sensitive=true)
+            }
+            DeviceCommandType.VOLUME_UP,DeviceCommandType.VOLUME_DOWN,DeviceCommandType.MUTE->{
+                val direction=when(command.type){DeviceCommandType.VOLUME_UP->"up";DeviceCommandType.VOLUME_DOWN->"down";else->"mute"}
+                val ok=if(service!=null)service.safeAdjustVolume(direction) else {
+                    val audio=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    when(direction){"up"->audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_RAISE,0);"down"->audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_LOWER,0);else->audio.setStreamVolume(AudioManager.STREAM_MUSIC,0,0)}
+                    true
+                }
+                DeviceActionResult(if(ok)"Volume ${if(direction=="mute")"muted" else direction+"."}" else "Could not change volume.")
+            }
+            DeviceCommandType.BRIGHTNESS->{
+                val value=command.value.toIntOrNull()?:return DeviceActionResult("Brightness value is invalid.")
+                if(!Settings.System.canWrite(context)){
+                    val intent=Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                    DeviceActionResult("Android opened the Modify system settings permission. Allow it, then repeat the brightness command.")
+                }else{
+                    val ok=Settings.System.putInt(context.contentResolver,Settings.System.SCREEN_BRIGHTNESS,(value.coerceIn(0,100)*255)/100)
+                    DeviceActionResult(if(ok)"Brightness set to $value percent." else "Could not set brightness.")
+                }
+            }
+            DeviceCommandType.OPEN_APP->{
+                if(service!=null && !service.canControlCurrentWindow())return DeviceActionResult("Blocked: this screen is protected.")
+                val pkg=resolvePackage(context,command.value)?:return DeviceActionResult("Could not find an installed app named ${command.value}.")
+                if(SafetyPolicy.isBlockedPackage(pkg))return DeviceActionResult("Blocked: banking and payment apps cannot be opened or controlled.")
+                val launch=context.packageManager.getLaunchIntentForPackage(pkg)?:return DeviceActionResult("Could not launch ${command.value}.")
+                return try{context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));DeviceActionResult("Opening ${command.value}.")}catch(_:Exception){DeviceActionResult("Could not open ${command.value}.")}
+            }
+            DeviceCommandType.OPEN_AND_PLAY->{
+                if(service!=null && !service.canControlCurrentWindow())return DeviceActionResult("Blocked: this screen is protected.")
+                val spotify=resolvePackage(context,"spotify")
+                val youtube=resolvePackage(context,"youtube")
+                val pkg=spotify?:youtube?:return DeviceActionResult("Spotify or YouTube is not installed. I cannot choose a media app.")
+                val launch=context.packageManager.getLaunchIntentForPackage(pkg)?:return DeviceActionResult("Could not launch the selected media app.")
+                context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                dispatchMedia(context,KeyEvent.KEYCODE_MEDIA_PLAY,900L)
+                DeviceActionResult("Opened ${if(pkg=="com.spotify.music")"Spotify" else "YouTube"} and sent a play command. Playback depends on an available queue or account.")
+            }
+            DeviceCommandType.PLAY_LAST->{
+                dispatchMedia(context,KeyEvent.KEYCODE_MEDIA_PLAY,mediaDelay)
+                DeviceActionResult("Sent a play command to the active media session. If nothing plays, open your music app and choose a track.")
+            }
+            DeviceCommandType.PAUSE_MEDIA->{
+                dispatchMedia(context,KeyEvent.KEYCODE_MEDIA_PAUSE,0L)
+                DeviceActionResult("Sent a pause command to the active media session.")
+            }
+            DeviceCommandType.SEARCH_MUSIC->openSearch(context,"https://open.spotify.com/search/${Uri.encode(command.value)}","com.spotify.music","Spotify",command.value)
+            DeviceCommandType.SEARCH_VIDEO->openSearch(context,"https://www.youtube.com/results?search_query=${Uri.encode(command.value)}","com.google.android.youtube","YouTube",command.value)
+            DeviceCommandType.STOP->DeviceActionResult("Stopping the Live session.",stopSession=true)
+            DeviceCommandType.BLOCKED,DeviceCommandType.CONFIRM_REQUIRED->error("Handled above")
+        }
+    }
+
+    private fun resolvePackage(context:Context,query:String):String?{
+        val key=query.lowercase().trim()
+        val known=mapOf("spotify" to "com.spotify.music","youtube" to "com.google.android.youtube","chrome" to "com.android.chrome","maps" to "com.google.android.apps.maps","google maps" to "com.google.android.apps.maps","calculator" to "com.google.android.calculator","camera" to "com.android.camera2","settings" to "com.android.settings")
+        known[key]?.let{if(context.packageManager.getLaunchIntentForPackage(it)!=null)return it}
+        return context.packageManager.getInstalledApplications(0).firstOrNull{app->
+            val label=context.packageManager.getApplicationLabel(app).toString().lowercase().trim()
+            label==key || app.packageName.equals(key,true)
+        }?.packageName
+    }
+
+    private fun openSearch(context:Context,url:String,packageName:String,label:String,query:String):DeviceActionResult{
+        if(JarvisAccessibilityService.active?.canControlCurrentWindow()==false)return DeviceActionResult("Blocked: this screen is protected.")
+        val intent=Intent(Intent.ACTION_VIEW,Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if(context.packageManager.getLaunchIntentForPackage(packageName)!=null)intent.setPackage(packageName)
+        return try{context.startActivity(intent);DeviceActionResult("Opened $label search for $query. Choose a result to start playback.")}catch(_:Exception){DeviceActionResult("Could not open $label search.")}
+    }
+
+    private fun dispatchMedia(context:Context,keyCode:Int,delay:Long){
+        Handler(Looper.getMainLooper()).postDelayed({
+            val audio=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,keyCode))
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP,keyCode))
+        },delay)
+    }
+}

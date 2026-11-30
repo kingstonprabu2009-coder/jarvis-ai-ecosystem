@@ -10,7 +10,7 @@ class SafetyPolicyTest {
             "com.google.android.apps.nbu.paisa.user",
             "com.google.android.apps.walletnfcrel",
             "com.sbi.SBIFreedom", "com.icicibank",
-            "com.hdfcbank", "com.axis.mobile"
+            "com.hdfcbank", "com.axis.mobile", "com.idfcfirstbank", "com.pnbindia.mpassbook", "com.aubank"
         ).forEach { assertTrue("must block $it", SafetyPolicy.isBlockedPackage(it)) }
     }
     @Test fun blocksFinancialActions() {
@@ -24,6 +24,9 @@ class SafetyPolicyTest {
     @Test fun identifiesCredentialScreens() {
         assertTrue(SafetyPolicy.isPasswordScreen("android.widget.EditText", "Enter password"))
         assertTrue(SafetyPolicy.isPasswordScreen("com.app.CvvField", ""))
+        assertTrue(SafetyPolicy.isPasswordScreen("android.widget.EditText", "Enter OTP"))
+        assertTrue(SafetyPolicy.isPasswordScreen("android.widget.EditText", "Enter PIN"))
+        assertTrue(SafetyPolicy.isPasswordScreen("android.widget.EditText", "Verification code"))
         assertFalse(SafetyPolicy.isPasswordScreen("android.widget.Button", "Continue"))
     }
 }

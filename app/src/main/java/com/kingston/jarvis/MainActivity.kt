@@ -41,6 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import com.kingston.jarvis.brain.CloudBrainClient
+import com.kingston.jarvis.control.DeviceActionExecutor
 import com.kingston.jarvis.brain.LocalModelManager
 import com.kingston.jarvis.media.VideoEditor
 import com.kingston.jarvis.media.VideoSegment
@@ -83,6 +84,12 @@ private fun loadLiveHistory(context:android.content.Context):List<Pair<String,St
 private fun saveLiveHistory(context:android.content.Context,items:List<Pair<String,String>>){
     val a=JSONArray();items.takeLast(100).forEach{(user,jarvis)->a.put(JSONObject().put("user",user).put("jarvis",jarvis))}
     context.getSharedPreferences("jarvis_live_history_v1",android.content.Context.MODE_PRIVATE).edit().putString("messages",a.toString()).apply()
+}
+
+private fun accessibilityServiceEnabled(context:android.content.Context):Boolean{
+    val enabled=android.provider.Settings.Secure.getString(context.contentResolver,android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+    val component=android.content.ComponentName(context,com.kingston.jarvis.control.JarvisAccessibilityService::class.java).flattenToString()
+    return enabled.split(':').any{it.equals(component,true)}
 }
 
 @Composable private fun SettingToggle(label:String,detail:String,checked:Boolean,onChecked:(Boolean)->Unit){
@@ -145,6 +152,8 @@ class MainActivity:ComponentActivity(){
     var chatBusy by remember{mutableStateOf(false)}
     var liveTranscript by remember{mutableStateOf(loadLiveHistory(context))}
     var micPermissionGranted by remember{mutableStateOf(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)}
+    var accessibilityEnabled by remember{mutableStateOf(accessibilityServiceEnabled(context))}
+    var writeSettingsGranted by remember{mutableStateOf(android.provider.Settings.System.canWrite(context))}
     var showMicExplanation by remember{mutableStateOf(false)}
     var micStepStatus by remember{mutableStateOf(if(micPermissionGranted)"MIC: Permission granted · waiting for capture" else "MIC: Permission not granted")}
     var sttStepStatus by remember{mutableStateOf("STT: On-device sherpa-onnx Tamil streaming")}
@@ -266,6 +275,11 @@ class MainActivity:ComponentActivity(){
     DisposableEffect(context) {
         val owner = context as? LifecycleOwner
         val observer = LifecycleEventObserver { _, event ->
+            if(event==Lifecycle.Event.ON_RESUME){
+                micPermissionGranted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
+                writeSettingsGranted=android.provider.Settings.System.canWrite(context)
+                accessibilityEnabled=accessibilityServiceEnabled(context)
+            }
             if (event == Lifecycle.Event.ON_STOP && liveSessionActive) stopVoiceSession()
         }
         owner?.lifecycle?.addObserver(observer)
@@ -314,46 +328,51 @@ class MainActivity:ComponentActivity(){
             liveTranscript=base+(transcript to "Thinking…")
             mode=2
             val localStarted=SystemClock.elapsedRealtime()
-            val localAnswer=LocalCommandRouter.answer(transcript)
-            if(localAnswer!=null){
-                localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
-                voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
-                brainStepStatus="LOCAL COMMAND: answered offline · no cloud request"
-                liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"}+(transcript to localAnswer)).takeLast(100)
-                saveLiveHistory(context,liveTranscript)
-                modelLabel="LOCAL FAST PATH · no Neurons used"
-                mode=3
-                speakLive(sessionId,TamilSpeechText.forSpeech(localAnswer))
-            } else {
-                brainStepStatus="CLOUD BRAIN: Sending authenticated transcript…"
-                val cloudStarted=SystemClock.elapsedRealtime()
-                cloud.askVoice(transcript,audioSeconds){brainOk,answer,model,_,workerModelMs->
-                    val roundTrip=SystemClock.elapsedRealtime()-cloudStarted
-                    main.post {
-                        if(liveSessionActive && liveSessionId==sessionId) {
-                            cloudRoundTripMs=roundTrip
-                            cloudWorkerMs=workerModelMs.takeIf{it>=0L}
-                            if(!brainOk) {
-                                brainStepStatus="CLOUD BRAIN FAILED: $answer"
-                                liveTranscript=liveTranscript.dropLast(1)+(transcript to "Cloud error: $answer")
-                                modelLabel="CLOUD ERROR · no model reply"
-                                ttsStepStatus="TTS: Not started"
-                                audioOutputStatus="AUDIO OUTPUT: Not started"
-                                mode=5
-                                // A free-tier limit must be spoken explicitly; transient errors recover.
-                                val limitMessage = answer.contains("daily", true) || answer.contains("limit", true) || answer.contains("Neuron", true)
-                                if (limitMessage && answer.isNotBlank()) {
-                                    ttsStepStatus="TTS: Speaking usage-limit notice"
+            val deviceAction=DeviceActionExecutor.execute(context,transcript)
+            if(deviceAction?.stopSession==true){
+                stopVoiceSession()
+            }else{
+                val localAnswer=deviceAction?.message?:LocalCommandRouter.answer(transcript)
+                if(localAnswer!=null){
+                    localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
+                    voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
+                    brainStepStatus=if(deviceAction!=null)"ON-DEVICE CONTROL: handled locally · no screen text sent to cloud" else "LOCAL COMMAND: answered offline · no cloud request"
+                    liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"}+(transcript to localAnswer)).takeLast(100)
+                    if(deviceAction?.sensitive!=true)saveLiveHistory(context,liveTranscript)
+                    modelLabel=if(deviceAction!=null)"ON-DEVICE ACTION · no Neurons used" else "LOCAL FAST PATH · no Neurons used"
+                    mode=3
+                    speakLive(sessionId,TamilSpeechText.forSpeech(localAnswer))
+                }else{
+                    brainStepStatus="CLOUD BRAIN: Sending authenticated transcript…"
+                    val cloudStarted=SystemClock.elapsedRealtime()
+                    cloud.askVoice(transcript,audioSeconds){brainOk,answer,model,_,workerModelMs->
+                        val roundTrip=SystemClock.elapsedRealtime()-cloudStarted
+                        main.post {
+                            if(liveSessionActive && liveSessionId==sessionId) {
+                                cloudRoundTripMs=roundTrip
+                                cloudWorkerMs=workerModelMs.takeIf{it>=0L}
+                                if(!brainOk) {
+                                    brainStepStatus="CLOUD BRAIN FAILED: $answer"
+                                    liveTranscript=liveTranscript.dropLast(1)+(transcript to "Cloud error: $answer")
+                                    modelLabel="CLOUD ERROR · no model reply"
+                                    ttsStepStatus="TTS: Not started"
+                                    audioOutputStatus="AUDIO OUTPUT: Not started"
+                                    mode=5
+                                    // A free-tier limit must be spoken explicitly; transient errors recover.
+                                    val limitMessage = answer.contains("daily", true) || answer.contains("limit", true) || answer.contains("Neuron", true)
+                                    if (limitMessage && answer.isNotBlank()) {
+                                        ttsStepStatus="TTS: Speaking usage-limit notice"
+                                        speakLive(sessionId,TamilSpeechText.forSpeech(answer))
+                                    } else retryListening(sessionId, 1400L)
+                                } else {
+                                    voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
+                                    brainStepStatus="CLOUD BRAIN OK: $model · ${roundTrip} ms round trip"
+                                    liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"}+(transcript to answer)).takeLast(100)
+                                    saveLiveHistory(context,liveTranscript)
+                                    modelLabel="MODEL RESPONSE · $model"
+                                    mode=3
                                     speakLive(sessionId,TamilSpeechText.forSpeech(answer))
-                                } else retryListening(sessionId, 1400L)
-                            } else {
-                                voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
-                                brainStepStatus="CLOUD BRAIN OK: $model · ${roundTrip} ms round trip"
-                                liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"}+(transcript to answer)).takeLast(100)
-                                saveLiveHistory(context,liveTranscript)
-                                modelLabel="MODEL RESPONSE · $model"
-                                mode=3
-                                speakLive(sessionId,TamilSpeechText.forSpeech(answer))
+                                }
                             }
                         }
                     }
@@ -733,8 +752,11 @@ class MainActivity:ComponentActivity(){
                         Text("Notifications",color=cyan,fontSize=14.sp)
                         SettingToggle("Notifications","Local preference only; notification channel is not yet wired.",notificationsOn){notificationsOn=it;settingsPrefs.edit().putBoolean("notifications",it).apply()}
                         Text("Permissions",color=cyan,fontSize=14.sp)
-                        Text("Microphone permission is requested only when voice capture is integrated. Open Android app permissions to review access.",color=muted,fontSize=10.sp)
-                        OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+context.packageName)))},modifier=Modifier.fillMaxWidth()){Text("OPEN ANDROID APP PERMISSIONS")}
+                        Text("Microphone: ${if(micPermissionGranted)"GRANTED" else "NOT GRANTED"} · Accessibility: ${if(accessibilityEnabled)"ON" else "OFF"} · Modify system settings: ${if(writeSettingsGranted)"GRANTED" else "NOT GRANTED"}",color=muted,fontSize=10.sp)
+                        OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+context.packageName)))},modifier=Modifier.fillMaxWidth()){Text("OPEN APP PERMISSIONS")}
+                        OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))},modifier=Modifier.fillMaxWidth()){Text("OPEN ACCESSIBILITY SETTINGS")}
+                        OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,Uri.parse("package:"+context.packageName)))},modifier=Modifier.fillMaxWidth()){Text("ALLOW BRIGHTNESS CONTROL")}
+                        Text("JARVIS never opens banking/payment apps. Password/credential screens are blocked. Calls, messages, posts, deletes, purchases and shares are not executed automatically.",color=muted,fontSize=9.sp)
                         Text("Theme",color=cyan,fontSize=14.sp)
                         SettingChoice("Appearance",themeChoice){themeChoice=if(themeChoice=="Dark")"System" else "Dark";settingsPrefs.edit().putString("theme",themeChoice).apply()}
                         Text("Animation level",color=cyan,fontSize=14.sp)
