@@ -74,6 +74,7 @@ class VideoEditor(private val context:Context){
         val exportStartedAtMs=SystemClock.elapsedRealtime()
         val audioTracks=AudioTrackPlanner.effectiveTracks(project)
         val overlays=mutableListOf<Pair<BitmapOverlay,Bitmap>>()
+        val temporaryFiles=mutableListOf<File>()
         try{
             val width=if(project.aspectRatio=="16:9")1920 else 1080
             val height=if(project.aspectRatio=="16:9")1080 else 1920
@@ -143,7 +144,17 @@ class VideoEditor(private val context:Context){
                     EditedMediaItem.Builder(media).setFrameRate(30).setRemoveAudio(removeSourceAudio).setEffects(Effects(audioProcessors,effects)).build()
                 }
                 val sequenceBuilder=EditedMediaItemSequence.Builder()
-                if(track.offsetMs>0L)sequenceBuilder.addGap(track.offsetMs.coerceAtMost(60_000L)*1000L)
+                val trackOffsetMs=track.offsetMs.coerceIn(0L,60_000L)
+                if(trackOffsetMs>0L){
+                    // Media3 1.5.1 only supports sequence gaps for audio. A transparent image
+                    // preserves a real video input while delaying the overlay without blacking
+                    // out the main sequence.
+                    val transparentFrame=createTransparentFrameFile(width,height)
+                    temporaryFiles+=transparentFrame
+                    val blankMedia=MediaItem.Builder().setUri(Uri.fromFile(transparentFrame)).setImageDurationMs(trackOffsetMs).build()
+                    val blankItem=EditedMediaItem.Builder(blankMedia).setDurationUs(trackOffsetMs*1000L).setFrameRate(30).setRemoveAudio(true).build()
+                    sequenceBuilder.addItem(blankItem)
+                }
                 sequenceBuilder.addItems(videoItems)
                 sequences+=sequenceBuilder.build()
             }
@@ -163,17 +174,27 @@ class VideoEditor(private val context:Context){
             val transformer=Transformer.Builder(context).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC).addListener(object:Transformer.Listener{
                 override fun onCompleted(composition:Composition,exportResult:ExportResult){
                     releaseOverlays(overlays)
+                    temporaryFiles.forEach{runCatching{it.delete()}}
                     val published=publishToMediaStore(output)
                     val renderMs=SystemClock.elapsedRealtime()-exportStartedAtMs
                     onProgress(if(published!=null)"1080p export saved to Movies/JARVIS · ${output.length()} bytes · ${videoTracks.size} video tracks · render ${renderMs} ms" else "1080p export saved in app exports · ${output.length()} bytes · ${videoTracks.size} video tracks · render ${renderMs} ms")
                     onFinished(Result.success(VideoExportResult(output,published)))
                 }
-                override fun onError(composition:Composition,exportResult:ExportResult,exportException:ExportException){releaseOverlays(overlays);val renderMs=SystemClock.elapsedRealtime()-exportStartedAtMs;onProgress("Export failed: ${exportException.errorCodeName} · elapsed ${renderMs} ms");onFinished(Result.failure(exportException))}
+                override fun onError(composition:Composition,exportResult:ExportResult,exportException:ExportException){releaseOverlays(overlays);temporaryFiles.forEach{runCatching{it.delete()}};val renderMs=SystemClock.elapsedRealtime()-exportStartedAtMs;onProgress("Export failed: ${exportException.errorCodeName} · elapsed ${renderMs} ms");onFinished(Result.failure(exportException))}
             }).build()
             val clipCount=videoTracks.sumOf{it.segments.size}
             onProgress("Rendering $clipCount clips across ${videoTracks.size} composited video tracks · ${audioTracks.size} parallel SFX tracks · $width×$height · H.264/AAC · MediaCodec…")
             transformer.start(composition,output.absolutePath)
-        }catch(e:Exception){releaseOverlays(overlays);onFinished(Result.failure(e))}
+        }catch(e:Exception){releaseOverlays(overlays);temporaryFiles.forEach{runCatching{it.delete()}};onFinished(Result.failure(e))}
+    }
+
+    private fun createTransparentFrameFile(width:Int,height:Int):File{
+        val file=File.createTempFile("jarvis-overlay-gap-",".png",context.cacheDir)
+        val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+        try{
+            file.outputStream().use{stream->check(bitmap.compress(Bitmap.CompressFormat.PNG,100,stream)){"Could not write transparent overlay timing frame"}}
+        }catch(error:Exception){file.delete();throw error}finally{bitmap.recycle()}
+        return file
     }
 
     private fun clipDurationMs(segment:VideoSegment):Long{
