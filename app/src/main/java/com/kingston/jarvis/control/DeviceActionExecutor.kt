@@ -30,7 +30,7 @@ object DeviceActionExecutor {
             DeviceActionGateDecision.CONFIRM_REQUIRED -> return DeviceActionResult("This action needs your confirmation. I will not call, send, post, delete, buy or share anything automatically.")
             DeviceActionGateDecision.ALLOW -> Unit
         }
-        val screenActions=setOf(DeviceCommandType.BACK,DeviceCommandType.HOME,DeviceCommandType.RECENTS,DeviceCommandType.SCROLL_UP,DeviceCommandType.SCROLL_DOWN,DeviceCommandType.MOVE_LEFT,DeviceCommandType.MOVE_RIGHT,DeviceCommandType.MOVE_UP,DeviceCommandType.MOVE_DOWN,DeviceCommandType.TAP,DeviceCommandType.READ_SCREEN,DeviceCommandType.OPEN_APP,DeviceCommandType.OPEN_AND_PLAY,DeviceCommandType.PLAY_LAST,DeviceCommandType.PAUSE_MEDIA,DeviceCommandType.SEARCH_MUSIC,DeviceCommandType.SEARCH_VIDEO)
+        val screenActions=setOf(DeviceCommandType.BACK,DeviceCommandType.HOME,DeviceCommandType.RECENTS,DeviceCommandType.SCROLL_UP,DeviceCommandType.SCROLL_DOWN,DeviceCommandType.MOVE_LEFT,DeviceCommandType.MOVE_RIGHT,DeviceCommandType.MOVE_UP,DeviceCommandType.MOVE_DOWN,DeviceCommandType.TAP,DeviceCommandType.READ_SCREEN,DeviceCommandType.OPEN_APP,DeviceCommandType.OPEN_AND_PLAY,DeviceCommandType.PLAY_LAST,DeviceCommandType.PAUSE_MEDIA,DeviceCommandType.SEARCH_WEB,DeviceCommandType.SEARCH_MUSIC,DeviceCommandType.SEARCH_VIDEO)
         if(commands.any{it.type in screenActions}&&JarvisAccessibilityService.active==null)return DeviceActionResult("Enable JARVIS Accessibility in Android Settings to verify the active screen before controlling it.")
         val messages=mutableListOf<String>()
         var sensitive=false
@@ -112,6 +112,7 @@ object DeviceActionExecutor {
                 dispatchMedia(context,KeyEvent.KEYCODE_MEDIA_PAUSE,0L)
                 DeviceActionResult("Sent a pause command to the active media session.")
             }
+            DeviceCommandType.SEARCH_WEB->openSearch(context,"https://www.google.com/search?q=${Uri.encode(command.value)}",null,"Web",command.value)
             DeviceCommandType.SEARCH_MUSIC->openSearch(context,"https://open.spotify.com/search/${Uri.encode(command.value)}","com.spotify.music","Spotify",command.value)
             DeviceCommandType.SEARCH_VIDEO->openSearch(context,"https://www.youtube.com/results?search_query=${Uri.encode(command.value)}","com.google.android.youtube","YouTube",command.value)
             DeviceCommandType.STOP->DeviceActionResult("Stopping the Live session.",stopSession=true)
@@ -129,10 +130,10 @@ object DeviceActionExecutor {
         }?.packageName
     }
 
-    private fun openSearch(context:Context,url:String,packageName:String,label:String,query:String):DeviceActionResult{
+    private fun openSearch(context:Context,url:String,packageName:String?,label:String,query:String):DeviceActionResult{
         if(JarvisAccessibilityService.active?.canControlCurrentWindow()==false)return DeviceActionResult("Blocked: this screen is protected.")
         val intent=Intent(Intent.ACTION_VIEW,Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if(context.packageManager.getLaunchIntentForPackage(packageName)!=null)intent.setPackage(packageName)
+        if(packageName!=null && context.packageManager.getLaunchIntentForPackage(packageName)!=null)intent.setPackage(packageName)
         return try{context.startActivity(intent);DeviceActionResult("Opened $label search for $query. Choose a result to start playback.")}catch(_:Exception){DeviceActionResult("Could not open $label search.")}
     }
 

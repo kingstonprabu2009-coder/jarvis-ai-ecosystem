@@ -4,7 +4,7 @@ package com.kingston.jarvis.control
 enum class DeviceCommandType {
     STOP, BACK, HOME, RECENTS, SCROLL_UP, SCROLL_DOWN, MOVE_LEFT, MOVE_RIGHT, MOVE_UP, MOVE_DOWN,
     TAP, READ_SCREEN, VOLUME_UP, VOLUME_DOWN, MUTE, BRIGHTNESS, OPEN_APP,
-    OPEN_AND_PLAY, PLAY_LAST, PAUSE_MEDIA, SEARCH_MUSIC, SEARCH_VIDEO, BLOCKED, CONFIRM_REQUIRED
+    OPEN_AND_PLAY, PLAY_LAST, PAUSE_MEDIA, SEARCH_WEB, SEARCH_MUSIC, SEARCH_VIDEO, BLOCKED, CONFIRM_REQUIRED
 }
 
 data class DeviceCommand(val type: DeviceCommandType, val value: String = "")
@@ -23,6 +23,7 @@ object DeviceCommandParser {
 
         if (clean.equals("open something and play",true) || clean.equals("open something play",true)) return listOf(DeviceCommand(DeviceCommandType.OPEN_AND_PLAY))
         Regex("(?i)^search and play video(?: for)?\\s+(.+)$").find(clean)?.let { return listOf(DeviceCommand(DeviceCommandType.SEARCH_VIDEO,it.groupValues[1].trim())) }
+        Regex("(?i)^(?:search(?: the)? web for|search for|google)\\s+(.+)$").find(clean)?.let { return listOf(DeviceCommand(DeviceCommandType.SEARCH_WEB,it.groupValues[1].trim())) }
         val parts = splitCommands(clean)
         if (parts.isEmpty()) return null
         val parsed = parts.map { parseOne(it) ?: return null }

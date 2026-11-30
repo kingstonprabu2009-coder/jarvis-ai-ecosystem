@@ -18,6 +18,8 @@ class DeviceCommandParserTest {
         assertEquals(DeviceCommandType.OPEN_APP, DeviceCommandParser.parse("Spotify open")?.first()?.type)
         assertEquals(DeviceCommandType.SEARCH_MUSIC, DeviceCommandParser.parse("play a song name")?.single()?.type)
         assertEquals(DeviceCommandType.SEARCH_VIDEO, DeviceCommandParser.parse("search video for Tamil cooking")?.single()?.type)
+        assertEquals(DeviceCommandType.SEARCH_WEB, DeviceCommandParser.parse("search the web for Kotlin coroutines")?.single()?.type)
+        assertEquals("Tamil Nadu weather", DeviceCommandParser.parse("google Tamil Nadu weather")?.single()?.value)
         assertEquals(DeviceCommandType.OPEN_AND_PLAY, DeviceCommandParser.parse("open something and play")?.single()?.type)
         val chain = DeviceCommandParser.parse("Spotify open panni indha song play pannu")
         assertEquals(listOf(DeviceCommandType.OPEN_APP, DeviceCommandType.PLAY_LAST), chain?.map { it.type })
