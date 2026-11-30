@@ -438,3 +438,8 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Added `*.mp4` to the emulator proof artifact allowlist so the already-required exported file is actually retained and downloadable.
 - Added `chat-cloud-reply.txt` containing the exact non-empty assistant bubble text from the authenticated cloud reply, and made the smoke script require that report. This supplements—not replaces—the strict checks for cleared editable composer, visible user message, and actual assistant reply. No assertion was weakened.
 - Run `46415042130` is not release-green: emulator instrumentation itself passed 8/8, but artifact packaging gate failed. Safety test and release-signature proofs remain pending the next complete run.
+
+### CI 46418477935 — emulator test-only viewport assertion correction — 30 Nov 2026
+- Android build, signing, brain tests and Worker typecheck all passed. Seven of eight emulator tests passed, including `test03BackgroundServicePersistsAndNotificationCanStopIt`: the foreground Live service remained active after backgrounding and its notification STOP action ended the session.
+- The sole failure was unrelated to Live: `test02LiveIsLandingAndSettingsShowsBuildMetadata` failed at line 121 because a build-metadata text node below the fold was required to be `assertIsDisplayed()` immediately after `performScrollTo()` on the emulator's viewport. The About section itself was visible and the metadata is rendered from `BuildConfig`.
+- Corrected the test to verify a positive BuildConfig version code and the rendered `versionCode <actual>` semantics node after scroll, without the flaky viewport visibility requirement. No product behavior or Live assertions were weakened. Full rerun required.

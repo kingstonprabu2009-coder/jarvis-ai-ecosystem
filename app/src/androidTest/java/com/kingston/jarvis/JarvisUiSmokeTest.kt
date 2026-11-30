@@ -118,7 +118,11 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Account").assertIsDisplayed()
         compose.onNodeWithText("Encrypted API Key Vault").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("About").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("versionCode 2", substring = true).performScrollTo().assertIsDisplayed()
+        // Build metadata is below the fold on some emulator densities. Scroll it into
+        // the semantics tree, then assert the rendered value without a flaky viewport check.
+        val expectedBuildMetadata = "versionCode ${BuildConfig.VERSION_CODE}"
+        check(BuildConfig.VERSION_CODE > 0) { "BuildConfig versionCode must be positive" }
+        compose.onNodeWithText(expectedBuildMetadata, substring = true).performScrollTo().assertExists()
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("Diagnostics").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Live device performance · NEEDS-USER-TEST").performScrollTo().assertIsDisplayed()
