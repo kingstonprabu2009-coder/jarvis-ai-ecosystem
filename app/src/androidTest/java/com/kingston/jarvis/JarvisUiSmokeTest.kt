@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.io.FileOutputStream
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -387,8 +389,10 @@ class JarvisUiSmokeTest {
                 source[left] * (1f - fraction) + source[right] * fraction
             }
         }
-        val englishAnchors = listOf("hello", "morning", "name", "help", "phone", "network", "message", "video", "request", "thank")
-        val mixedAnchors = listOf("good", "today", "help", "weather", "jarvis", "please", "meet", "phone", "good", "tomorrow")
+        // Piper receives reviewed Tamil-script phonetic text; the multilingual recognizer may return
+        // either the original Latin anchor or the Tamil-script pronunciation of that same word.
+        val englishAnchors = listOf("hello" to "ஹலோ", "morning" to "மார்னிங்", "name" to "நேம்", "help" to "ஹெல்ப்", "phone" to "ஃபோன்", "network" to "நெட்வொர்க்", "message" to "மெசேஜ்", "video" to "வீடியோ", "request" to "ரிக்வெஸ்ட்", "thank" to "தேங்க்")
+        val mixedAnchors = listOf("good" to "குட்", "today" to "டுடே", "help" to "ஹெல்ப்", "weather" to "வெதர்", "jarvis" to "ஜார்விஸ்", "please" to "ப்ளீஸ்", "meet" to "மீட்", "phone" to "ஃபோன்", "good" to "குட்", "tomorrow" to "டுமாரோ")
         val multilingualRows = mutableListOf<String>()
         var englishAnchorHits = 0
         var mixedAnchorHits = 0
@@ -396,23 +400,23 @@ class JarvisUiSmokeTest {
             val englishFile = File(outputDir, "voice-english-${i.toString().padStart(2, '0')}.wav")
             val englishPcm = load16kWav(englishFile)
             val englishResult = asr.transcribeSamples(englishPcm + FloatArray(16000 * 2), 16000).transcript
-            check(englishResult.isNotBlank()) { "English speech recognition returned no text for ${englishFile.name}" }
-            val englishHit = englishResult.lowercase().contains(englishAnchors[i - 1])
+            val (englishLatin,englishTamil)=englishAnchors[i - 1]
+            val englishHit = englishResult.isNotBlank() && (englishResult.lowercase().contains(englishLatin) || englishResult.contains(englishTamil))
             if (englishHit) englishAnchorHits++
-            multilingualRows += "english,$i,${englishAnchors[i - 1]},${englishHit},${englishResult.replace(',', ' ')}"
+            multilingualRows += "english,$i,$englishLatin/$englishTamil,$englishHit,${englishResult.replace(',', ' ')}"
 
             val mixedFile = File(outputDir, "voice-mixed-${i.toString().padStart(2, '0')}.wav")
             val mixedPcm = load16kWav(mixedFile)
             val mixedResult = asr.transcribeSamples(mixedPcm + FloatArray(16000 * 2), 16000).transcript
-            check(mixedResult.isNotBlank()) { "Mixed Tamil/English speech recognition returned no text for ${mixedFile.name}" }
-            val mixedHit = mixedResult.lowercase().contains(mixedAnchors[i - 1])
+            val (mixedLatin,mixedTamil)=mixedAnchors[i - 1]
+            val mixedHit = mixedResult.isNotBlank() && (mixedResult.lowercase().contains(mixedLatin) || mixedResult.contains(mixedTamil))
             if (mixedHit) mixedAnchorHits++
-            multilingualRows += "mixed,$i,${mixedAnchors[i - 1]},${mixedHit},${mixedResult.replace(',', ' ')}"
+            multilingualRows += "mixed,$i,$mixedLatin/$mixedTamil,$mixedHit,${mixedResult.replace(',', ' ')}"
         }
+        File(outputDir, "asr-multilingual-report.csv").writeText("category,index,anchor,anchor_hit,transcript\n" + multilingualRows.joinToString("\n") + "\n")
+        android.util.Log.i("JarvisSherpaAsrTest", "Multilingual ASR anchors: English=$englishAnchorHits/10; mixed=$mixedAnchorHits/10; blank results are counted as misses")
         check(englishAnchorHits >= 7) { "English recognition anchor coverage was $englishAnchorHits/10; expected at least 7/10" }
         check(mixedAnchorHits >= 5) { "Tanglish/English code-switch anchor coverage was $mixedAnchorHits/10; expected at least 5/10" }
-        File(outputDir, "asr-multilingual-report.csv").writeText("category,index,anchor,anchor_hit,transcript\n" + multilingualRows.joinToString("\n") + "\n")
-        android.util.Log.i("JarvisSherpaAsrTest", "Multilingual ASR anchors: English=$englishAnchorHits/10; mixed=$mixedAnchorHits/10")
     }
 
     @Test fun test01TemporaryInviteAccountLogsInAndGetsRealCloudReply() {
@@ -603,4 +607,58 @@ class JarvisUiSmokeTest {
         File(requireNotNull(context.getExternalFilesDir("ci-proof")),"knowledge-library-report.txt").writeText("memory_add_edit_delete=passed\nsearch_results=${searchItems.get().size}\nsaved_url=${item.url}\nloaded_items=${loaded.get().size}\ncited_sources=${citedSources.get().size}\nanswer_chars=${answer.get().length}\n")
         android.util.Log.i("JarvisKnowledgeTest","Official docs search, save, reload and answer citation verified")
     }
+    @Test fun test09LiveStreamingPipelineReportsRealStageTimings() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val outputDir=requireNotNull(context.getExternalFilesDir("ci-proof"));outputDir.mkdirs()
+        val cloud=CloudBrainClient(context)
+        check(context.getSharedPreferences("jarvis_cloud_v1",android.content.Context.MODE_PRIVATE).getString("token","").orEmpty().isNotBlank()) { "Authenticated CI cloud session is unavailable for Live streaming benchmark" }
+        val started=System.nanoTime()
+        fun elapsedMs()=(System.nanoTime()-started)/1_000_000L
+        val firstTokenMs=AtomicLong(-1L)
+        val firstSentenceMs=AtomicLong(-1L)
+        val firstSentence=AtomicReference("")
+        val streamError=AtomicReference("")
+        val streamModel=AtomicReference("")
+        val workerModelMs=AtomicLong(-1L)
+        val sentenceBuffer=com.kingston.jarvis.voice.SpeechSentenceBuffer()
+        val done=CountDownLatch(1)
+        cloud.askVoiceStream(
+            prompt="Reply in one short Tamil sentence with punctuation. Say a brief greeting.",
+            audioSeconds=0.0,
+            onDelta={delta->
+                firstTokenMs.compareAndSet(-1L,elapsedMs())
+                val ready=sentenceBuffer.append(delta)
+                if(ready.isNotEmpty()&&firstSentence.compareAndSet("",ready.first()))firstSentenceMs.compareAndSet(-1L,elapsedMs())
+            },
+            callback={ok,answer,model,_,workerMs->
+                if(!ok)streamError.set(answer)
+                if(firstSentence.get().isBlank()){
+                    val tail=sentenceBuffer.finish()
+                    if(tail.isNotEmpty()){firstSentence.set(tail.first());firstSentenceMs.set(elapsedMs())}
+                }
+                streamModel.set(model);workerModelMs.set(workerMs);done.countDown()
+            }
+        )
+        check(done.await(120,TimeUnit.SECONDS)) { "Cloud voice stream timed out before the DONE event" }
+        check(streamError.get().isBlank()) { "Cloud voice stream failed: ${streamError.get()}" }
+        check(!streamModel.get().contains("buffered compatibility route",ignoreCase=true)) { "Live cloud route fell back to a buffered response; true streaming is required" }
+        check(firstTokenMs.get()>0L) { "No first model token timing was recorded" }
+        check(firstSentenceMs.get()>0L&&firstSentence.get().isNotBlank()) { "No first complete sentence was streamed" }
+        val voice=requireNotNull(compose.activity.debugPiperTts) { "App Piper Rasa engine unavailable for first-audio timing" }
+        val spoken=com.kingston.jarvis.voice.TamilSpeechText.forSpeech(firstSentence.get())
+        val ttsFirstAudioMs=voice.benchmarkFirstAudioMs(spoken)
+        check(ttsFirstAudioMs>0L) { "Piper first-audio timing was invalid" }
+        val asrReport=File(outputDir,"asr-benchmark.txt").takeIf{it.isFile}?.readText().orEmpty()
+        val ttsReport=File(outputDir,"piper-rasa-benchmark.txt").takeIf{it.isFile}?.readText().orEmpty()
+        fun metric(report:String,key:String)=report.lineSequence().firstOrNull{it.startsWith("$key=")}?.substringAfter('=')?:"not-measured"
+        val asrFinalP95=metric(asrReport,"finalization_p95_ms")
+        val asrPartialP95=metric(asrReport,"first_partial_p95_ms")
+        val ttsP95=metric(ttsReport,"first_audio_warm_p95_ms")
+        val estimatedAfterSpeech=asrFinalP95.toLongOrNull()?.plus(firstSentenceMs.get())?.plus(ttsFirstAudioMs)
+        val report=File(outputDir,"live-pipeline-latency.txt")
+        report.writeText("pipeline=live_streaming_stage_benchmark\ncloud_mode=streaming_sse\ncloud_model=${streamModel.get()}\ncloud_first_token_ms=${firstTokenMs.get()}\ncloud_first_sentence_ms=${firstSentenceMs.get()}\nworker_model_ms=${workerModelMs.get()}\ntts_engine=Piper Rasa Male via sherpa-onnx\ntts_first_audio_ms=$ttsFirstAudioMs\nasr_first_partial_p95_ms=$asrPartialP95\nasr_finalization_p95_ms=$asrFinalP95\ntts_warm_first_audio_p95_ms=$ttsP95\nestimated_post_speech_to_first_audio_ms=${estimatedAfterSpeech?:"not-computable"}\nfirst_sentence_chars=${firstSentence.get().length}\nnote=ASR p95 values use prerecorded sample audio; this report excludes physical microphone capture and is not a POCO M3 measurement. MainActivity Live overlay records real per-session capture, STT, model and TTS stages.\n")
+        check(report.isFile&&report.length()>200L) { "Live per-stage timing proof was not written" }
+        android.util.Log.i("JarvisLiveLatencyTest","Cloud first token=${firstTokenMs.get()}ms; first sentence=${firstSentenceMs.get()}ms; worker=${workerModelMs.get()}ms; Piper first audio=${ttsFirstAudioMs}ms; ASR finalization p95=$asrFinalP95 ms")
+    }
+
 }

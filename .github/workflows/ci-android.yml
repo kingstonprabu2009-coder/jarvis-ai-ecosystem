@@ -508,6 +508,25 @@ jobs:
           if values.get('voice') != 'Piper Rasa Male Medium' or values.get('engine') != 'sherpa-onnx':
               raise SystemExit('Unexpected offline Tamil voice engine/model in release proof.')
           PY
+      - name: Verify Live streaming stage timing proof
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          reports=list(Path('emulator-proof').rglob('live-pipeline-latency.txt'))
+          if len(reports)!=1:
+              raise SystemExit(f'Expected one Live stage timing report, found {len(reports)}.')
+          report=reports[0]
+          values=dict(line.split('=',1) for line in report.read_text().splitlines() if '=' in line)
+          required=['cloud_first_token_ms','cloud_first_sentence_ms','tts_first_audio_ms','asr_first_partial_p95_ms','asr_finalization_p95_ms']
+          missing=[key for key in required if not values.get(key) or values[key]=='not-measured']
+          if missing:
+              raise SystemExit(f'Live stage timings missing: {missing}')
+          if values.get('cloud_mode')!='streaming_sse':
+              raise SystemExit('Live cloud reply was not produced by the streaming SSE route.')
+          for key in ['cloud_first_token_ms','cloud_first_sentence_ms','tts_first_audio_ms']:
+              if int(values[key])<=0: raise SystemExit(f'Invalid Live stage timing: {key}')
+          print(report.read_text())
+          PY
       - name: Verify final release APK and publish hashes
         run: |
           set -euo pipefail

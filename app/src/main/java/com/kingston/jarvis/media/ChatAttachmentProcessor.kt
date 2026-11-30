@@ -86,7 +86,9 @@ object ChatAttachmentProcessor {
 
     private fun decodeImage(context:Context,uri:Uri):Bitmap{
         val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
-        openInputStream(context,uri)?.use{BitmapFactory.decodeStream(it,null,bounds)}?:throw IllegalArgumentException("Could not open image")
+        val boundsStream=openInputStream(context,uri)?:throw IllegalArgumentException("Could not open image")
+        // decodeStream intentionally returns null when inJustDecodeBounds=true; dimensions are the result.
+        boundsStream.use{BitmapFactory.decodeStream(it,null,bounds)}
         require(bounds.outWidth>0&&bounds.outHeight>0){"Selected image is invalid."}
         var sample=1
         while(maxOf(bounds.outWidth,bounds.outHeight)/sample>1024)sample*=2

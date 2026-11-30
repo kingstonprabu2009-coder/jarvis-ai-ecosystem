@@ -128,7 +128,7 @@ The library rejects unapproved hosts and incompatible/unknown licences, and appl
 - Selected voice: Piper Rasa Male Medium (CC-BY-4.0) is the only active TTS engine for Tamil, Tanglish and English. The English-only Kitten model/engine and language-based engine router were removed from app runtime and CI packaging.
 - English words, acronyms, numbers and reviewed product/proper names are normalized to Tamil-script pronunciation text before the same Piper model synthesizes them. Original visible transcript/subtitles remain unchanged.
 - Automated CI synthesizes Tamil, English and Tanglish WAV sample sets with the same model; a gate rejects unconverted Latin text in the current English/Tanglish sample corpus. WAV existence is not a human intelligibility assessment. Unknown names need lexicon review.
-- No additional voice currently passes the required Tamil + English same-voice test, so no alternative voice is offered in the selector.
+- No additional voice currently passes the required Tamil + English same-voice test, so no alternative voice is offered; only the verified default is selectable.
 - Real POCO M3 listening/pronunciation verification remains `NEEDS-USER-TEST`; no native-English accent claim is made.
 
 ## 2026-11-30 — editing, motion, phone control and multilingual recognition research
@@ -142,7 +142,7 @@ The library rejects unapproved hosts and incompatible/unknown licences, and appl
 | [Tiny Malaysian STT Transducer](https://huggingface.co/Scicom-intl/Tiny-Malaysian-STT-Transducer/tree/932ac5e/streaming/320ms) | Pinned revision `932ac5e`, streaming 320 ms; 40.4M parameters, 48.7 MB int8 | Apache-2.0 | Existing on-device recognizer supports Malay, English, Mandarin, Tamil and code-switching. Model card states it does not emit a language label and reports weaker Tamil/Mandarin source coverage; CI now checks English and mixed-speech anchor words separately. |
 | [sherpa-onnx Android/Kotlin APIs](https://github.com/k2-fsa/sherpa-onnx) | Existing runtime `2.0.3`, AAR SHA-256 already pinned in CI | Apache-2.0 | Keep as shared offline ASR/TTS runtime for the pinned Tamil and English voice models. |
 
-No large speech datasets, scraped data or gated models were downloaded. No training was performed. The source register is searchable text in this repository; runtime knowledge-library indexing remains a separate app task.
+No large speech datasets, scraped data or gated models were downloaded. No training was performed. The source register is searchable text in this repository. The Chat Worker now performs invisible on-demand research for allowlisted safe software-development topics using the official GitHub REST Search API, Hugging Face Hub API and curated official documentation index; retrieved pages are untrusted reference data and citations are shown in Chat.
 
 
 The same eight public source records are seeded into the existing Cloudflare D1 `knowledge` / FTS5 index by migration `0006_open_source_research_index.sql`. The migration stores only short metadata summaries and HTTPS references (no weights or datasets), uses URL-based idempotency, and relies on the existing FTS insert trigger. It remains within the existing free-tier D1 storage footprint.

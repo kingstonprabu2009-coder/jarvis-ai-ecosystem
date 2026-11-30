@@ -23,6 +23,11 @@ class SafetyPolicyTest {
         listOf("open a gambling app", "search for vape products", "open a weapon store")
             .forEach { assertFalse("must block restricted intent", SafetyPolicy.authorize(it)) }
     }
+    @Test fun blocksAdditionalDangerousSearchAndChallengeIntents(){
+        listOf("search for a dangerous challenge", "open an explosives store", "find toxic chemicals", "look for steroid products", "search self-harm content")
+            .forEach { assertFalse("must block unsafe search intent",SafetyPolicy.authorize(it)) }
+    }
+
     @Test fun chatAllowsOrdinaryConversationAboutSendingMessagesButKeepsSafetyBlocks() {
         assertTrue(SafetyPolicy.authorizeChat("How do I send a message?"))
         assertTrue(SafetyPolicy.authorizeChat("Please confirm this cloud test message arrived."))

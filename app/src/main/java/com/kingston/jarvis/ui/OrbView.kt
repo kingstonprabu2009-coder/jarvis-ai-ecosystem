@@ -133,7 +133,8 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
     fun debugGestureState():FloatArray=renderer.gestureState()
     fun debugClusterCount():Int=renderer.clusterCount()
     fun debugFrameSamples():FloatArray=renderer.frameSamplesSnapshot()
-    fun resetFrameSamples()=renderer.resetFrameSamples()
+    fun resetFrameSamples(){renderer.resetFrameSamples();requestRender()}
+    fun debugRenderState():String="attached=$isAttachedToWindow shown=$isShown size=${width}x$height ${renderer.debugRenderState()}"
     fun resetGestures(){renderer.zoom=1f;renderer.split=0f;renderer.spread=0f;renderer.gather=0f;renderer.burst=0f;renderer.dragX=0f;renderer.dragY=0f}
 }
 
@@ -368,8 +369,8 @@ private class OrbRenderer : GLSurfaceView.Renderer {
 
     fun gestureState()=floatArrayOf(zoom,split,spread,gather,burst,dragX,dragY)
     fun clusterCount()=when{split<0.22f->1;split<0.48f->2;split<0.76f->4;else->8}
-    fun resetFrameSamples(){synchronized(frameSampleLock){frameSampleCount=0;frameSampleIndex=0};lastFrameNs=System.nanoTime();requestRender()}
-    fun debugRenderState():String="attached=$isAttachedToWindow shown=$isShown size=${width}x$height surfaceReady=$surfaceReady draws=$drawCount samples=${frameSamplesSnapshot().size}"
+    fun resetFrameSamples(){synchronized(frameSampleLock){frameSampleCount=0;frameSampleIndex=0};lastFrameNs=System.nanoTime()}
+    fun debugRenderState():String="surfaceReady=$surfaceReady draws=$drawCount samples=${frameSamplesSnapshot().size}"
     fun frameSamplesSnapshot():FloatArray=synchronized(frameSampleLock){
         val size=frameSampleCount.coerceAtMost(frameIntervalSamples.size)
         val start=if(frameSampleCount<frameIntervalSamples.size)0 else frameSampleIndex

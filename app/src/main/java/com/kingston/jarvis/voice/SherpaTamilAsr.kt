@@ -81,7 +81,7 @@ class SherpaTamilAsr(context: Context) {
         val engine = requireNotNull(recognizer) { "Tamil ASR is not ready" }
         while (engine.isReady(stream)) engine.decode(stream)
     }
-    fun text(stream: OnlineStream): String = requireNotNull(recognizer).getResult(stream).text
+    fun text(stream: OnlineStream): String = TamilSpeechText.normalizeAsrTranscript(requireNotNull(recognizer).getResult(stream).text)
     fun isEndpoint(stream: OnlineStream): Boolean = requireNotNull(recognizer).isEndpoint(stream)
     fun finish(stream: OnlineStream) {
         stream.acceptWaveform(FloatArray(1600), 16000) // 100 ms trailing silence for final phoneme stabilization

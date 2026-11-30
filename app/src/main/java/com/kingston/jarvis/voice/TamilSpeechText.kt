@@ -25,6 +25,12 @@ object TamilSpeechText {
         "theriyala" to "தெரியல", "puriyala" to "புரியல", "puriyuthu" to "புரியுது", "puriyudhu" to "புரியுது", "idhu" to "இது", "ithu" to "இது", "panra" to "பண்ற", "pannalam" to "பண்ணலாம்"
     )
 
+    /** Corrects the common Tamil ASR rendering of the product name before commands/history are handled. */
+    fun normalizeAsrTranscript(input:String):String = input
+        .replace(Regex("(?<![\\p{L}\\p{M}])ஜார்வே(?![\\p{L}\\p{M}])"),"ஜார்விஸ்")
+        .replace(Regex("(?<![\\p{L}\\p{M}])ஜார்வி(?![\\p{L}\\p{M}])"),"ஜார்விஸ்")
+        .replace(Regex("(?<![\\p{L}\\p{M}])ஜார்வஸ்(?![\\p{L}\\p{M}])"),"ஜார்விஸ்")
+
     /** Public token helpers for the multilingual router; display/subtitle text is never modified. */
     fun isTamilTransliteration(token: String): Boolean = tamilWords.containsKey(token.lowercase().trim())
     fun toTamilToken(token: String): String = tamilWords[token.lowercase().trim()] ?: token
@@ -64,7 +70,7 @@ object TamilSpeechText {
         "settings" to "செட்டிங்ஸ்", "message" to "மெசேஜ்", "send" to "செண்ட்", "ai" to "ஏ ஐ",
         "api" to "ஏ பி ஐ", "url" to "யூ ஆர் எல்", "cpu" to "சி பி யூ", "wifi" to "வைஃபை",
         "google" to "கூகுள்", "whatsapp" to "வாட்ஸ்அப்", "android" to "ஆண்ட்ராய்டு", "offline" to "ஆஃப்லைன்",
-        "online" to "ஆன்லைன்", "free" to "ஃப்ரீ", "limit" to "லிமிட்", "daily" to "டெய்லி", "update" to "அப்டேட்", "at" to "அட்", "costs" to "காஸ்ட்ஸ்", "cost" to "காஸ்ட்", "the" to "த", "and" to "அண்ட்", "for" to "ஃபார்", "from" to "ஃப்ரம்", "with" to "வித்", "will" to "வில்", "not" to "நாட்", "please" to "ப்ளீஸ்", "okay" to "ஓகே", "can" to "கேன்", "tell" to "டெல்", "me" to "மீ", "about" to "அபௌட்", "weather" to "வெதர்", "news" to "நியூஸ்", "music" to "மியூசிக்", "video" to "வீடியோ", "photo" to "ஃபோட்டோ", "file" to "ஃபைல்", "download" to "டவுன்லோட்", "upload" to "அப்லோட்", "connected" to "கனெக்டட்", "connection" to "கனெக்ஷன்", "working" to "வொர்க்கிங்", "ready" to "ரெடி", "done" to "டன்", "failed" to "ஃபெயில்ட்", "success" to "சக்சஸ்", "have" to "ஹேவ்", "a" to "அ", "now" to "நவ்", "request" to "ரிக்வெஸ்ட்", "complete" to "கம்ப்ளீட்", "see" to "சீ", "meet" to "மீட்", "ah" to "ஆ", "have" to "ஹேவ்"
+        "online" to "ஆன்லைன்", "free" to "ஃப்ரீ", "limit" to "லிமிட்", "daily" to "டெய்லி", "update" to "அப்டேட்", "at" to "அட்", "costs" to "காஸ்ட்ஸ்", "cost" to "காஸ்ட்", "the" to "தி", "and" to "அண்ட்", "for" to "ஃபார்", "from" to "ஃப்ரம்", "with" to "வித்", "will" to "வில்", "not" to "நாட்", "please" to "ப்ளீஸ்", "okay" to "ஓகே", "can" to "கேன்", "tell" to "டெல்", "me" to "மீ", "about" to "அபௌட்", "weather" to "வெதர்", "news" to "நியூஸ்", "music" to "மியூசிக்", "video" to "வீடியோ", "photo" to "ஃபோட்டோ", "file" to "ஃபைல்", "download" to "டவுன்லோட்", "upload" to "அப்லோட்", "connected" to "கனெக்டட்", "connection" to "கனெக்ஷன்", "working" to "வொர்க்கிங்", "ready" to "ரெடி", "done" to "டன்", "failed" to "ஃபெயில்ட்", "success" to "சக்சஸ்", "have" to "ஹேவ்", "a" to "அ", "now" to "நவ்", "request" to "ரிக்வெஸ்ட்", "complete" to "கம்ப்ளீட்", "see" to "சீ", "meet" to "மீட்", "ah" to "ஆ", "have" to "ஹேவ்"
     )
 
     private val smallNumbers = arrayOf("பூஜ்ஜியம்", "ஒன்று", "இரண்டு", "மூன்று", "நான்கு", "ஐந்து", "ஆறு", "ஏழு", "எட்டு", "ஒன்பது")

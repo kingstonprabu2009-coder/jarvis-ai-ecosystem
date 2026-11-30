@@ -42,6 +42,16 @@ class TamilSpeechTextTest {
         assertFalse(speech.contains("ChatGPT"))
     }
 
+    @Test fun englishNetworkPhraseUsesReviewedTamilScriptPronunciation(){
+        assertEquals("தி நெட்வொர்க் கனெக்ஷன் இஸ் வொர்க்கிங்.",TamilSpeechText.forSpeech("The network connection is working."))
+    }
+
+    @Test fun asrCorrectsCommonJarvisTamilTranscriptVariant(){
+        assertEquals("ஜார்விஸ், வணக்கம்",TamilSpeechText.normalizeAsrTranscript("ஜார்வே, வணக்கம்"))
+        assertEquals("ஜார்விஸ் பேசு",TamilSpeechText.normalizeAsrTranscript("ஜார்வி பேசு"))
+        assertEquals("ஜார்விஸ்",TamilSpeechText.normalizeAsrTranscript("ஜார்வஸ்"))
+    }
+
     @Test fun bracketedTranslationsAndEmojiAreNotSpoken() {
         val speech = TamilSpeechText.forSpeech("வணக்கம் (hello translation) 😊 Jarvis!")
         assertFalse(speech.contains("hello"))
