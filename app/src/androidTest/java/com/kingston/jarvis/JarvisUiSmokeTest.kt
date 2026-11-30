@@ -32,6 +32,12 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import com.kingston.jarvis.voice.PiperRasaTamilTts
 import com.kingston.jarvis.security.SecureApiKeyStore
+import com.kingston.jarvis.brain.CloudBrainClient
+import com.kingston.jarvis.brain.KnowledgeItem
+import com.kingston.jarvis.brain.BrainTask
+import com.kingston.jarvis.brain.BrainTaskStore
+import com.kingston.jarvis.brain.PromptLibraryEntry
+import com.kingston.jarvis.brain.PromptLibraryStore
 import com.kingston.jarvis.media.EditProjectStore
 import com.kingston.jarvis.media.VideoEditProject
 import com.kingston.jarvis.media.VideoSegment
@@ -191,6 +197,16 @@ class JarvisUiSmokeTest {
         editStore.save(sampleProject)
         check(editStore.load()==sampleProject){"Video edit project autosave/restore did not preserve timeline settings"}
         editStore.clear()
+        val localTasks=BrainTaskStore(context)
+        val sampleTask=BrainTask(title="CI offline task")
+        localTasks.save(listOf(sampleTask))
+        check(localTasks.load()==listOf(sampleTask)){"Offline task list did not persist"}
+        localTasks.save(emptyList())
+        val prompts=PromptLibraryStore(context)
+        val samplePrompt=PromptLibraryEntry(category="Video",title="CI prompt",prompt="Use only supplied product details.")
+        prompts.save(listOf(samplePrompt))
+        check(prompts.load()==listOf(samplePrompt)){"Local prompt library did not persist"}
+        prompts.save(emptyList())
         val voice = requireNotNull(compose.activity.debugPiperTts) { "App Piper Rasa TTS instance unavailable" }
         run {
             val phrase = "வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை."
@@ -393,5 +409,53 @@ class JarvisUiSmokeTest {
         File(proofDir,"video-edit-export-1080p.mp4").writeBytes(output.readBytes())
         File(proofDir,"video-edit-report.txt").writeText("output=${output.name}\nbytes=${output.length()}\nwidth=$width\nheight=$height\nduration_ms=$duration\nvideo_tracks=$videoTracks\naudio_tracks=$audioTracks\nmedia_store_uri=${exported.mediaStoreUri}\nprogress=${progress.joinToString(" | ")}\n")
         android.util.Log.i("JarvisVideoEditTest","Media3 export verified: ${width}x${height}, ${duration}ms, videoTracks=$videoTracks, audioTracks=$audioTracks")
+    }
+
+    @Test fun test08KnowledgeLibrarySearchSaveAndCitedAnswer() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val cloud=CloudBrainClient(context)
+        val memoryValue="CI memory ${System.currentTimeMillis()}"
+        val addMemoryLatch=CountDownLatch(1)
+        val memoryAdded=java.util.concurrent.atomic.AtomicBoolean(false)
+        cloud.addMemory(memoryValue){ok,_->memoryAdded.set(ok);addMemoryLatch.countDown()}
+        check(addMemoryLatch.await(30,TimeUnit.SECONDS)&&memoryAdded.get()){"Cloud memory add failed"}
+        val memoryLoadLatch=CountDownLatch(1)
+        val memoryItems=java.util.concurrent.atomic.AtomicReference<List<Pair<Int,String>>>(emptyList())
+        cloud.loadMemory{ok,items->if(ok)memoryItems.set(items);memoryLoadLatch.countDown()}
+        check(memoryLoadLatch.await(30,TimeUnit.SECONDS)){"Cloud memory load timed out"}
+        val memoryId=memoryItems.get().firstOrNull{it.second==memoryValue}?.first?:error("New memory entry was not returned")
+        val editedMemory="$memoryValue · edited"
+        val editMemoryLatch=CountDownLatch(1)
+        val memoryEdited=java.util.concurrent.atomic.AtomicBoolean(false)
+        cloud.updateMemory(memoryId,editedMemory){ok,_->memoryEdited.set(ok);editMemoryLatch.countDown()}
+        check(editMemoryLatch.await(30,TimeUnit.SECONDS)&&memoryEdited.get()){"Cloud memory edit failed"}
+        val deleteMemoryLatch=CountDownLatch(1)
+        val memoryDeleted=java.util.concurrent.atomic.AtomicBoolean(false)
+        cloud.deleteMemory(memoryId){ok->memoryDeleted.set(ok);deleteMemoryLatch.countDown()}
+        check(deleteMemoryLatch.await(30,TimeUnit.SECONDS)&&memoryDeleted.get()){"Cloud memory delete failed"}
+        val searchLatch=CountDownLatch(1)
+        val searchItems=java.util.concurrent.atomic.AtomicReference<List<KnowledgeItem>>(emptyList())
+        val searchStatus=java.util.concurrent.atomic.AtomicReference("")
+        cloud.searchKnowledge("Android","docs"){ok,items,status->if(ok)searchItems.set(items);searchStatus.set(status);searchLatch.countDown()}
+        check(searchLatch.await(30,TimeUnit.SECONDS)){"Official docs search timed out"}
+        val item=searchItems.get().firstOrNull{it.title=="Android Developers"}?:error("Official Android documentation result missing: ${searchStatus.get()}")
+        val saveLatch=CountDownLatch(1)
+        val saveOk=java.util.concurrent.atomic.AtomicBoolean(false)
+        cloud.saveKnowledge(item){ok,_->saveOk.set(ok);saveLatch.countDown()}
+        check(saveLatch.await(30,TimeUnit.SECONDS)&&saveOk.get()){"Could not save the public documentation reference"}
+        val loadLatch=CountDownLatch(1)
+        val loaded=java.util.concurrent.atomic.AtomicReference<List<KnowledgeItem>>(emptyList())
+        cloud.loadKnowledge{ok,items,_->if(ok)loaded.set(items);loadLatch.countDown()}
+        check(loadLatch.await(30,TimeUnit.SECONDS)){"Saved knowledge library load timed out"}
+        check(loaded.get().any{it.url==item.url}){"Saved public reference missing from library"}
+        val askLatch=CountDownLatch(1)
+        val citedSources=java.util.concurrent.atomic.AtomicReference<List<com.kingston.jarvis.brain.KnowledgeSource>>(emptyList())
+        val answer=java.util.concurrent.atomic.AtomicReference("")
+        cloud.ask("Summarize the official Android documentation and cite your source."){ok,text,_,_,sources->if(ok){answer.set(text);citedSources.set(sources)};askLatch.countDown()}
+        check(askLatch.await(120,TimeUnit.SECONDS)){"Source-cited cloud answer timed out"}
+        check(answer.get().isNotBlank()){"Cloud answer was empty"}
+        check(citedSources.get().any{it.url==item.url}){"Retrieved answer did not include its saved source reference"}
+        File(requireNotNull(context.getExternalFilesDir("ci-proof")),"knowledge-library-report.txt").writeText("memory_add_edit_delete=passed\nsearch_results=${searchItems.get().size}\nsaved_url=${item.url}\nloaded_items=${loaded.get().size}\ncited_sources=${citedSources.get().size}\nanswer_chars=${answer.get().length}\n")
+        android.util.Log.i("JarvisKnowledgeTest","Official docs search, save, reload and answer citation verified")
     }
 }

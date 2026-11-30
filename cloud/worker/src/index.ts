@@ -69,6 +69,39 @@ async function body<T>(r:Request):Promise<T>{return await r.json() as T;}
 async function userId(req:Request,env:Env){const t=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");if(!t)throw new Error("AUTH_REQUIRED");const row=await env.DB.prepare("SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?").bind(await sha(t),now()).first<{user_id:string}>();if(!row)throw new Error("SESSION_EXPIRED");return row.user_id;}
 async function requireAdmin(uid:string,env:Env){const row=await env.DB.prepare("SELECT role FROM users WHERE id=?").bind(uid).first<{role:string}>();if(!row||!["owner","admin"].includes(row.role))throw new Error("ADMIN_REQUIRED");return row.role;}
 function isBlocked(s:string){return /\b(pay|payment|gpay|phonepe|paytm|upi|bank|banking|wallet|bank account|transfer money|send money|withdraw|deposit money|trade stocks|buy stocks|sell stocks|wire transfer|casino|gambl\w*|betting|sportsbook|poker|lottery|vape|tobacco|alcohol|beer|wine|liquor|cannabis|marijuana|weed|drugs?|porn|adult|firearms?|weapons?|knives?|self.defense)\b/i.test(s);}
+const SAFE_KNOWLEDGE_LICENSES=new Set(["mit","apache-2.0","bsd-2-clause","bsd-3-clause","isc","mpl-2.0","cc0-1.0","cc-by-4.0","unlicense"]);
+const OFFICIAL_DOCS=[
+ {title:"Android Developers",description:"Official Android platform, Jetpack and app architecture documentation.",url:"https://developer.android.com/",license:"reference-only"},
+ {title:"AndroidX Media3 Transformer",description:"Official guide for local media editing and export with AndroidX Media3.",url:"https://developer.android.com/media/media3/transformer",license:"reference-only"},
+ {title:"Cloudflare Workers documentation",description:"Official documentation for Workers runtime, routing and deployment.",url:"https://developers.cloudflare.com/workers/",license:"reference-only"},
+ {title:"Cloudflare D1 documentation",description:"Official documentation for D1 SQL databases and migrations.",url:"https://developers.cloudflare.com/d1/",license:"reference-only"},
+ {title:"Kotlin documentation",description:"Official Kotlin language and standard library documentation.",url:"https://kotlinlang.org/docs/home.html",license:"reference-only"},
+ {title:"GitHub REST API documentation",description:"Official GitHub REST API reference for public repositories and metadata.",url:"https://docs.github.com/en/rest",license:"reference-only"},
+ {title:"Hugging Face Hub documentation",description:"Official documentation for Hub repositories, model cards and public metadata.",url:"https://huggingface.co/docs/hub/index",license:"reference-only"},
+ {title:"Python documentation",description:"Official Python language and standard library documentation.",url:"https://docs.python.org/3/",license:"reference-only"}
+];
+const KNOWLEDGE_HOSTS=new Set(["github.com","huggingface.co","developer.android.com","developers.cloudflare.com","kotlinlang.org","docs.github.com","docs.python.org"]);
+function normalizeKnowledgeLicense(value:any){return String(value||"").trim().toLowerCase();}
+function safeKnowledgeUrl(raw:string){try{const u=new URL(raw);return u.protocol==="https:"&&KNOWLEDGE_HOSTS.has(u.hostname.toLowerCase())?u:null;}catch{return null;}}
+async function searchPublicKnowledge(query:string,source:string){
+ const q=query.trim().slice(0,100);if(!q||isBlocked(q))return [];
+ if(source==="docs"){
+  const terms=q.toLowerCase().split(/\s+/).filter(Boolean);
+  return OFFICIAL_DOCS.filter(d=>terms.every(t=>(d.title+" "+d.description+" "+d.url).toLowerCase().includes(t))).slice(0,8).map((d,i)=>({id:"docs-"+i,source:"Official docs",title:d.title,description:d.description,url:d.url,license:d.license}));
+ }
+ if(source==="github"){
+  const u=new URL("https://api.github.com/search/repositories");u.searchParams.set("q",q+" is:public");u.searchParams.set("sort","stars");u.searchParams.set("order","desc");u.searchParams.set("per_page","12");
+  const response=await fetch(u.toString(),{headers:{"Accept":"application/vnd.github+json","User-Agent":"JARVIS-public-knowledge-library"}});if(!response.ok)throw new Error("GitHub public search unavailable ("+response.status+")");
+  const data:any=await response.json();return (data.items||[]).filter((r:any)=>SAFE_KNOWLEDGE_LICENSES.has(normalizeKnowledgeLicense(r.license?.spdx_id))&&!isBlocked(String(r.full_name||"")+" "+String(r.description||""))).slice(0,6).map((r:any)=>({id:String(r.full_name),source:"GitHub",title:String(r.full_name),description:String(r.description||"Public repository metadata; inspect the source before reuse.").slice(0,900),url:String(r.html_url),license:String(r.license.spdx_id)}));
+ }
+ if(source==="huggingface"){
+  const u=new URL("https://huggingface.co/api/models");u.searchParams.set("search",q);u.searchParams.set("limit","12");u.searchParams.set("sort","downloads");
+  const response=await fetch(u.toString(),{headers:{"Accept":"application/json","User-Agent":"JARVIS-public-knowledge-library"}});if(!response.ok)throw new Error("Hugging Face public search unavailable ("+response.status+")");
+  const data:any=await response.json();return (data||[]).filter((m:any)=>{const license=normalizeKnowledgeLicense(m.cardData?.license)||normalizeKnowledgeLicense((m.tags||[]).find((t:string)=>String(t).startsWith("license:"))?.slice(8));return SAFE_KNOWLEDGE_LICENSES.has(license)&&!isBlocked(String(m.id||"")+" "+String(m.cardData?.description||""));}).slice(0,6).map((m:any)=>{const license=normalizeKnowledgeLicense(m.cardData?.license)||normalizeKnowledgeLicense((m.tags||[]).find((t:string)=>String(t).startsWith("license:"))?.slice(8));return {id:String(m.id),source:"Hugging Face",title:String(m.id),description:String(m.cardData?.description||("Public model metadata · "+String(m.pipeline_tag||"model"))).slice(0,900),url:"https://huggingface.co/"+String(m.id),license};});
+ }
+ throw new Error("Choose GitHub, Hugging Face or official docs.");
+}
+
 function plan(prompt:string){const bits=prompt.split(/\bthen\b|[,;]+/i).map(x=>x.trim()).filter(Boolean);const descriptions=bits.length>1?bits:["Understand: "+prompt,"Prepare a safe plan","Verify the result"];return {goal:prompt,steps:descriptions.map((description,i)=>({id:i+1,description,status:"pending"}))};}
 function normalizeAnswer(prompt:string,raw:any){
  let answer=(typeof raw==="string"?raw:Array.isArray(raw)?raw.map((v:any)=>typeof v==="string"?v:v?.text||"").join(""):String(raw?.text||"")).trim();
@@ -256,7 +289,7 @@ async function route(req:Request,env:Env):Promise<Response>{
   if(isBlocked(prompt+" "+attachmentText)){await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"blocked_financial_action",now()).run();return json({status:"blocked",answer:"This request is blocked by JARVIS safety policy.",route:{provider:"none",model:"none"}});}
   const memories=await env.DB.prepare("SELECT kind,content FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 8").bind(uid).all();
   const terms=prompt.split(/\s+/).filter(x=>x.length>2).slice(0,6).map(x=>'"'+x.replace(/"/g,'')+'"').join(" OR ");
-  let docs:any={results:[]};if(terms){try{docs=await env.DB.prepare("SELECT k.title,k.content,k.source FROM knowledge_fts f JOIN knowledge k ON k.id=f.rowid WHERE knowledge_fts MATCH ? LIMIT 5").bind(terms).all();}catch{}}
+  let docs:any={results:[]};if(terms){try{docs=await env.DB.prepare("SELECT k.title,k.content,k.source,k.license,k.url FROM knowledge_fts f JOIN knowledge k ON k.id=f.rowid WHERE knowledge_fts MATCH ? LIMIT 5").bind(terms).all();}catch{}}
   const context=[...(memories.results||[]).map((m:any)=>"Memory ("+m.kind+"): "+m.content),...(docs.results||[]).map((d:any)=>"Knowledge ("+d.source+"/"+d.title+"): "+d.content.slice(0,1800))].join("\n\n");
   const tamilScript=/[\u0B80-\u0BFF]/.test(prompt);
   const tanglish=/\b(naan|nan|nee|neenga|enna|epdi|epadi|irukku|iruka|pannu|panna|sollu|venum|illai|seri|romba|konjam|tanglish)\b/i.test(prompt);
@@ -312,6 +345,33 @@ async function route(req:Request,env:Env):Promise<Response>{
  }
  if(path==="/v1/memory"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT id,kind,content,created_at FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 200").bind(uid).all();return json({items:rows.results||[]});}
  if(path==="/v1/memory"&&method==="POST"){const uid=await userId(req,env),x=await body<{kind:string,content:string}>(req);if(!x.content||x.content.length>4000)return json({error:"Memory content length invalid"},400);await env.DB.prepare("INSERT INTO memories(user_id,kind,content,created_at) VALUES(?,?,?,?)").bind(uid,x.kind||"preference",x.content,now()).run();return json({saved:true});}
+ if(path.startsWith("/v1/memory/")&&method==="PUT"){
+  const uid=await userId(req,env),id=Number(path.split("/").pop()),x=await body<{kind?:string,content:string}>(req);
+  if(!Number.isInteger(id)||id<1||!x.content?.trim()||x.content.length>4000)return json({error:"Memory entry is invalid or too long"},400);
+  const r=await env.DB.prepare("UPDATE memories SET kind=?,content=?,created_at=? WHERE id=? AND user_id=?").bind(String(x.kind||"preference").slice(0,40),x.content.trim(),now(),id,uid).run();
+  return json({updated:(r.meta.changes||0)>0});
+ }
+ if(path==="/v1/knowledge"&&method==="GET"){
+  await userId(req,env);const rows=await env.DB.prepare("SELECT id,source,title,content,license,url,created_at FROM knowledge ORDER BY created_at DESC LIMIT 100").all();return json({items:rows.results||[]});
+ }
+ if(path==="/v1/knowledge/search"&&method==="POST"){
+  await userId(req,env);const x=await body<{query:string,source:string}>(req),query=(x.query||"").trim();
+  if(!query||query.length>100)return json({error:"Search query must contain 1-100 characters"},400);
+  if(isBlocked(query))return json({error:"This search is blocked by JARVIS safety policy."},403);
+  try{return json({items:await searchPublicKnowledge(query,x.source||"docs")});}
+  catch(e:any){return json({error:safeError(e,180)},503);}
+ }
+ if(path==="/v1/knowledge/save"&&method==="POST"){
+  await userId(req,env);const x=await body<{source:string,title:string,description:string,url:string,license:string}>(req);
+  const url=safeKnowledgeUrl(String(x.url||"")),license=normalizeKnowledgeLicense(x.license),source=String(x.source||"").slice(0,40),title=String(x.title||"").trim(),content=String(x.description||"").trim();
+  const docsSource=source==="Official docs"&&license==="reference-only"&&!!url&&["developer.android.com","developers.cloudflare.com","kotlinlang.org","docs.github.com","docs.python.org","huggingface.co"].includes(url.hostname);
+  const codeSource=(source==="GitHub"||source==="Hugging Face")&&SAFE_KNOWLEDGE_LICENSES.has(license)&&!!url;
+  if(!title||!content||content.length>8000||!url||(!docsSource&&!codeSource)||isBlocked(title+" "+content))return json({error:"Source, allowed public URL, compatible license and safe summary are required."},400);
+  const existing=await env.DB.prepare("SELECT id FROM knowledge WHERE url=? LIMIT 1").bind(url.toString()).first<any>();
+  if(existing)return json({saved:true,id:Number(existing.id)||0,already_saved:true});
+  const result=await env.DB.prepare("INSERT INTO knowledge(source,title,content,created_at,license,url) VALUES(?,?,?,?,?,?)").bind(source,title,content,now(),license,url.toString()).run();
+  return json({saved:true,id:result.meta.last_row_id||0});
+ }
  if(path.startsWith("/v1/memory/")&&method==="DELETE"){const uid=await userId(req,env),id=Number(path.split("/").pop());const r=await env.DB.prepare("DELETE FROM memories WHERE id=? AND user_id=?").bind(id,uid).run();return json({deleted:(r.meta.changes||0)>0});}
  if(path==="/v1/admin/invites"&&method==="POST"){const uid=await userId(req,env);await requireAdmin(uid,env);const x=await body<{role:"user"|"admin",uses:number}>(req);if(!["user","admin"].includes(x.role))return json({error:"Invalid invite role"},400);const code=token();await env.DB.prepare("INSERT INTO invites(code_hash,role,uses_left,expires_at) VALUES(?,?,?,?)").bind(await sha(code),x.role,Math.min(10,Math.max(1,x.uses||1)),now()+604800).run();return json({invite_code:code,role:x.role});}
  if(path==="/v1/ingest/knowledge"&&method==="POST"){

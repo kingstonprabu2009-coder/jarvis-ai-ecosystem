@@ -42,7 +42,7 @@ if grep -Fq 'Cloud error:' emulator-instrumentation.log; then
   echo "Cloud error detected in instrumentation output." >&2
   TEST_STATUS=1
 fi
-if ! grep -Fq 'OK (7 tests)' emulator-instrumentation.log; then
+if ! grep -Fq 'OK (8 tests)' emulator-instrumentation.log; then
   echo "Instrumentation did not report a successful test run." >&2
   TEST_STATUS=1
 fi
@@ -68,6 +68,7 @@ if [ "$TEST_STATUS" -eq 0 ]; then
   test -s emulator-chat-screenshots/orb-interaction-split.png || TEST_STATUS=1
   test -s emulator-chat-screenshots/video-edit-export-1080p.mp4 || TEST_STATUS=1
   test -s emulator-chat-screenshots/video-edit-report.txt || TEST_STATUS=1
+  test -s emulator-chat-screenshots/knowledge-library-report.txt || TEST_STATUS=1
   for proof in orb-shape-sphere orb-shape-cube orb-shape-wave orb-shape-double-helix orb-shape-torus orb-state-idle orb-state-listening orb-state-thinking orb-state-speaking orb-state-working orb-state-error; do
     test -s "emulator-chat-screenshots/${proof}.png" || TEST_STATUS=1
   done

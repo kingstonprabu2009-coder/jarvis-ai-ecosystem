@@ -108,3 +108,16 @@ Attachment policy: files are processed only after the user selects them and conf
 No paid/commercial editing SDK, paid API, Flow automation, CapCut automation, music library or voice library was added. CI creates a short synthetic video and tone with the runner-installed FFmpeg package solely to verify the export pipeline; no third-party footage or audio is packaged.
 
 | [Android shared media storage / MediaStore](https://developer.android.com/training/data-storage/shared/media) | Android platform API | Completed MP4 exports are published to the user-visible `Movies/JARVIS` collection on Android 10+; app-private working files remain in the app export directory. |
+
+
+## 2026-11-30 — Public knowledge library
+
+| Source | Access / licence policy | Use in JARVIS |
+|---|---|---|
+| [GitHub REST Search API](https://docs.github.com/en/rest/search/search?apiVersion=2022-11-28) | Unauthenticated public repository metadata; only recognized permissive SPDX licences are retained. | Search and cite public repository metadata. No source archive or private repository is downloaded. |
+| [Hugging Face Hub API](https://huggingface.co/docs/hub/api) | Public model metadata; only recognized permissive licences are retained. No model weights are downloaded by the library search. | Search and cite public model-card metadata. |
+| Official Android, Cloudflare, Kotlin, GitHub, Hugging Face and Python documentation links | Reference-only links; page contents are not copied into the library. | Curated public documentation index for grounded answers and prompt research. |
+
+The library rejects unapproved hosts and incompatible/unknown licences, and applies the JARVIS safety filter to search terms and returned metadata. User prompts and corrections are stored locally; no commercial AI outputs are collected.
+
+| [Media3 SpeedChangeEffect](https://developer.android.com/reference/androidx/media3/effect/SpeedChangeEffect) and [Effects](https://developer.android.com/reference/androidx/media3/transformer/Effects) | AndroidX Media3 1.5.1 compatibility APIs | The editor uses the version-compatible speed effect / paired audio-video processor path; the newer `EditedMediaItem.Builder.setSpeed` API is not assumed available in the pinned 1.5.1 dependency. |

@@ -124,9 +124,50 @@ class CloudBrainClient(context: Context) {
             callback(true,result)
         }catch(_:Exception){callback(false,emptyList())} }
     }
+    fun addMemory(content:String,callback:(Boolean,String)->Unit){
+        executor.execute { try {
+            if(content.isBlank()||content.length>4000)throw IllegalArgumentException("Memory must contain 1-4000 characters")
+            request("/v1/memory","POST",JSONObject().put("kind","note").put("content",content.trim()),true)
+            callback(true,"Memory saved")
+        }catch(e:Exception){callback(false,e.message?:"Memory save failed")} }
+    }
+    fun updateMemory(id:Int,content:String,callback:(Boolean,String)->Unit){
+        executor.execute { try {
+            if(id<1||content.isBlank()||content.length>4000)throw IllegalArgumentException("Memory entry is invalid or too long")
+            val r=request("/v1/memory/$id","PUT",JSONObject().put("kind","note").put("content",content.trim()),true)
+            if(!r.optBoolean("updated"))throw IllegalStateException("Memory entry was not found")
+            callback(true,"Memory updated")
+        }catch(e:Exception){callback(false,e.message?:"Memory update failed")} }
+    }
     fun deleteMemory(id:Int,callback:(Boolean)->Unit){
         executor.execute { try { request("/v1/memory/$id","DELETE",null,true);callback(true) } catch(_:Exception){callback(false)} }
     }
+    private fun parseKnowledgeItems(r:JSONObject):List<KnowledgeItem>{
+        val rows=r.optJSONArray("items")?:JSONArray()
+        return buildList{for(i in 0 until rows.length()){
+            val row=rows.optJSONObject(i)?:continue
+            val title=row.optString("title").trim();val url=row.optString("url").trim()
+            if(title.isNotBlank()&&url.startsWith("https://"))add(KnowledgeItem(row.optInt("id",0),row.optString("source"),title,row.optString("description",row.optString("content")),url,row.optString("license")))
+        }}
+    }
+    fun loadKnowledge(callback:(Boolean,List<KnowledgeItem>,String)->Unit){
+        executor.execute{try{callback(true,parseKnowledgeItems(request("/v1/knowledge","GET",null,true)),"Library loaded")}catch(e:Exception){callback(false,emptyList(),e.message?:"Library unavailable")}}
+    }
+    fun searchKnowledge(query:String,source:String,callback:(Boolean,List<KnowledgeItem>,String)->Unit){
+        executor.execute{try{
+            if(query.isBlank())throw IllegalArgumentException("Enter a search topic")
+            val r=request("/v1/knowledge/search","POST",JSONObject().put("query",query.trim()).put("source",source),true)
+            callback(true,parseKnowledgeItems(r),"${r.optJSONArray("items")?.length()?:0} public source(s) found")
+        }catch(e:Exception){callback(false,emptyList(),e.message?:"Knowledge search failed")}}
+    }
+    fun saveKnowledge(item:KnowledgeItem,callback:(Boolean,String)->Unit){
+        executor.execute{try{
+            val r=request("/v1/knowledge/save","POST",JSONObject().put("source",item.source).put("title",item.title).put("description",item.description).put("url",item.url).put("license",item.license),true)
+            if(!r.optBoolean("saved"))throw IllegalStateException("Source was not saved")
+            callback(true,"Saved to knowledge library")
+        }catch(e:Exception){callback(false,e.message?:"Source save failed")}}
+    }
+
     fun loadNeuronUsage(callback:(Boolean,String)->Unit){
         executor.execute { try {
             val r=request("/v1/usage","GET",null,true)
@@ -136,9 +177,9 @@ class CloudBrainClient(context: Context) {
             callback(true,summary)
         }catch(e:Exception){callback(false,e.message?:"Usage unavailable")} }
     }
-    fun ask(prompt:String,callback:(Boolean,String,String,JSONObject?)->Unit)=ask(prompt,emptyList(),callback)
+    fun ask(prompt:String,callback:(Boolean,String,String,JSONObject?,List<KnowledgeSource>)->Unit)=ask(prompt,emptyList(),callback)
 
-    fun ask(prompt:String,attachments:List<ChatAttachmentPayload>,callback:(Boolean,String,String,JSONObject?)->Unit){
+    fun ask(prompt:String,attachments:List<ChatAttachmentPayload>,callback:(Boolean,String,String,JSONObject?,List<KnowledgeSource>)->Unit){
         executor.execute { try {
             if(token().isBlank())throw IllegalStateException("Sign in to the cloud brain in Settings first.")
             val payload=JSONObject().put("prompt",prompt)
@@ -157,8 +198,14 @@ class CloudBrainClient(context: Context) {
             val answer=r.optString("answer")
             if(answer.isBlank())throw IllegalStateException("Cloud returned an empty response; no answer shown.")
             val route=r.optJSONObject("route")
-            callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"))
-        }catch(e:Exception){callback(false,e.message?:"Cloud error","",null)} }
+            val sourceRows=r.optJSONArray("sources")?:JSONArray()
+            val sources=buildList{for(i in 0 until sourceRows.length()){
+                val row=sourceRows.optJSONObject(i)?:continue
+                val url=row.optString("url").trim();if(!url.startsWith("https://"))continue
+                add(KnowledgeSource(row.optString("title"),row.optString("source"),row.optString("license"),url))
+            }}
+            callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"),sources)
+        }catch(e:Exception){callback(false,e.message?:"Cloud error","",null,emptyList())} }
     }
     private fun request(path:String,method:String,payload:JSONObject?,authenticated:Boolean,voiceEpoch:Long?=null,readTimeoutMs:Int=45000):JSONObject{
         val base=endpoint()

@@ -44,6 +44,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import com.kingston.jarvis.brain.CloudBrainClient
+import com.kingston.jarvis.brain.KnowledgeItem
+import com.kingston.jarvis.brain.KnowledgeSource
+import com.kingston.jarvis.brain.BrainTask
+import com.kingston.jarvis.brain.BrainTaskStore
+import com.kingston.jarvis.brain.PromptLibraryEntry
+import com.kingston.jarvis.brain.PromptLibraryStore
 import com.kingston.jarvis.control.DeviceActionExecutor
 import com.kingston.jarvis.brain.LocalModelManager
 import com.kingston.jarvis.media.VideoEditor
@@ -176,7 +182,27 @@ class MainActivity:ComponentActivity(){
     var chatAttachmentStatus by remember{mutableStateOf("")}
     var chatAttachmentMenu by remember{mutableStateOf(false)}
     var chatAttachmentConsent by remember{mutableStateOf(false)}
+    var chatSources by remember{mutableStateOf(emptyList<KnowledgeSource>())}
     val chatScope=rememberCoroutineScope()
+    var memoryDrafts by remember{mutableStateOf(emptyMap<Int,String>())}
+    var newMemoryDraft by remember{mutableStateOf("")}
+    val taskStore=remember{BrainTaskStore(context)}
+    var brainTasks by remember{mutableStateOf(taskStore.load())}
+    var taskDraft by remember{mutableStateOf("")}
+    fun updateBrainTasks(next:List<BrainTask>){brainTasks=next;taskStore.save(next)}
+    val promptStore=remember{PromptLibraryStore(context)}
+    var promptEntries by remember{mutableStateOf(promptStore.load())}
+    var promptTitle by remember{mutableStateOf("")}
+    var promptDraft by remember{mutableStateOf("")}
+    var promptCategory by remember{mutableStateOf("Video")}
+    var promptStatus by remember{mutableStateOf("Prompts and corrections stay on this device")}
+    fun updatePromptEntries(next:List<PromptLibraryEntry>){promptEntries=next;promptStore.save(next)}
+    var knowledgeQuery by remember{mutableStateOf("")}
+    var knowledgeSource by remember{mutableStateOf("Official docs")}
+    var knowledgeResults by remember{mutableStateOf(emptyList<KnowledgeItem>())}
+    var savedKnowledge by remember{mutableStateOf(emptyList<KnowledgeItem>())}
+    var knowledgeStatus by remember{mutableStateOf("Search public, permissively licensed sources or official documentation")}
+
     val editProjectStore=remember{EditProjectStore(context)}
     var editProject by remember{mutableStateOf(editProjectStore.load()?:VideoEditProject())}
     val editUndoStack=remember{mutableStateListOf<VideoEditProject>()}
@@ -576,8 +602,15 @@ class MainActivity:ComponentActivity(){
             memoryStatus="SYNCING CLOUD MEMORY…"
             cloud.loadMemory{ok,items->main.post{
                 memoryItems=items
-                memoryStatus=if(ok)if(items.isEmpty())"No saved interactions yet." else "${items.size} saved interactions · cloud synced" else "Could not load cloud memory. Check connection."
+                memoryDrafts=items.associate{it.first to it.second}
+                memoryStatus=if(ok)if(items.isEmpty())"No saved interactions yet." else "${items.size} editable entries · cloud synced" else "Could not load cloud memory. Check connection."
             }}
+        }
+    }
+    LaunchedEffect(tab,authenticated){
+        if(tab=="LIBRARY"&&authenticated){
+            knowledgeStatus="Loading saved public sources…"
+            cloud.loadKnowledge{ok,items,status->main.post{savedKnowledge=items;knowledgeStatus=if(ok)status else status}}
         }
     }
 
@@ -699,6 +732,14 @@ class MainActivity:ComponentActivity(){
                                     Text(pair.second,color=Color.White,fontSize=12.sp,modifier=Modifier.fillMaxWidth(.94f).background(panel,RoundedCornerShape(12.dp)).padding(10.dp))
                                 }
                             }
+                            if(chatSources.isNotEmpty())Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                                Text("SOURCES · RETRIEVED FROM YOUR PUBLIC KNOWLEDGE LIBRARY",color=cyan,fontSize=9.sp)
+                                chatSources.forEach{source->
+                                    Text(source.title,color=Color.White,fontSize=10.sp)
+                                    Text("${source.source} · ${source.license}",color=muted,fontSize=9.sp)
+                                    TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,Uri.parse(source.url)))}}){Text("OPEN SOURCE",fontSize=9.sp)}
+                                }
+                            }
                         }
                         if(chatAttachments.isNotEmpty()){
                             Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
@@ -732,7 +773,7 @@ class MainActivity:ComponentActivity(){
                                 if((typedPrompt.isNotEmpty()||selectedUris.isNotEmpty())&&!chatBusy){
                                     if(!SafetyPolicy.authorize(prompt)){taskStatus="Blocked by safety policy";taskSource="Chat";mode=5}
                                     else{
-                                        chatBusy=true;taskSource="Chat";taskStatus="Preparing user-selected attachments";task=prompt;taskPlan=listOf("Process selected files locally","Send explicit user-selected content to Cloudflare Workers AI","Check and display the real response");mode=2
+                                        chatBusy=true;chatSources=emptyList();taskSource="Chat";taskStatus="Preparing user-selected attachments";task=prompt;taskPlan=listOf("Process selected files locally","Send explicit user-selected content to Cloudflare Workers AI","Check and display the real response");mode=2
                                         chatMessages=chatMessages+(displayPrompt to "Thinking…")
                                         if(!privateMode)saveChatHistory(context,chatMessages)
                                         chatDraft="";keyboard?.hide()
@@ -741,8 +782,9 @@ class MainActivity:ComponentActivity(){
                                                 chatAttachmentStatus=if(selectedUris.isEmpty())"" else "Preparing attachments locally…"
                                                 val payloads=withContext(Dispatchers.IO){ChatAttachmentProcessor.prepare(context,selectedUris)}
                                                 chatAttachmentStatus=if(selectedUris.isEmpty())"" else "Sending ${selectedUris.size} selected file(s) · no file copy is stored by JARVIS"
-                                                cloud.ask(prompt,payloads){ok,answer,model,plan->main.post{
+                                                cloud.ask(prompt,payloads){ok,answer,model,plan,sources->main.post{
                                                     chatBusy=false
+                                                    chatSources=if(ok)sources else emptyList()
                                                     if(!ok && (answer.contains("Session expired",true)||answer.contains("Login required",true)))cloudStatus="SESSION INVALID"
                                                     val updated=chatMessages.toMutableList()
                                                     if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to if(ok)answer else "Cloud error: $answer"
@@ -825,12 +867,24 @@ class MainActivity:ComponentActivity(){
                     }
                     "MEMORY"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Text("CLOUD MEMORY VAULT",color=cyan,fontSize=18.sp)
+                        Text("Editable entries belong to your signed-in cloud account. Save only information you want JARVIS to reuse.",color=muted,fontSize=10.sp)
                         Text(memoryStatus,color=muted,fontSize=11.sp)
+                        OutlinedTextField(value=newMemoryDraft,onValueChange={newMemoryDraft=it},modifier=Modifier.fillMaxWidth(),label={Text("New memory or correction")},maxLines=3)
+                        Button(onClick={
+                            val value=newMemoryDraft.trim()
+                            if(value.isNotBlank())cloud.addMemory(value){ok,status->main.post{
+                                memoryStatus=status
+                                if(ok){newMemoryDraft="";cloud.loadMemory{loaded,items->main.post{if(loaded){memoryItems=items;memoryDrafts=items.associate{it.first to it.second};memoryStatus="${items.size} editable entries · cloud synced"}}}}
+                            }}
+                        },modifier=Modifier.fillMaxWidth(),enabled=newMemoryDraft.isNotBlank()&&authenticated){Text("ADD MEMORY")}
                         memoryItems.forEachIndexed{index,item->
-                            Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp)){
-                                Text("MEMORY ${memoryItems.size-index}",color=cyan,fontSize=9.sp)
-                                Text(item.second,color=Color.White,fontSize=11.sp)
-                                TextButton(onClick={cloud.deleteMemory(item.first){ok->main.post{if(ok){memoryItems=memoryItems.filterNot{it.first==item.first};memoryStatus="Memory entry deleted from your cloud account."}else memoryStatus="Delete failed. Cloud did not confirm deletion."}}}){Text("DELETE FROM CLOUD",color=Color(0xFFFF9B9B),fontSize=10.sp)}
+                            Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                                Text("MEMORY ${memoryItems.size-index} · ID ${item.first}",color=cyan,fontSize=9.sp)
+                                OutlinedTextField(value=memoryDrafts[item.first]?:item.second,onValueChange={memoryDrafts=memoryDrafts+(item.first to it)},modifier=Modifier.fillMaxWidth(),label={Text("Edit memory")},maxLines=4)
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    OutlinedButton(onClick={val value=(memoryDrafts[item.first]?:item.second).trim();cloud.updateMemory(item.first,value){ok,status->main.post{memoryStatus=status;if(ok){memoryItems=memoryItems.map{if(it.first==item.first)item.first to value else it}}}},modifier=Modifier.weight(1f)){Text("SAVE EDIT")}
+                                    TextButton(onClick={cloud.deleteMemory(item.first){ok->main.post{if(ok){memoryItems=memoryItems.filterNot{it.first==item.first};memoryDrafts=memoryDrafts-item.first;memoryStatus="Memory entry deleted."}else memoryStatus="Delete failed. Cloud did not confirm deletion."}}},modifier=Modifier.weight(1f)){Text("DELETE",color=Color(0xFFFF9B9B),fontSize=10.sp)}
+                                }
                             }
                         }
                     }
@@ -851,16 +905,93 @@ class MainActivity:ComponentActivity(){
                         Text("No Android/Google TTS fallback or voice selector is used.",color=green,fontSize=10.sp)
                     }
                     "TASKS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                        Text("TASK CONTROL",color=cyan,fontSize=18.sp)
+                        Text("TASK CONTROL · OFFLINE LIST",color=cyan,fontSize=18.sp)
                         Text("SOURCE · $taskSource",color=green,fontSize=10.sp)
                         Text(task.ifBlank{"No task submitted"},color=Color.White,fontSize=13.sp)
                         Text("STATUS · $taskStatus",color=muted,fontSize=11.sp)
-                        Text("PLAN",color=cyan,fontSize=12.sp)
+                        Text("PLANNER STEPS",color=cyan,fontSize=12.sp)
                         taskPlan.forEachIndexed{i,step->Text("${i+1}. $step",color=Color.White,fontSize=11.sp)}
-                        Text("Task execution is limited to real supported cloud responses. External device actions are not claimed.",color=muted,fontSize=10.sp)
+                        OutlinedButton(onClick={if(taskPlan.isNotEmpty()){val additions=taskPlan.map{BrainTask(title=it)};updateBrainTasks(brainTasks+additions);taskStatus="${additions.size} plan step(s) saved locally"}},modifier=Modifier.fillMaxWidth(),enabled=taskPlan.isNotEmpty()){Text("SAVE PLAN AS LOCAL TASKS")}
+                        Spacer(Modifier.fillMaxWidth().height(1.dp).background(muted.copy(alpha=.25f)))
+                        Text("MY TASKS · ${brainTasks.count{!it.done}} OPEN / ${brainTasks.size} TOTAL",color=cyan,fontSize=12.sp)
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            OutlinedTextField(value=taskDraft,onValueChange={taskDraft=it},modifier=Modifier.weight(1f),label={Text("Add a task")},singleLine=true)
+                            Button(onClick={val title=taskDraft.trim();if(title.isNotBlank()){updateBrainTasks(listOf(BrainTask(title=title))+brainTasks);taskDraft=""}},enabled=taskDraft.isNotBlank()){Text("ADD")}
+                        }
+                        brainTasks.forEach{savedTask->
+                            Row(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(horizontal=8.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+                                Checkbox(checked=savedTask.done,onCheckedChange={done->updateBrainTasks(brainTasks.map{if(it.id==savedTask.id)it.copy(done=done)else it})})
+                                Text(savedTask.title,color=if(savedTask.done)muted else Color.White,fontSize=11.sp,modifier=Modifier.weight(1f))
+                                TextButton(onClick={updateBrainTasks(brainTasks.filterNot{it.id==savedTask.id})}){Text("DELETE",color=Color(0xFFFF9B9B),fontSize=9.sp)}
+                            }
+                        }
+                        Text("Tasks are stored locally and work offline. Planner output is a suggested checklist only; JARVIS does not claim to have executed the steps.",color=muted,fontSize=10.sp)
+                    }
+                    "LIBRARY"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){
+                        Text("PUBLIC KNOWLEDGE LIBRARY",color=cyan,fontSize=18.sp)
+                        Text("Search official docs and public GitHub / Hugging Face metadata. Only compatible public licences are listed; docs are reference links, not copied pages.",color=muted,fontSize=10.sp)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                            listOf("GitHub","Hugging Face","Official docs").forEach{source->TextButton(onClick={knowledgeSource=source}){Text(source,color=if(knowledgeSource==source)cyan else muted,fontSize=9.sp)}}
+                        }
+                        OutlinedTextField(value=knowledgeQuery,onValueChange={knowledgeQuery=it},modifier=Modifier.fillMaxWidth(),label={Text("Search public source metadata")},singleLine=true)
+                        Button(onClick={
+                            knowledgeStatus="Searching $knowledgeSource…";knowledgeResults=emptyList()
+                            cloud.searchKnowledge(knowledgeQuery,when(knowledgeSource){"GitHub"->"github";"Hugging Face"->"huggingface";else->"docs"}){ok,items,status->main.post{knowledgeResults=items;knowledgeStatus=status}}
+                        },modifier=Modifier.fillMaxWidth(),enabled=knowledgeQuery.isNotBlank()&&authenticated){Text("SEARCH $knowledgeSource")}
+                        Text(knowledgeStatus,color=muted,fontSize=10.sp)
+                        knowledgeResults.forEach{item->
+                            Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                Text(item.title,color=Color.White,fontSize=12.sp)
+                                Text("${item.source} · ${item.license}",color=cyan,fontSize=9.sp)
+                                Text(item.description,color=muted,fontSize=10.sp)
+                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,Uri.parse(item.url)))}}){Text("OPEN SOURCE",fontSize=9.sp)}
+                                    TextButton(onClick={cloud.saveKnowledge(item){ok,status->main.post{knowledgeStatus=status;if(ok)cloud.loadKnowledge{loaded,items,loadStatus->main.post{if(loaded)savedKnowledge=items;knowledgeStatus=loadStatus}}}}}){Text("SAVE TO LIBRARY",color=green,fontSize=9.sp)}
+                                }
+                            }
+                        }
+                        Text("SAVED KNOWLEDGE · ${savedKnowledge.size}",color=cyan,fontSize=12.sp)
+                        savedKnowledge.forEach{item->
+                            Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(8.dp)){
+                                Text(item.title,color=Color.White,fontSize=11.sp)
+                                Text("${item.source} · ${item.license}",color=muted,fontSize=9.sp)
+                                Text(item.description.take(500),color=muted,fontSize=9.sp)
+                                TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,Uri.parse(item.url)))}}){Text("OPEN REFERENCE",fontSize=9.sp)}
+                            }
+                        }
+                        Spacer(Modifier.fillMaxWidth().height(1.dp).background(muted.copy(alpha=.25f)))
+                        Text("MY PROMPTS & CORRECTIONS · LOCAL ONLY",color=cyan,fontSize=12.sp)
+                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            TextButton(onClick={promptCategory="Image"}){Text("IMAGE",color=if(promptCategory=="Image")cyan else muted,fontSize=10.sp)}
+                            TextButton(onClick={promptCategory="Video"}){Text("VIDEO",color=if(promptCategory=="Video")cyan else muted,fontSize=10.sp)}
+                        }
+                        OutlinedTextField(value=promptTitle,onValueChange={promptTitle=it},modifier=Modifier.fillMaxWidth(),label={Text("Prompt title")},singleLine=true)
+                        OutlinedTextField(value=promptDraft,onValueChange={promptDraft=it},modifier=Modifier.fillMaxWidth(),label={Text("Write prompt or correction")},minLines=4,maxLines=8)
+                        Button(onClick={val value=promptDraft.trim();if(value.isNotBlank()){updatePromptEntries(listOf(PromptLibraryEntry(category=promptCategory,title=promptTitle.ifBlank{"$promptCategory prompt"},prompt=value))+promptEntries);promptTitle="";promptDraft="";promptStatus="Saved on this device"}},modifier=Modifier.fillMaxWidth(),enabled=promptDraft.isNotBlank()){Text("SAVE MY PROMPT")}
+                        Text(promptStatus,color=muted,fontSize=9.sp)
+                        promptEntries.forEach{entry->
+                            var editedTitle by remember(entry.id,entry.title){mutableStateOf(entry.title)}
+                            var editedPrompt by remember(entry.id,entry.prompt){mutableStateOf(entry.prompt)}
+                            Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                                Text("${entry.category.uppercase()} · SAVED PROMPT",color=cyan,fontSize=9.sp)
+                                OutlinedTextField(value=editedTitle,onValueChange={editedTitle=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Title")})
+                                OutlinedTextField(value=editedPrompt,onValueChange={editedPrompt=it},modifier=Modifier.fillMaxWidth(),minLines=3,maxLines=7,label={Text("Edit prompt / correction")})
+                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    TextButton(onClick={updatePromptEntries(promptEntries.map{if(it.id==entry.id)it.copy(title=editedTitle,prompt=editedPrompt,updatedAt=System.currentTimeMillis())else it});promptStatus="Prompt correction saved locally"}){Text("SAVE EDIT",fontSize=9.sp)}
+                                    TextButton(onClick={updatePromptEntries(promptEntries.filterNot{it.id==entry.id})}){Text("DELETE",color=Color(0xFFFF9B9B),fontSize=9.sp)}
+                                }
+                            }
+                        }
+                        Text("No commercial AI outputs are collected. Local inference is not integrated; offline support currently covers local tasks, saved prompts, memory-independent commands and planning.",color=muted,fontSize=10.sp)
                     }
                     "SET"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text("SETTINGS",color=cyan,fontSize=20.sp)
+                        Text("Workspace",color=cyan,fontSize=14.sp)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            OutlinedButton(onClick={tab="MEMORY"},modifier=Modifier.weight(1f)){Text("MEMORY")}
+                            OutlinedButton(onClick={tab="TASKS"},modifier=Modifier.weight(1f)){Text("TASKS")}
+                        }
+                        OutlinedButton(onClick={tab="LIBRARY"},modifier=Modifier.fillMaxWidth()){Text("KNOWLEDGE & PROMPT LIBRARY")}
                         Text("Account",color=cyan,fontSize=14.sp)
                         Text(if(authenticated)"Signed in · cloud account active" else "Signed out",color=Color.White,fontSize=11.sp)
                         Text("Voice",color=cyan,fontSize=14.sp)
@@ -922,11 +1053,11 @@ class MainActivity:ComponentActivity(){
                         Text("ADVANCED",color=cyan,fontSize=14.sp)
                         OutlinedTextField(value=endpoint,onValueChange={endpoint=it},modifier=Modifier.fillMaxWidth(),label={Text("Cloud Brain URL")},singleLine=true)
                         Button(onClick={cloud.setEndpoint(endpoint);verifyBusy=true;connectionStatus="CHECKING CLOUD CONNECTION…";cloud.check{ok,s->main.post{verifyBusy=false;connectionStatus=s;cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"}}},modifier=Modifier.fillMaxWidth(),enabled=!verifyBusy){if(verifyBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp);else Text("VERIFY CLOUD CONNECTION")}
-                        Divider(color=muted.copy(alpha=.25f))
+                        Spacer(Modifier.fillMaxWidth().height(1.dp).background(muted.copy(alpha=.25f)))
                         Text("ACCOUNT",color=cyan,fontSize=14.sp)
                         Text(if(authenticated)"Signed in to the cloud brain." else "Signed out.",color=muted,fontSize=11.sp)
                         if(authenticated)Button(onClick={cloud.logout();authenticated=false;tab="LOGIN";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
-                        Divider(color=muted.copy(alpha=.25f))
+                        Spacer(Modifier.fillMaxWidth().height(1.dp).background(muted.copy(alpha=.25f)))
                         Text("OPTIONAL LOCAL MODEL",color=cyan,fontSize=14.sp)
                         Text("Qwen3.5-0.8B Q4_0 · 563 MB · Apache-2.0",color=Color.White,fontSize=11.sp)
                         Text(localModelStatus,color=muted,fontSize=10.sp)
@@ -943,7 +1074,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
             }
-            if(authenticated) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){listOf("LIVE","CHAT","VOICE").forEach{label->TextButton(onClick={tab=label;mode=if(label=="LIVE")0 else if(label=="VOICE")1 else 0}){Text(label,color=if(tab==label)cyan else muted,fontSize=11.sp)}}}
+            if(authenticated) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){listOf("LIVE","CHAT","VOICE","LIBRARY").forEach{label->TextButton(onClick={tab=label;mode=if(label=="LIVE")0 else if(label=="VOICE")1 else 0}){Text(label,color=if(tab==label)cyan else muted,fontSize=10.sp)}}}
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){Image(painterResource(R.drawable.kingston_logo),contentDescription="Kingston creator logo",modifier=Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Made by Kingston",color=muted,fontSize=10.sp)}
         }
     }

@@ -20,6 +20,7 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -69,12 +70,26 @@ class VideoEditor(private val context:Context){
                 }
                 val overlayBitmap=createOverlay(project,segment,width,height)
                 if(overlayBitmap!=null){val overlay=BitmapOverlay.createStaticBitmapOverlay(overlayBitmap);overlays+=overlay to overlayBitmap;effects+=OverlayEffect(listOf(overlay))}
-                val builder=EditedMediaItem.Builder(media).setFrameRate(30).setRemoveAudio(project.meeshoMode||project.muteSourceAudio).setEffects(Effects(emptyList(),effects))
+                val removeSourceAudio=project.meeshoMode||project.muteSourceAudio
+                val audioProcessors=mutableListOf<androidx.media3.common.audio.AudioProcessor>()
                 val baseSpeed=(segment.speed.takeIf{it!=1f}?:project.speed).coerceIn(0.5f,2f)
-                if(project.speedRamp||segment.speedRamp){
-                    builder.setSpeed(SpeedRampProvider(listOf(SpeedKeyframe(0L,baseSpeed),SpeedKeyframe(1000L,(baseSpeed*1.55f).coerceAtMost(3f)),SpeedKeyframe(2200L,(baseSpeed*0.65f).coerceAtLeast(0.35f)),SpeedKeyframe(3600L,baseSpeed)))
-                }else if(baseSpeed!=1f){builder.setSpeed(SpeedRampProvider(listOf(SpeedKeyframe(0L,baseSpeed))))}
-                builder.build()
+                val speedProvider:SpeedRampProvider?=when{
+                    project.speedRamp||segment.speedRamp->SpeedRampProvider(listOf(SpeedKeyframe(0L,baseSpeed),SpeedKeyframe(1000L,(baseSpeed*1.55f).coerceAtMost(3f)),SpeedKeyframe(2200L,(baseSpeed*0.65f).coerceAtLeast(0.35f)),SpeedKeyframe(3600L,baseSpeed)))
+                    baseSpeed!=1f->SpeedRampProvider(listOf(SpeedKeyframe(0L,baseSpeed)))
+                    else->null
+                }
+                if(speedProvider!=null){
+                    if(removeSourceAudio){
+                        // Source audio is removed for Meesho exports, so only video timestamps need retiming.
+                        effects.add(0,SpeedChangeEffect(speedProvider))
+                    }else{
+                        // Keep original audio/video synchronized when the user explicitly retains clip audio.
+                        val pairedSpeedEffects=Effects.createExperimentalSpeedChangingEffect(speedProvider)
+                        audioProcessors+=pairedSpeedEffects.first
+                        effects.add(0,pairedSpeedEffects.second)
+                    }
+                }
+                EditedMediaItem.Builder(media).setFrameRate(30).setRemoveAudio(removeSourceAudio).setEffects(Effects(audioProcessors,effects)).build()
             }
             val videoSequence=EditedMediaItemSequence.Builder().addItems(videoItems).build()
             val sequences=mutableListOf(videoSequence)
