@@ -122,12 +122,12 @@ async function route(req:Request,env:Env):Promise<Response>{
   if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Quality-probe authorization failed"},401);
   const x=await body<{prompt:string,model?:string,voice_mode?:boolean}>(req),prompt=(x.prompt||"").trim();
   if(!prompt||prompt.length>1200)return json({error:"Prompt must contain 1-1200 characters"},400);
-  const voiceMode=x.voice_mode===true,tamilScript=/[\u0B80-\u0BFF]/.test(prompt);
-  const fastModel=tamilScript?"@cf/aisingapore/gemma-sea-lion-v4-27b-it":"@cf/google/gemma-4-26b-a4b-it";
+  const voiceMode=x.voice_mode===true;
+  const fastModel=MODEL_DEFAULT;
   const requestedModel=x.model||(voiceMode?fastModel:(env.JARVIS_MODEL||MODEL_DEFAULT));
   const allowedModels=[MODEL_DEFAULT,"@cf/aisingapore/gemma-sea-lion-v4-27b-it","@cf/google/gemma-4-26b-a4b-it"];
   if(!allowedModels.includes(requestedModel))return json({error:"Model is not on the quality-probe allowlist"},400);
-  const model=requestedModel,started=Date.now(),usageDay=utcDay(),limit=dailyNeuronLimit(env),outputBudget=voiceMode?192:800;
+  const model=requestedModel,started=Date.now(),usageDay=utcDay(),limit=dailyNeuronLimit(env),outputBudget=voiceMode?256:800;
   const system="You are JARVIS. Answer accurately in the user's language and script. For Tamil script, use natural friendly Tamil. For Tanglish, use only Latin-script spoken Tamil mixed with simple English; do not append English translations. Never claim external actions.";
   const estimatedInputTokens=Math.max(1,Math.ceil(encoder.encode(system+prompt).length/2)),rates=tokenNeuronRates(model);
   const reservedNeurons=Math.max(1,Math.ceil((estimatedInputTokens*rates.input+outputBudget*rates.output)/1000000)+2);
@@ -252,10 +252,11 @@ async function route(req:Request,env:Env):Promise<Response>{
   const tanglish=/\b(naan|nan|nee|neenga|enna|epdi|epadi|irukku|iruka|pannu|panna|sollu|venum|illai|seri|romba|konjam|tanglish)\b/i.test(prompt);
   const editPlanTask=/edit.?plan|video.*(?:json|reel)|reel.*json|json.*(?:video|edit)/i.test(prompt);
   const voiceMode=x.voice_mode===true;
-  const model=voiceMode?(tamilScript?"@cf/aisingapore/gemma-sea-lion-v4-27b-it":"@cf/google/gemma-4-26b-a4b-it"):(editPlanTask||tanglish)?"@cf/google/gemma-4-26b-a4b-it":tamilScript?"@cf/aisingapore/gemma-sea-lion-v4-27b-it":(env.JARVIS_MODEL||MODEL_DEFAULT);
+  const model=voiceMode?MODEL_DEFAULT:(editPlanTask||tanglish)?"@cf/google/gemma-4-26b-a4b-it":tamilScript?"@cf/aisingapore/gemma-sea-lion-v4-27b-it":(env.JARVIS_MODEL||MODEL_DEFAULT);
   const usageDay=utcDay(),limit=dailyNeuronLimit(env),audioSeconds=Math.max(0,Math.min(60,Number(x.audio_seconds)||0));
   const modelContext=voiceMode?context.slice(0,1400):tanglish?context.slice(0,2600):context;
-  const outputBudget=voiceMode?192:tanglish?384:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200)));
+  const wantsLongReply=/\b(long|detailed|detail|in detail|step by step|explain|full|continue|keep talking|more detail|long ah|full ah)\b|விரிவாக|முழுமையாக|தொடர்ந்து/i.test(prompt);
+  const outputBudget=voiceMode?(wantsLongReply?1600:256):tanglish?384:Math.min(1600,Math.max(128,Number(env.JARVIS_MAX_OUTPUT_TOKENS||1200)));
   const systemPrompt="You are JARVIS, a truthful assistant. Follow the user language and script. For Tanglish, use only Latin-script Tamil spoken naturally with simple English mixed in; do not append English translations or use Tamil script. Example: user says 'Nee enna help panna mudiyum?'; answer 'Naan ungalukku questions-ku answer solla, coding explain panna, video edit plan create panna help pannuren.' Never answer a Tanglish request in English-only prose. For Tamil script, use natural friendly Tamil and do not describe yourself as a language model. When asked for an edit plan, return valid JSON only, without Markdown fences. Use retrieved context only when relevant. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions.";
   const userMessage="Context:\n"+(modelContext||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt;
   const rates=tokenNeuronRates(model),estimatedInputTokens=Math.max(1,Math.ceil(encoder.encode(systemPrompt+userMessage).length/2));
@@ -264,7 +265,9 @@ async function route(req:Request,env:Env):Promise<Response>{
   if(reservation!=="ok")return await dailyNeuronLimitResponse(env,reservation==="account"?"__account__":uid,usageDay,limit,reservation);
   let settled=false;
   try{
-   const out:any=await env.AI.run(model,{messages:[{role:"system",content:systemPrompt},{role:"user",content:userMessage}],max_tokens:outputBudget,temperature:0.35});
+   const modelStartedAt=Date.now();
+   const out:any=await env.AI.run(model,{messages:[{role:"system",content:systemPrompt},{role:"user",content:userMessage}],max_tokens:outputBudget,temperature:0.35,...(voiceMode?{reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}}:{})});
+   const workerModelTimeMs=Date.now()-modelStartedAt;
    const raw=out?.response??out?.choices?.[0]?.message?.content??"";
    const answer=normalizeAnswer(prompt,raw);if(!answer)throw new Error("empty_model_response");
    const providerUsage=out?.usage||{},providerInput=Number(providerUsage.prompt_tokens??providerUsage.input_tokens),providerOutput=Number(providerUsage.completion_tokens??providerUsage.output_tokens);
@@ -281,7 +284,7 @@ async function route(req:Request,env:Env):Promise<Response>{
     await env.DB.prepare("INSERT INTO memories(user_id,kind,content,created_at) VALUES(?,?,?,?)").bind(uid,"interaction",memory,now()).run();
     await env.DB.prepare("DELETE FROM memories WHERE user_id=? AND id NOT IN (SELECT id FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 200)").bind(uid,uid).run();
    }
-   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},sources:docs.results||[],memory_used:(memories.results||[]).length,memory_saved:!sensitive,plan:plan(prompt),usage:{input_tokens:inputTokens,output_tokens:outputTokens,neurons:actualNeurons,source:hasProviderTokens?"provider_tokens":"estimated_tokens",daily_used_neurons:usage.used_neurons,account_used_neurons:accountUsage.used_neurons,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),reset_at:nextUtcReset()},self_check:{success:true,check:"non-empty model response"}});
+   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},worker_model_time_ms:workerModelTimeMs,sources:docs.results||[],memory_used:(memories.results||[]).length,memory_saved:!sensitive,plan:plan(prompt),usage:{input_tokens:inputTokens,output_tokens:outputTokens,neurons:actualNeurons,source:hasProviderTokens?"provider_tokens":"estimated_tokens",daily_used_neurons:usage.used_neurons,account_used_neurons:accountUsage.used_neurons,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),reset_at:nextUtcReset()},self_check:{success:true,check:"non-empty model response"}});
   }catch(e:any){if(!settled)await releaseSharedDailyNeurons(env,uid,usageDay,reservedNeurons);const msg=String(e?.message||e);const limited=/limit|quota|neurons|429|rate/i.test(msg);await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,limited?"cloud_limit":"cloud_inference_error",now()).run();return json({status:limited?"limit_reached":"cloud_error",answer:limited?"Daily JARVIS AI Neuron budget reached. Usage resets at 00:00 UTC.":"Cloud AI is temporarily unavailable. No reply was generated. Check connection and retry; Local model is used only if you explicitly enabled it.",error_code:limited?"DAILY_NEURON_LIMIT":"CLOUD_INFERENCE_ERROR",limit_message:limited?"Daily JARVIS AI budget reached. Usage resets at 00:00 UTC.":undefined,route:{provider:"Cloudflare Workers AI",model}},limited?429:503);}
  }
  if(path==="/v1/memory"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT id,kind,content,created_at FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 200").bind(uid).all();return json({items:rows.results||[]});}

@@ -32,6 +32,22 @@ class PiperRasaTamilTts(context: Context) {
 
     data class SampleMetrics(val synthesisMs: Long, val durationSeconds: Float, val sampleRate: Int, val sampleCount: Int)
 
+    fun isReady(): Boolean = engine != null
+
+    /** Load the local voice engine in the background before the first live reply is needed. */
+    fun prepare(callback: (Boolean, Long, String) -> Unit = { _, _, _ -> }) {
+        if (engine != null) {
+            main.post { callback(true, 0L, "already prepared") }
+            return
+        }
+        executor.execute {
+            val started = System.nanoTime()
+            val result = runCatching { ensureEngine() }
+            val elapsed = (System.nanoTime() - started) / 1_000_000L
+            main.post { callback(result.isSuccess, elapsed, result.exceptionOrNull()?.message.orEmpty()) }
+        }
+    }
+
     fun speakTamil(text: String, onAmplitude: (Float) -> Unit = {}, onFirstAudio: (Long) -> Unit = {}, callback: (String) -> Unit) {
         cancelled.set(false)
         lastFirstAudioLatencyMs = null
@@ -42,14 +58,34 @@ class PiperRasaTamilTts(context: Context) {
         }
     }
 
-    /** Measures time until complete synthesized audio is ready (the bundled JNI callback API is intentionally avoided). */
+    /** Measures synthesis through the first successful AudioTrack write, matching the live path. */
     fun benchmarkFirstAudioMs(text: String): Long {
         require(text.isNotBlank()) { "No Tamil text to benchmark" }
         val firstSentence = speechChunks(text).first()
         val started = System.nanoTime()
         val generated = synthesize(firstSentence)
-        check(generated.samples.isNotEmpty()) { "sherpa-onnx produced no first-sentence audio samples" }
-        return (System.nanoTime() - started) / 1_000_000L
+        val samples = generated.samples
+        check(samples.isNotEmpty()) { "sherpa-onnx produced no first-sentence audio samples" }
+        val sampleRate = generated.sampleRate
+        val minBuffer = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        check(minBuffer > 0) { "Android audio output is unavailable ($minBuffer)" }
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+            .setBufferSizeInBytes(max(minBuffer, 16384))
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+        try {
+            track.play()
+            val count = minOf(2048, samples.size)
+            val pcm = ShortArray(count) { (samples[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
+            val written = track.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+            check(written > 0) { "AudioTrack did not accept the first speech samples ($written)" }
+            return (System.nanoTime() - started) / 1_000_000L
+        } finally {
+            runCatching { track.stop() }
+            track.release()
+        }
     }
 
     /** Used by CI instrumentation to produce a real WAV from the bundled model. */
@@ -135,7 +171,7 @@ class PiperRasaTamilTts(context: Context) {
                 sentence.split(Regex("\\s+")).forEach { word ->
                     if (current.isNotEmpty() && current.length + word.length + 1 > 260) {
                         chunks += current.toString()
-                        current.clear()
+                        current.setLength(0)
                     }
                     if (current.isNotEmpty()) current.append(' ')
                     current.append(word)

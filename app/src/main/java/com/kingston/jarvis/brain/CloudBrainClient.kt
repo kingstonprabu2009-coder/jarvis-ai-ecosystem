@@ -56,20 +56,20 @@ class CloudBrainClient(context: Context) {
             if(voiceRequestCurrent(epoch)) callback(true,transcript,"Whisper Tamil · ${result.optLong("latency_ms",-1)} ms")
         } catch(e:Exception){if(voiceRequestCurrent(epoch)) callback(false,"",e.message?:"Tamil STT request failed")} }
     }
-    fun askVoice(prompt:String,audioSeconds:Double=0.0,callback:(Boolean,String,String,JSONObject?)->Unit){
+    fun askVoice(prompt:String,audioSeconds:Double=0.0,callback:(Boolean,String,String,JSONObject?,Long)->Unit){
         val epoch=voiceGeneration
         voiceExecutor.execute { try {
             if(!voiceRequestCurrent(epoch)) return@execute
             if(token().isBlank()) throw IllegalStateException("Sign in to the cloud brain in Settings first.")
-            val r=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt).put("voice_mode",true).put("audio_seconds",audioSeconds.coerceIn(0.0,60.0)),true,epoch)
+            val r=request("/v1/brain/ask","POST",JSONObject().put("prompt",prompt).put("voice_mode",true).put("audio_seconds",audioSeconds.coerceIn(0.0,60.0)),true,epoch,120000)
             if(!voiceRequestCurrent(epoch)) return@execute
             val status=r.optString("status")
             if(status!="ok")throw IllegalStateException(r.optString("limit_message").ifBlank{r.optString("answer",r.optString("error","Cloud did not generate a reply"))})
             val answer=r.optString("answer")
             if(answer.isBlank())throw IllegalStateException("Cloud returned an empty response; no answer shown.")
             val route=r.optJSONObject("route")
-            callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"))
-        }catch(e:Exception){if(voiceRequestCurrent(epoch)) callback(false,e.message?:"Cloud error","",null)} }
+            callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"),r.optLong("worker_model_time_ms",-1L))
+        }catch(e:Exception){if(voiceRequestCurrent(epoch)) callback(false,e.message?:"Cloud error","",null,-1L)} }
     }
     private fun requestAudio(path:String,audio:ByteArray,epoch:Long):JSONObject{
         if(!voiceRequestCurrent(epoch)) throw CancellationException("Voice session stopped")
@@ -147,7 +147,7 @@ class CloudBrainClient(context: Context) {
             callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"))
         }catch(e:Exception){callback(false,e.message?:"Cloud error","",null)} }
     }
-    private fun request(path:String,method:String,payload:JSONObject?,authenticated:Boolean,voiceEpoch:Long?=null):JSONObject{
+    private fun request(path:String,method:String,payload:JSONObject?,authenticated:Boolean,voiceEpoch:Long?=null,readTimeoutMs:Int=45000):JSONObject{
         val base=endpoint()
         if(base.isBlank())throw IllegalStateException("Set the Cloud Brain URL in Settings.")
         val c=(URL(base+path).openConnection() as HttpURLConnection)
@@ -158,7 +158,7 @@ class CloudBrainClient(context: Context) {
             // afterwards throws "Cannot set request property after connection is made".
             c.requestMethod=method
             c.connectTimeout=9000
-            c.readTimeout=45000
+            c.readTimeout=readTimeoutMs
             c.useCaches=false
             c.setRequestProperty("Accept","application/json")
             if(payload!=null){

@@ -135,19 +135,23 @@ class JarvisUiSmokeTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
         outputDir.mkdirs()
-        val sample = File(outputDir, "piper-rasa-male-sample.wav")
-        val voice = PiperRasaTamilTts(context)
-        try {
+        val voice = requireNotNull(compose.activity.debugPiperTts) { "App Piper Rasa TTS instance unavailable" }
+        run {
             val phrase = "வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை."
-            val firstAudioLatencies = mutableListOf<Long>()
-            repeat(20) { firstAudioLatencies += voice.benchmarkFirstAudioMs(phrase) }
-            val warm = firstAudioLatencies.drop(1).sorted()
-            val median = (warm[9] + warm[10]) / 2
-            val p95 = warm[18]
+            val prewarmLatch = java.util.concurrent.CountDownLatch(1)
+            var prewarmReady = false
+            var prewarmMs = -1L
+            var prewarmError = ""
+            voice.prepare { ready, elapsed, error -> prewarmReady = ready; prewarmMs = elapsed; prewarmError = error; prewarmLatch.countDown() }
+            check(prewarmLatch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Piper Rasa background prewarm timed out" }
+            check(prewarmReady) { "Piper Rasa background prewarm failed: $prewarmError" }
+            val firstAudioLatencies = (1..20).map { voice.benchmarkFirstAudioMs(phrase) }.sorted()
+            val median = (firstAudioLatencies[9] + firstAudioLatencies[10]) / 2
+            val p95 = firstAudioLatencies[18]
             val sample = File(outputDir, "piper-rasa-male-sample.wav")
             val metrics = voice.synthesizeWavBlocking(phrase, sample)
             val report = File(outputDir, "piper-rasa-benchmark.txt")
-            report.writeText("runs=20\nfirst_audio_cold_ms=${firstAudioLatencies.first()}\nfirst_audio_warm_runs=19\nfirst_audio_warm_median_ms=$median\nfirst_audio_warm_p95_ms=$p95\nfirst_audio_target_ms=2000\np95_under_target=${p95 < 2000L}\nfull_synthesis_ms=${metrics.synthesisMs}\nsample_rate_hz=${metrics.sampleRate}\nsample_duration_seconds=${metrics.durationSeconds}\nvoice=Piper Rasa Male Medium\nengine=sherpa-onnx\n")
+            report.writeText("runs=20\nprewarm_ms=$prewarmMs\nprewarm_note=${prewarmError.ifBlank{"ready"}}\nfirst_audio_warm_runs=20\nfirst_audio_warm_median_ms=$median\nfirst_audio_warm_p95_ms=$p95\nfirst_audio_target_ms=2000\np95_under_target=${p95 < 2000L}\nfull_synthesis_ms=${metrics.synthesisMs}\nsample_rate_hz=${metrics.sampleRate}\nsample_duration_seconds=${metrics.durationSeconds}\nvoice=Piper Rasa Male Medium\nengine=sherpa-onnx\n")
             check(firstAudioLatencies.all { it > 0L }) { "First audio latency measurements were invalid" }
             check(sample.isFile && sample.length() > 10_000L) { "Piper Rasa WAV sample was not generated" }
             check(metrics.sampleRate == 22050) { "Expected 22050 Hz audio, got ${metrics.sampleRate}" }
@@ -186,9 +190,7 @@ class JarvisUiSmokeTest {
             val longMetrics = voice.synthesizeWavBlocking(longSpeech, longWav)
             check(longWav.isFile && longMetrics.durationSeconds > 5f) { "Long reply WAV was not synthesized completely" }
             android.util.Log.i("JarvisPiperTtsTest", "Generated 30 Tamil/English/Tanglish WAV samples plus a long-reply WAV")
-            android.util.Log.i("JarvisPiperTtsTest", "Piper Rasa 20-run first-audio benchmark: cold=${firstAudioLatencies.first()}ms warm median=${median}ms warm p95=${p95}ms; full=${metrics.synthesisMs}ms")
-        } finally {
-            voice.release()
+            android.util.Log.i("JarvisPiperTtsTest", "Piper Rasa prewarm=${prewarmMs}ms; 20-run warm first-audio median=${median}ms p95=${p95}ms; full=${metrics.synthesisMs}ms")
         }
     }
 

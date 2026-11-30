@@ -24,6 +24,9 @@ class TamilSpeechTextTest {
         assertTrue(speech.contains("ஏ ஐ"))
         assertTrue(speech.contains("ஏழு மணி முப்பது"))
         assertTrue(speech.contains("ஐநூறு ரூபாய்"))
+        val decimal = TamilSpeechText.forSpeech("₹12.50 and 15%")
+        assertTrue(decimal.contains("பன்னிரண்டு ரூபாய் ஐம்பது பைசா"))
+        assertTrue(decimal.contains("பதினைந்து சதவீதம்"))
         assertFalse(speech.contains("₹"))
         assertFalse(speech.contains(":"))
     }

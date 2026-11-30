@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -47,6 +48,7 @@ import com.kingston.jarvis.voice.PiperRasaTamilTts
 import com.kingston.jarvis.voice.MicrophoneCapture
 import com.kingston.jarvis.voice.SherpaTamilAsr
 import com.kingston.jarvis.voice.TamilSpeechText
+import com.kingston.jarvis.voice.LocalCommandRouter
 import com.kingston.jarvis.voice.VoiceSessionGate
 import com.kingston.jarvis.voice.VoiceStage
 import org.json.JSONArray
@@ -87,14 +89,15 @@ class MainActivity:ComponentActivity(){
     @Volatile var debugOrbFrameMs: Float = 0f
     @Volatile var debugOrbFps: Int = 0
     @Volatile var debugSherpaAsr: SherpaTamilAsr? = null
+    @Volatile var debugPiperTts: PiperRasaTamilTts? = null
     private var renderStatus by mutableStateOf("No render started")
     private val pickVideo=registerForActivityResult(ActivityResultContracts.GetMultipleContents()){uris:List<Uri>->
         if(uris.isNotEmpty())VideoEditor(this).exportSequence(uris.map{VideoSegment(it)},{renderStatus=it},{r->renderStatus=if(r.isSuccess)"Saved: ${r.getOrNull()?.name}" else "Render error: ${r.exceptionOrNull()?.message}"})
     }
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={pickVideo.launch("video/*")},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it})}}
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={pickVideo.launch("video/*")},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it},onTtsCreated={debugPiperTts=it})}}
 }
 
-@Composable private fun JarvisApp(onPickVideo:()->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit){
+@Composable private fun JarvisApp(onPickVideo:()->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit,onTtsCreated:(PiperRasaTamilTts)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
     var notificationsOn by remember{mutableStateOf(settingsPrefs.getBoolean("notifications",true))}
@@ -112,7 +115,7 @@ class MainActivity:ComponentActivity(){
     val cloud=remember{CloudBrainClient(context)}
     val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
-    val ttsController=remember{PiperRasaTamilTts(context)}
+    val ttsController=remember{PiperRasaTamilTts(context).also(onTtsCreated)}
     var orbView by remember{mutableStateOf<OrbView?>(null)}
     var authenticated by remember{mutableStateOf(cloud.isLoggedIn())}
     var tab by remember{mutableStateOf(if(authenticated)"LIVE" else "LOGIN")}
@@ -157,6 +160,12 @@ class MainActivity:ComponentActivity(){
     var frameMs by remember{mutableFloatStateOf(0f)}
     var fps by remember{mutableIntStateOf(0)}
     var ttsFirstAudioMs by remember{mutableStateOf<Long?>(null)}
+    var ttsWarmReady by remember{mutableStateOf(ttsController.isReady())}
+    var ttsWarmStatus by remember{mutableStateOf("Waiting for authenticated session")}
+    var ttsPrewarmMs by remember{mutableStateOf<Long?>(null)}
+    var cloudRoundTripMs by remember{mutableStateOf<Long?>(null)}
+    var cloudWorkerMs by remember{mutableStateOf<Long?>(null)}
+    var localCommandLatencyMs by remember{mutableStateOf<Long?>(null)}
     var localModelStatus by remember{mutableStateOf(localModel.status())}
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
@@ -165,6 +174,22 @@ class MainActivity:ComponentActivity(){
             sherpaAsrReady=result.isSuccess
             sherpaAsrStatus=if(result.isSuccess)"Ready · sherpa-onnx Tamil/Tanglish streaming · 320 ms chunks" else "Unavailable · ${result.exceptionOrNull()?.message?:"model load failed"} · Cloud Whisper fallback"
         }}
+    }
+    LaunchedEffect(ttsController, authenticated, sherpaAsrReady, sherpaAsrStatus){
+        val asrLoadComplete=sherpaAsrReady || sherpaAsrStatus.startsWith("Unavailable")
+        if(authenticated && asrLoadComplete && !ttsController.isReady()){
+            ttsWarmStatus="Preloading Piper Rasa voice in background…"
+            ttsEngineStatus="Preloading offline Tamil voice model…"
+            ttsController.prepare{ready,elapsed,error->
+                ttsWarmReady=ready
+                ttsPrewarmMs=elapsed
+                ttsWarmStatus=if(ready)"Ready · preloaded in ${elapsed} ms" else "Preload failed · ${error.ifBlank{"voice model unavailable"}}"
+                ttsEngineStatus=ttsWarmStatus
+            }
+        } else if(ttsController.isReady()){
+            ttsWarmReady=true
+            ttsWarmStatus="Ready · warm local voice engine"
+        }
     }
     DisposableEffect(ttsController,micCapture,sherpaAsr){onDispose{ttsController.release();micCapture.shutdown();sherpaAsr.release()}}
     val keyboard=LocalSoftwareKeyboardController.current
@@ -208,43 +233,69 @@ class MainActivity:ComponentActivity(){
             sttStepStatus="STT OK: $detail"
             val base=if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript.dropLast(1) else liveTranscript
             liveTranscript=base+(transcript to "Thinking…")
-            brainStepStatus="CLOUD BRAIN: Sending authenticated transcript…"
             mode=2
-            cloud.askVoice(transcript,audioSeconds){brainOk,answer,model,_->main.post {
-                if(liveSessionActive && liveSessionId==sessionId) {
-                    if(!brainOk) {
-                        brainStepStatus="CLOUD BRAIN FAILED: $answer"
-                        liveTranscript=liveTranscript.dropLast(1)+(transcript to "Cloud error: $answer")
-                        modelLabel="CLOUD ERROR · no model reply"
-                        ttsStepStatus="TTS: Not started"
-                        audioOutputStatus="AUDIO OUTPUT: Not started"
-                        mode=5
-                        // A free-tier limit must be spoken explicitly; transient errors recover.
-                        val limitMessage = answer.contains("daily", true) || answer.contains("limit", true) || answer.contains("Neuron", true)
-                        if (limitMessage && answer.isNotBlank()) {
-                            ttsStepStatus="TTS: Speaking usage-limit notice"
-                            ttsController.speakTamil(TamilSpeechText.forSpeech(answer),onAmplitude={amp->orbView?.setVoiceAmplitude(amp)}) { status -> main.post {
-                                if (liveSessionActive && liveSessionId == sessionId) { ttsStepStatus=status; retryListening(sessionId, 500L) }
-                            }}
-                        } else retryListening(sessionId, 1400L)
-                    } else {
-                        voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
-                        brainStepStatus="CLOUD BRAIN OK: $model · real reply received"
-                        liveTranscript=liveTranscript.dropLast(1)+(transcript to answer)
-                        modelLabel="MODEL RESPONSE · $model"
-                        mode=3
-                        ttsStepStatus="TTS: Piper Rasa Male · synthesizing offline Tamil audio"
-                        ttsController.speakTamil(TamilSpeechText.forSpeech(answer),onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{
-                            if(liveSessionActive && liveSessionId==sessionId) {
-                                ttsStepStatus=status
-                                audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa Male · 22.05 kHz" else "AUDIO OUTPUT: $status"
-                                mode=if(status.startsWith("Speaking"))0 else 5
-                                retryListening(sessionId, if(status.startsWith("Speaking"))350L else 1200L)
+            val localStarted=SystemClock.elapsedRealtime()
+            val localAnswer=LocalCommandRouter.answer(transcript)
+            if(localAnswer!=null){
+                localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
+                voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
+                brainStepStatus="LOCAL COMMAND: answered offline · no cloud request"
+                liveTranscript=liveTranscript.dropLast(1)+(transcript to localAnswer)
+                modelLabel="LOCAL FAST PATH · no Neurons used"
+                mode=3
+                ttsStepStatus="TTS: Piper Rasa Male · local command"
+                ttsController.speakTamil(TamilSpeechText.forSpeech(localAnswer),onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{
+                    if(liveSessionActive && liveSessionId==sessionId){
+                        ttsStepStatus=status
+                        audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa Male · 22.05 kHz" else "AUDIO OUTPUT: $status"
+                        mode=if(status.startsWith("Speaking"))0 else 5
+                        retryListening(sessionId,if(status.startsWith("Speaking"))350L else 1200L)
+                    }
+                }}
+            } else {
+                brainStepStatus="CLOUD BRAIN: Sending authenticated transcript…"
+                val cloudStarted=SystemClock.elapsedRealtime()
+                cloud.askVoice(transcript,audioSeconds){brainOk,answer,model,_,workerModelMs->
+                    val roundTrip=SystemClock.elapsedRealtime()-cloudStarted
+                    main.post {
+                        if(liveSessionActive && liveSessionId==sessionId) {
+                            cloudRoundTripMs=roundTrip
+                            cloudWorkerMs=workerModelMs.takeIf{it>=0L}
+                            if(!brainOk) {
+                                brainStepStatus="CLOUD BRAIN FAILED: $answer"
+                                liveTranscript=liveTranscript.dropLast(1)+(transcript to "Cloud error: $answer")
+                                modelLabel="CLOUD ERROR · no model reply"
+                                ttsStepStatus="TTS: Not started"
+                                audioOutputStatus="AUDIO OUTPUT: Not started"
+                                mode=5
+                                // A free-tier limit must be spoken explicitly; transient errors recover.
+                                val limitMessage = answer.contains("daily", true) || answer.contains("limit", true) || answer.contains("Neuron", true)
+                                if (limitMessage && answer.isNotBlank()) {
+                                    ttsStepStatus="TTS: Speaking usage-limit notice"
+                                    ttsController.speakTamil(TamilSpeechText.forSpeech(answer),onAmplitude={amp->orbView?.setVoiceAmplitude(amp)}) { status -> main.post {
+                                        if (liveSessionActive && liveSessionId == sessionId) { ttsStepStatus=status; retryListening(sessionId, 500L) }
+                                    }}
+                                } else retryListening(sessionId, 1400L)
+                            } else {
+                                voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
+                                brainStepStatus="CLOUD BRAIN OK: $model · ${roundTrip} ms round trip"
+                                liveTranscript=liveTranscript.dropLast(1)+(transcript to answer)
+                                modelLabel="MODEL RESPONSE · $model"
+                                mode=3
+                                ttsStepStatus="TTS: Piper Rasa Male · synthesizing offline Tamil audio"
+                                ttsController.speakTamil(TamilSpeechText.forSpeech(answer),onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{
+                                    if(liveSessionActive && liveSessionId==sessionId) {
+                                        ttsStepStatus=status
+                                        audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa Male · 22.05 kHz" else "AUDIO OUTPUT: $status"
+                                        mode=if(status.startsWith("Speaking"))0 else 5
+                                        retryListening(sessionId, if(status.startsWith("Speaking"))350L else 1200L)
+                                    }
+                                }}
                             }
-                        }}
+                        }
                     }
                 }
-            }}
+            }
         }
     }
     startVoiceCapture = {
@@ -553,6 +604,7 @@ class MainActivity:ComponentActivity(){
                         Text("DEFAULT · PIPER RASA MALE (MEDIUM)",color=green,fontSize=12.sp)
                         Text("Offline neural TTS · sherpa-onnx 2.0.3 · 22,050 Hz · CPU",color=muted,fontSize=11.sp)
                         Text("Status: $ttsEngineStatus",color=muted,fontSize=10.sp)
+                        Text("Warm engine: ${if(ttsWarmReady) "READY" else "LOADING"} · $ttsWarmStatus",color=muted,fontSize=10.sp)
                         OutlinedButton(onClick={
                             ttsEngineStatus="Generating offline Tamil voice sample…"
                             ttsController.speakTamil("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை.",onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{ttsEngineStatus=status}}
@@ -580,14 +632,15 @@ class MainActivity:ComponentActivity(){
                         Text("Default voice: Piper Rasa Male · sherpa-onnx offline TTS",color=muted,fontSize=9.sp)
                         Text("Voice model credit: tinisoft · CC-BY-4.0 · AI4Bharat Rasa",color=muted,fontSize=9.sp)
                         Text("Voice status: $ttsEngineStatus",color=muted,fontSize=9.sp)
+                        Text("Warm engine: ${if(ttsWarmReady) "READY" else "LOADING"} · $ttsWarmStatus",color=muted,fontSize=9.sp)
                         Text("Language",color=cyan,fontSize=14.sp)
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
                         Text("Model",color=cyan,fontSize=14.sp)
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
                         Text("Diagnostics",color=cyan,fontSize=14.sp)
-                        Text("Connection: $connectionStatus\nLocal ASR: $sherpaAsrStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nRender: $renderStatus",color=muted,fontSize=9.sp)
+                        Text("Connection: $connectionStatus\nLocal ASR: $sherpaAsrStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nTTS warm: $ttsWarmStatus\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker model: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nRender: $renderStatus",color=muted,fontSize=9.sp)
                         Text("Live device performance · NEEDS-USER-TEST",color=cyan,fontSize=11.sp)
-                        Text("Orb FPS: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "waiting for live render"}\nPiper first audio: ${ttsFirstAudioMs?.let{"$it ms"}?:"not measured on this device"}\nMetrics are measured on this phone during real rendering and speech playback.",color=muted,fontSize=9.sp)
+                        Text("Orb FPS: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "waiting for live render"}\nPiper first audio: ${ttsFirstAudioMs?.let{"$it ms"}?:"not measured on this device"}\nTTS prewarm: ${ttsPrewarmMs?.let{"$it ms"}?:"not measured"}\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · worker: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command route: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nMetrics are measured on this phone during real rendering and speech playback.",color=muted,fontSize=9.sp)
                         Text("Shared daily Neuron budget: $neuronUsageSummary",color=muted,fontSize=9.sp)
                         if(authenticated)OutlinedButton(onClick={neuronUsageSummary="Refreshing…";cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}},modifier=Modifier.fillMaxWidth()){Text("REFRESH NEURON USAGE")}
                         Text("Memory",color=cyan,fontSize=14.sp)

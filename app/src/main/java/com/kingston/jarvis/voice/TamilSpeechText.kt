@@ -41,7 +41,7 @@ object TamilSpeechText {
         "settings" to "செட்டிங்ஸ்", "message" to "மெசேஜ்", "send" to "செண்ட்", "ai" to "ஏ ஐ",
         "api" to "ஏ பி ஐ", "url" to "யூ ஆர் எல்", "cpu" to "சி பி யூ", "wifi" to "வைஃபை",
         "google" to "கூகுள்", "whatsapp" to "வாட்ஸ்அப்", "android" to "ஆண்ட்ராய்டு", "offline" to "ஆஃப்லைன்",
-        "online" to "ஆன்லைன்", "free" to "ஃப்ரீ", "limit" to "லிமிட்", "daily" to "டெய்லி", "update" to "அப்டேட்", "at" to "அட்", "costs" to "காஸ்ட்ஸ்", "cost" to "காஸ்ட்", "the" to "த", "and" to "அண்ட்", "for" to "ஃபார்", "from" to "ஃப்ரம்", "with" to "வித்", "will" to "வில்", "not" to "நாட்", "please" to "ப்ளீஸ்", "okay" to "ஓகே", "can" to "கேன்", "tell" to "டெல்", "me" to "மீ", "about" to "அபௌட்", "weather" to "வெதர்", "news" to "நியூஸ்", "music" to "மியூசிக்", "video" to "வீடியோ", "photo" to "ஃபோட்டோ", "file" to "ஃபைல்", "download" to "டவுன்லோட்", "upload" to "அப்லோட்", "connected" to "கனெக்டட்", "connection" to "கனெக்ஷன்", "working" to "வொர்க்கிங்", "ready" to "ரெடி", "done" to "டன்", "failed" to "ஃபெயில்ட்", "success" to "சக்சஸ்", "have" to "ஹேவ்", "a" to "ஏ", "now" to "நவ்", "request" to "ரிக்வெஸ்ட்", "complete" to "கம்ப்ளீட்", "see" to "சீ", "meet" to "மீட்", "ah" to "ஆ", "have" to "ஹேவ்"
+        "online" to "ஆன்லைன்", "free" to "ஃப்ரீ", "limit" to "லிமிட்", "daily" to "டெய்லி", "update" to "அப்டேட்", "at" to "அட்", "costs" to "காஸ்ட்ஸ்", "cost" to "காஸ்ட்", "the" to "த", "and" to "அண்ட்", "for" to "ஃபார்", "from" to "ஃப்ரம்", "with" to "வித்", "will" to "வில்", "not" to "நாட்", "please" to "ப்ளீஸ்", "okay" to "ஓகே", "can" to "கேன்", "tell" to "டெல்", "me" to "மீ", "about" to "அபௌட்", "weather" to "வெதர்", "news" to "நியூஸ்", "music" to "மியூசிக்", "video" to "வீடியோ", "photo" to "ஃபோட்டோ", "file" to "ஃபைல்", "download" to "டவுன்லோட்", "upload" to "அப்லோட்", "connected" to "கனெக்டட்", "connection" to "கனெக்ஷன்", "working" to "வொர்க்கிங்", "ready" to "ரெடி", "done" to "டன்", "failed" to "ஃபெயில்ட்", "success" to "சக்சஸ்", "have" to "ஹேவ்", "a" to "அ", "now" to "நவ்", "request" to "ரிக்வெஸ்ட்", "complete" to "கம்ப்ளீட்", "see" to "சீ", "meet" to "மீட்", "ah" to "ஆ", "have" to "ஹேவ்"
     )
 
     private val smallNumbers = arrayOf("பூஜ்ஜியம்", "ஒன்று", "இரண்டு", "மூன்று", "நான்கு", "ஐந்து", "ஆறு", "ஏழு", "எட்டு", "ஒன்பது")
@@ -56,8 +56,14 @@ object TamilSpeechText {
             .replace(Regex("\\{[^}]*\\}"), " ")
             .replace(Regex("https?://\\S+|www\\.\\S+"), " ")
             .replace(Regex("[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]"), " ")
-        text = text.replace(Regex("₹\\s*([0-9][0-9,]*)")) { "${numberWords(it.groupValues[1].replace(",", "").toLongOrNull() ?: 0)} ரூபாய்" }
+        text = text.replace(Regex("₹\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)")) {
+            val amount = it.groupValues[1].replace(",", "").split(".")
+            val rupees = numberWords(amount[0].toLongOrNull() ?: 0L)
+            if (amount.size == 2) "$rupees ரூபாய் ${numberWords(amount[1].toLongOrNull() ?: 0L)} பைசா" else "$rupees ரூபாய்"
+        }
         text = text.replace(Regex("\\b([0-9]{1,2}):([0-9]{2})\\b")) { "${numberWords(it.groupValues[1].toLong())} மணி ${numberWords(it.groupValues[2].toLong())}" }
+        text = text.replace(Regex("\\b([0-9]+)%")) { "${numberWords(it.groupValues[1].toLong())} சதவீதம்" }
+        text = text.replace(Regex("\\b([0-9]+)\\.([0-9]+)\\b")) { "${numberWords(it.groupValues[1].toLong())} புள்ளி ${numberWords(it.groupValues[2].toLong())}" }
         text = text.replace(Regex("\\b[0-9]+\\b")) { numberWords(it.value.toLongOrNull() ?: 0L) }
         text = text.replace(Regex("\\bJARVIS\\b"), "ஜார்விஸ்").replace(Regex("\\bOK\\b"), "ஓகே")
         text = text.replace(Regex("\\b[A-Z]{2,5}\\b")) { token ->
@@ -84,7 +90,7 @@ object TamilSpeechText {
             return if (unit == 0L) tens[ten.toInt()] else "${tens[ten.toInt()]} ${units[unit.toInt()]}"
         }
         if (value < 1000) {
-            val hundred = when (value / 100) { 1L -> "நூறு"; 2L -> "இருநூறு"; 3L -> "முந்நூறு"; 4L -> "நானூறு"; 5L -> "ஐநூறு"; 6L -> "அறுநூறு"; 7L -> "எழுநூறு"; 8L -> "எண்ணூறு"; else -> "தொள்ளாயிரம்" }
+            val hundred = when (value / 100) { 1L -> "நூறு"; 2L -> "இருநூறு"; 3L -> "முந்நூறு"; 4L -> "நானூறு"; 5L -> "ஐநூறு"; 6L -> "அறுநூறு"; 7L -> "எழுநூறு"; 8L -> "எண்ணூறு"; else -> "ஒன்பதுநூறு" }
             return hundred + if (value % 100 == 0L) "" else " ${numberWords(value % 100)}"
         }
         if (value < 100000) return "${numberWords(value / 1000)} ஆயிரம்" + if (value % 1000 == 0L) "" else " ${numberWords(value % 1000)}"
