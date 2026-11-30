@@ -15,11 +15,21 @@ import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.jvm.functions.Function1
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.sqrt
 
 /** Offline Tamil speech using the CC-BY-4.0 Piper Rasa male voice and sherpa-onnx. */
+/** A named Kotlin Function1 is required by sherpa-onnx JNI, which resolves invoke(FloatArray): Integer by JNI signature.
+ * Avoid passing a compiler-generated lambda class directly across this native boundary.
+ */
+private class SherpaAudioChunkCallback(
+    private val handler: (FloatArray) -> Int
+) : Function1<FloatArray, Int> {
+    override fun invoke(samples: FloatArray): Int = handler(samples)
+}
+
 class PiperRasaTamilTts(context: Context) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -51,10 +61,10 @@ class PiperRasaTamilTts(context: Context) {
             silenceScale = 0.16f
         }
         var firstAudioMs = -1L
-        tts.generateWithConfigAndCallback("", config) {
+        tts.generateWithConfigAndCallback("", config, SherpaAudioChunkCallback { _ ->
             if (firstAudioMs < 0L) firstAudioMs = (System.nanoTime() - started) / 1_000_000L
             0 // Stop after the first generated chunk; this is a latency probe, not playback.
-        }
+        })
         check(firstAudioMs >= 0L) { "sherpa-onnx did not emit a first audio chunk" }
         return firstAudioMs
     }
@@ -89,7 +99,7 @@ class PiperRasaTamilTts(context: Context) {
         audioTrack = track
         track.play()
         try {
-            tts.generateWithConfigAndCallback("", config) { samples ->
+            tts.generateWithConfigAndCallback("", config, SherpaAudioChunkCallback { samples ->
                 if (cancelled.get()) 0 else {
                     var energy = 0f
                     for (sample in samples) energy += sample * sample
@@ -104,7 +114,7 @@ class PiperRasaTamilTts(context: Context) {
                     }
                     if (offset == pcm.size && !cancelled.get()) 1 else 0
                 }
-            }
+            })
         } finally {
             runCatching { track.stop() }
             track.release()
