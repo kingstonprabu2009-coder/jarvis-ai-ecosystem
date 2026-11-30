@@ -340,3 +340,10 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Added unit coverage for start/end interpolation, pan midpoint and unknown-preset fallback; emulator project persistence fixture now includes a non-default preset. CI verification is pending.
 - Official Media3 Composition documentation explicitly lists crossfading video/audio tracks as unsupported for Compositions. Crossfade transitions therefore remain UNFINISHED rather than being represented by a misleading toggle: https://developer.android.com/media/media3/transformer/composition
 - CI runs `46388368826` (memory Compose repair) and `46388849998` (plus knowledge-search policy) are running independently; this camera-motion commit requires its own CI run.
+
+
+## Part 8 — initial cloud security audit hardening checkpoint — 30 Nov 2026
+- Static scan of tracked source found no literal API-key/password/token patterns or private-key headers. Android manifest confirms `allowBackup=false`, `usesCleartextTraffic=false`, and the AccessibilityService is not exported. No app launch, screen access, private user files or credentials were inspected.
+- Audit found permissive wildcard CORS fallback. Replaced it with exact-origin matching against optional `JARVIS_ALLOWED_ORIGIN`; unmatched browser preflights receive 403, and native Android requests (no Origin header) continue without CORS headers.
+- Audit also found an owner-email literal in the tracked Worker config and a source fallback. Removed the tracked value and fallback; owner bootstrap now requires an explicitly configured `JARVIS_OWNER_EMAIL` and otherwise stays disabled. Existing owner sessions are role-based and are not changed by this edit. The email value is intentionally not reproduced in this report.
+- Worker TypeScript typecheck and full CI deployment/emulator verification are pending. This is an initial audit pass, not a claim that the complete security audit is finished.

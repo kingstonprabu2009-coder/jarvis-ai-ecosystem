@@ -59,6 +59,11 @@ const json = (data: unknown, status=200, headers: HeadersInit={}) => {
  const h=new Headers(headers);h.set("content-type","application/json; charset=utf-8");h.set("cache-control","no-store");
  return new Response(JSON.stringify(data), {status,headers:h});
 };
+function allowedCorsOrigin(req:Request,env:Env):string|null {
+ const configured=(env.JARVIS_ALLOWED_ORIGIN||"").trim();
+ const requested=(req.headers.get("Origin")||"").trim();
+ return configured&&requested===configured?requested:null;
+}
 function safeError(value:any,max=180){return String(value?.message||value).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)\s*([=:])\s*[^\s,;]+/gi,"$1$2[redacted]").replace(/\b[A-Za-z0-9_-]{48,}\b/g,"[redacted]").slice(0,max);}
 async function sha(value:string){const b=await crypto.subtle.digest("SHA-256",encoder.encode(value));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");}
 function b64(b:ArrayBuffer){return btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");}
@@ -125,7 +130,11 @@ async function init(env:Env){
 }
 async function route(req:Request,env:Env):Promise<Response>{
  const u=new URL(req.url),path=u.pathname,method=req.method;
- if(method==="OPTIONS")return new Response(null,{status:204,headers:{"access-control-allow-origin":env.JARVIS_ALLOWED_ORIGIN||"*","access-control-allow-methods":"GET,POST,PUT,DELETE,OPTIONS","access-control-allow-headers":"authorization,content-type,x-jarvis-ingest-token"}});
+ if(method==="OPTIONS"){
+  const origin=allowedCorsOrigin(req,env);
+  if(!origin)return new Response(null,{status:403,headers:{"vary":"Origin"}});
+  return new Response(null,{status:204,headers:{"access-control-allow-origin":origin,"access-control-allow-methods":"GET,POST,PUT,DELETE,OPTIONS","access-control-allow-headers":"authorization,content-type,x-jarvis-ingest-token","vary":"Origin"}});
+ }
  if((path==="/health"||path==="/")&&method==="GET")return json({status:"ok",service:"jarvis-cloud-brain-v2-20261129",provider:"cloudflare_workers_ai",model:env.JARVIS_MODEL||MODEL_DEFAULT,mode:"cloud"});
  if(path==="/v1/voice/stt"&&method==="POST"){
   const uid=await userId(req,env),started=Date.now();
@@ -244,7 +253,9 @@ async function route(req:Request,env:Env):Promise<Response>{
   if(isBootstrap){
    const owner=await env.DB.prepare("SELECT id FROM users WHERE role='owner' LIMIT 1").first<{id:string}>();
    if(owner){await env.DB.prepare("UPDATE invites SET revoked=1,uses_left=0 WHERE code_hash=?").bind(bootstrapHash).run();return json({error:"Owner account already exists. The bootstrap invite is disabled."},403);}
-   if(email!==(env.JARVIS_OWNER_EMAIL||"kingstonprabu2009@gmail.com").trim().toLowerCase())return json({error:"This bootstrap invite is reserved for the owner email."},403);
+   const ownerEmail=(env.JARVIS_OWNER_EMAIL||"").trim().toLowerCase();
+   if(!ownerEmail)return json({error:"Owner bootstrap is not configured."},503);
+   if(email!==ownerEmail)return json({error:"This bootstrap invite is reserved for the configured owner email."},403);
    role="owner";inviteHash=bootstrapHash;
   }else{
    const invite=await env.DB.prepare("SELECT role,uses_left,expires_at,revoked FROM invites WHERE code_hash=?").bind(providedHash).first<any>();
@@ -422,4 +433,4 @@ async function route(req:Request,env:Env):Promise<Response>{
  if(path==="/v1/actions"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT action,outcome,created_at FROM actions WHERE user_id=? ORDER BY created_at DESC LIMIT 100").bind(uid).all();return json({items:rows.results||[]});}
  return json({error:"Not found"},404);
 }
-export default {async fetch(req:Request,env:Env){try{await init(env);const response=await route(req,env);const headers=new Headers(response.headers);headers.set("access-control-allow-origin",env.JARVIS_ALLOWED_ORIGIN||"*");headers.set("vary","Origin");return new Response(response.body,{status:response.status,headers});}catch(e:any){const msg=String(e?.message||e),path=new URL(req.url).pathname;console.error("[worker.request] failed",{path,code:String(e?.code||""),message:safeError(msg,220)});if(msg==="AUTH_REQUIRED")return json({error:"Login required"},401);if(msg==="SESSION_EXPIRED")return json({error:"Session expired"},401);if(msg==="ADMIN_REQUIRED")return json({error:"Admin authorization required"},403);if(/no such table|no such column/i.test(msg))return json({error:"Cloud database schema is not ready. Apply the JARVIS D1 migrations and retry."},503);if(path==="/v1/auth/register")return json({error:"Registration service temporarily unavailable. Please retry shortly."},503);return json({error:"Cloud brain temporarily unavailable. Please retry."},503);}}};
+export default {async fetch(req:Request,env:Env){try{await init(env);const response=await route(req,env);const headers=new Headers(response.headers);const origin=allowedCorsOrigin(req,env);if(origin){headers.set("access-control-allow-origin",origin);headers.set("vary","Origin");}else if(req.headers.has("Origin")){headers.set("vary","Origin");}return new Response(response.body,{status:response.status,headers});}catch(e:any){const msg=String(e?.message||e),path=new URL(req.url).pathname;console.error("[worker.request] failed",{path,code:String(e?.code||""),message:safeError(msg,220)});if(msg==="AUTH_REQUIRED")return json({error:"Login required"},401);if(msg==="SESSION_EXPIRED")return json({error:"Session expired"},401);if(msg==="ADMIN_REQUIRED")return json({error:"Admin authorization required"},403);if(/no such table|no such column/i.test(msg))return json({error:"Cloud database schema is not ready. Apply the JARVIS D1 migrations and retry."},503);if(path==="/v1/auth/register")return json({error:"Registration service temporarily unavailable. Please retry shortly."},503);return json({error:"Cloud brain temporarily unavailable. Please retry."},503);}}};
