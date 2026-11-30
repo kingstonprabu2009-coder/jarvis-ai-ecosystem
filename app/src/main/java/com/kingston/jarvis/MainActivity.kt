@@ -73,6 +73,7 @@ import com.kingston.jarvis.media.EditProjectStore
 import com.kingston.jarvis.media.MeeshoProduct
 import com.kingston.jarvis.media.MeeshoReelPromptBuilder
 import com.kingston.jarvis.security.SafetyPolicy
+import com.kingston.jarvis.workspace.WorkspaceFileStore
 import com.kingston.jarvis.security.SecureApiKeyStore
 import com.kingston.jarvis.ui.OrbView
 import com.kingston.jarvis.voice.VoiceAvailability
@@ -147,6 +148,11 @@ class MainActivity:ComponentActivity(){
     private var renderStatus by mutableStateOf("No render started")
     private var selectedVideoUris by mutableStateOf(emptyList<Uri>())
     private var selectedSfxUris by mutableStateOf(emptyList<Uri>())
+    private var selectedWorkspaceUris by mutableStateOf(emptyList<Uri>())
+    private val pickWorkspaceFiles=registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris:List<Uri>->
+        uris.forEach{uri->runCatching{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}}
+        selectedWorkspaceUris=uris
+    }
     private val pickVideo=registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris:List<Uri>->
         uris.forEach{uri->runCatching{contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)}}
         selectedVideoUris=uris
@@ -157,10 +163,10 @@ class MainActivity:ComponentActivity(){
         selectedSfxUris=uris
         renderStatus=if(uris.isEmpty())"No SFX selected" else "${uris.size} SFX audio clip(s) selected"
     }
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},selectedVideoUris=selectedVideoUris,selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it},onTtsCreated={debugPiperTts=it})}}
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFiles={pickWorkspaceFiles.launch(arrayOf("*/*"))},selectedVideoUris=selectedVideoUris,selectedSfxUris=selectedSfxUris,selectedWorkspaceUris=selectedWorkspaceUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it},onTtsCreated={debugPiperTts=it})}}
 }
 
-@Composable private fun JarvisApp(onPickVideo:()->Unit,onPickSfx:()->Unit,selectedVideoUris:List<Uri>,selectedSfxUris:List<Uri>,onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit,onTtsCreated:(PiperRasaTamilTts)->Unit){
+@Composable private fun JarvisApp(onPickVideo:()->Unit,onPickSfx:()->Unit,onPickWorkspaceFiles:()->Unit,selectedVideoUris:List<Uri>,selectedSfxUris:List<Uri>,selectedWorkspaceUris:List<Uri>,onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit,onTtsCreated:(PiperRasaTamilTts)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
     val voicePrefs=remember{context.getSharedPreferences("jarvis_voice_prefs_v1",android.content.Context.MODE_PRIVATE)}
@@ -209,6 +215,16 @@ class MainActivity:ComponentActivity(){
     val taskStore=remember{BrainTaskStore(context)}
     var brainTasks by remember{mutableStateOf(taskStore.load())}
     var taskDraft by remember{mutableStateOf("")}
+    var workspaceFiles by remember{mutableStateOf(WorkspaceFileStore.list(context))}
+    var workspaceFileStatus by remember{mutableStateOf("Files are private to this device · 25 MB maximum per file")}
+    LaunchedEffect(selectedWorkspaceUris){
+        if(selectedWorkspaceUris.isNotEmpty()){
+            workspaceFileStatus="Importing selected files locally…"
+            val imported=withContext(Dispatchers.IO){runCatching{WorkspaceFileStore.importFiles(context,selectedWorkspaceUris)}}
+            workspaceFiles=withContext(Dispatchers.IO){WorkspaceFileStore.list(context)}
+            workspaceFileStatus=if(imported.isSuccess)"${selectedWorkspaceUris.size} file(s) copied to this device's Workspace" else "Import failed: ${imported.exceptionOrNull()?.message?:"file error"}"
+        }
+    }
     fun updateBrainTasks(next:List<BrainTask>){brainTasks=next;taskStore.save(next)}
     val promptStore=remember{PromptLibraryStore(context)}
     var promptEntries by remember{mutableStateOf(promptStore.load())}
@@ -1030,6 +1046,7 @@ class MainActivity:ComponentActivity(){
                         Text("POCO M3: 1080p output and a 30fps maximum are configured; Android selects an available encoder. Multi-effect rendering and 4K source files may be slow or memory-limited. Real-device export speed, heat and quality are NEEDS-USER-TEST.",color=cyan,fontSize=10.sp)
                     }
                     "MEMORY"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                        TextButton(onClick={tab="WORKSPACE"}){Text("← WORKSPACE",color=cyan)}
                         Text("CLOUD MEMORY VAULT",color=cyan,fontSize=18.sp)
                         Text("Editable entries belong to your signed-in cloud account. Save only information you want JARVIS to reuse.",color=muted,fontSize=10.sp)
                         Text(memoryStatus,color=muted,fontSize=11.sp)
@@ -1109,6 +1126,7 @@ class MainActivity:ComponentActivity(){
                         Text("One engine speaks Tamil, Tanglish and English. No second English-only engine. No additional voice has passed the bilingual pronunciation gate yet.",color=green,fontSize=10.sp)
                     }
                     "TASKS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                        TextButton(onClick={tab="WORKSPACE"}){Text("← WORKSPACE",color=cyan)}
                         Text("TASK CONTROL · OFFLINE LIST",color=cyan,fontSize=18.sp)
                         Text("SOURCE · $taskSource",color=green,fontSize=10.sp)
                         Text(task.ifBlank{"No task submitted"},color=Color.White,fontSize=13.sp)
@@ -1131,71 +1149,69 @@ class MainActivity:ComponentActivity(){
                         }
                         Text("Tasks are stored locally and work offline. Planner output is a suggested checklist only; JARVIS does not claim to have executed the steps.",color=muted,fontSize=10.sp)
                     }
-                    "LIBRARY"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){
-                        Text("PUBLIC KNOWLEDGE LIBRARY",color=cyan,fontSize=18.sp)
-                        Text("Search official docs and public GitHub / Hugging Face metadata. Only compatible public licences are listed; docs are reference links, not copied pages.",color=muted,fontSize=10.sp)
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                            listOf("GitHub","Hugging Face","Official docs").forEach{source->TextButton(onClick={knowledgeSource=source}){Text(source,color=if(knowledgeSource==source)cyan else muted,fontSize=9.sp)}}
+                    "WORKSPACE"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        Text("WORKSPACE",color=cyan,fontSize=20.sp)
+                        Text("One private folder for your Memory, Tasks and Files.",color=muted,fontSize=11.sp)
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text("MEMORY",color=cyan,fontSize=13.sp)
+                            Text("Editable account memory and corrections · ${memoryItems.size} entries",color=muted,fontSize=10.sp)
+                            Button(onClick={tab="MEMORY";if(authenticated){memoryStatus="SYNCING CLOUD MEMORY…";cloud.loadMemory{ok,items->main.post{memoryItems=items;memoryDrafts=items.associate{it.first to it.second};memoryStatus=if(ok)"${items.size} editable entries · cloud synced" else "Could not load cloud memory."}}}},modifier=Modifier.fillMaxWidth()){Text("OPEN MEMORY")}
                         }
-                        OutlinedTextField(value=knowledgeQuery,onValueChange={knowledgeQuery=it},modifier=Modifier.fillMaxWidth(),label={Text("Search public source metadata")},singleLine=true)
-                        Button(onClick={
-                            knowledgeStatus="Searching $knowledgeSource…";knowledgeResults=emptyList()
-                            cloud.searchKnowledge(knowledgeQuery,when(knowledgeSource){"GitHub"->"github";"Hugging Face"->"huggingface";else->"docs"}){ok,items,status->main.post{knowledgeResults=items;knowledgeStatus=status}}
-                        },modifier=Modifier.fillMaxWidth(),enabled=knowledgeQuery.isNotBlank()&&authenticated){Text("SEARCH $knowledgeSource")}
-                        Text(knowledgeStatus,color=muted,fontSize=10.sp)
-                        knowledgeResults.forEach{item->
-                            Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                                Text(item.title,color=Color.White,fontSize=12.sp)
-                                Text("${item.source} · ${item.license}",color=cyan,fontSize=9.sp)
-                                Text(item.description,color=muted,fontSize=10.sp)
-                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                    TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,Uri.parse(item.url)))}}){Text("OPEN SOURCE",fontSize=9.sp)}
-                                    TextButton(onClick={cloud.saveKnowledge(item){ok,status->main.post{knowledgeStatus=status;if(ok)cloud.loadKnowledge{loaded,items,loadStatus->main.post{if(loaded)savedKnowledge=items;knowledgeStatus=loadStatus}}}}}){Text("SAVE TO LIBRARY",color=green,fontSize=9.sp)}
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text("TASKS",color=cyan,fontSize=13.sp)
+                            Text("Local task list · ${brainTasks.count{!it.done}} open / ${brainTasks.size} total",color=muted,fontSize=10.sp)
+                            Button(onClick={tab="TASKS"},modifier=Modifier.fillMaxWidth()){Text("OPEN TASKS")}
+                        }
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text("FILES",color=cyan,fontSize=13.sp)
+                            Text("On-device Workspace files · ${workspaceFiles.size} saved",color=muted,fontSize=10.sp)
+                            Button(onClick={tab="FILES"},modifier=Modifier.fillMaxWidth()){Text("OPEN FILES")}
+                        }
+                    }
+                    "FILES"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){
+                        TextButton(onClick={tab="WORKSPACE"}){Text("← WORKSPACE",color=cyan)}
+                        Text("WORKSPACE FILES · ON DEVICE",color=cyan,fontSize=18.sp)
+                        Text("Selected files are copied into JARVIS app-private storage. They are not uploaded automatically. Each file is limited to 25 MB.",color=muted,fontSize=10.sp)
+                        Button(onClick=onPickWorkspaceFiles,modifier=Modifier.fillMaxWidth()){Text("ADD FILES")}
+                        Text(workspaceFileStatus,color=muted,fontSize=10.sp)
+                        if(workspaceFiles.isEmpty())Text("No Workspace files yet.",color=muted,fontSize=11.sp)
+                        workspaceFiles.forEach{file->
+                            Row(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(9.dp)).padding(9.dp),verticalAlignment=Alignment.CenterVertically){
+                                Column(Modifier.weight(1f)){
+                                    Text(file.name,color=Color.White,fontSize=11.sp)
+                                    Text("${file.length()/1024} KB · stored locally",color=muted,fontSize=9.sp)
                                 }
+                                TextButton(onClick={val removed=WorkspaceFileStore.delete(context,file.name);workspaceFiles=WorkspaceFileStore.list(context);workspaceFileStatus=if(removed)"File deleted from this device" else "File could not be deleted"}){Text("DELETE",color=Color(0xFFFF9B9B),fontSize=9.sp)}
                             }
                         }
-                        Text("SAVED KNOWLEDGE · ${savedKnowledge.size}",color=cyan,fontSize=12.sp)
-                        savedKnowledge.forEach{item->
-                            Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(8.dp)){
-                                Text(item.title,color=Color.White,fontSize=11.sp)
-                                Text("${item.source} · ${item.license}",color=muted,fontSize=9.sp)
-                                Text(item.description.take(500),color=muted,fontSize=9.sp)
-                                TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,Uri.parse(item.url)))}}){Text("OPEN REFERENCE",fontSize=9.sp)}
-                            }
+                    }
+                    "PERMISSIONS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                        TextButton(onClick={tab="SET"}){Text("← SETTINGS",color=cyan)}
+                        Text("APP PERMISSIONS",color=cyan,fontSize=20.sp)
+                        Text("Android controls each permission. JARVIS reads the real grant state and refreshes it when this screen resumes; tapping a button never marks a permission as granted.",color=muted,fontSize=10.sp)
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Text("MICROPHONE · ${if(micPermissionGranted)"ALLOWED" else "NOT ALLOWED"}",color=if(micPermissionGranted)green else Color(0xFFFFC36A),fontSize=12.sp)
+                            if(!micPermissionGranted)Button(onClick={if(micPermissionAsked)context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+context.packageName)))else{micPermissionAsked=true;permissionPrefs.edit().putBoolean("microphone_asked",true).apply();micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)}},modifier=Modifier.fillMaxWidth()){Text("ALLOW MICROPHONE")}
                         }
-                        Spacer(Modifier.fillMaxWidth().height(1.dp).background(muted.copy(alpha=.25f)))
-                        Text("MY PROMPTS & CORRECTIONS · LOCAL ONLY",color=cyan,fontSize=12.sp)
-                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                            TextButton(onClick={promptCategory="Image"}){Text("IMAGE",color=if(promptCategory=="Image")cyan else muted,fontSize=10.sp)}
-                            TextButton(onClick={promptCategory="Video"}){Text("VIDEO",color=if(promptCategory=="Video")cyan else muted,fontSize=10.sp)}
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Text("NOTIFICATIONS · ${if(notificationPermissionGranted)"ALLOWED" else "NOT ALLOWED"}",color=if(notificationPermissionGranted)green else Color(0xFFFFC36A),fontSize=12.sp)
+                            Button(onClick={if(Build.VERSION.SDK_INT>=33&&!notificationPermissionGranted&&!notificationPermissionAsked){notificationPermissionAsked=true;permissionPrefs.edit().putBoolean("notifications_asked",true).apply();notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)}else context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,context.packageName))},modifier=Modifier.fillMaxWidth()){Text(if(notificationPermissionGranted)"OPEN NOTIFICATION SETTINGS" else "ALLOW NOTIFICATIONS")}
                         }
-                        OutlinedTextField(value=promptTitle,onValueChange={promptTitle=it},modifier=Modifier.fillMaxWidth(),label={Text("Prompt title")},singleLine=true)
-                        OutlinedTextField(value=promptDraft,onValueChange={promptDraft=it},modifier=Modifier.fillMaxWidth(),label={Text("Write prompt or correction")},minLines=4,maxLines=8)
-                        Button(onClick={val value=promptDraft.trim();if(value.isNotBlank()){updatePromptEntries(listOf(PromptLibraryEntry(category=promptCategory,title=promptTitle.ifBlank{"$promptCategory prompt"},prompt=value))+promptEntries);promptTitle="";promptDraft="";promptStatus="Saved on this device"}},modifier=Modifier.fillMaxWidth(),enabled=promptDraft.isNotBlank()){Text("SAVE MY PROMPT")}
-                        Text(promptStatus,color=muted,fontSize=9.sp)
-                        promptEntries.forEach{entry->
-                            var editedTitle by remember(entry.id,entry.title){mutableStateOf(entry.title)}
-                            var editedPrompt by remember(entry.id,entry.prompt){mutableStateOf(entry.prompt)}
-                            Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                                Text("${entry.category.uppercase()} · SAVED PROMPT",color=cyan,fontSize=9.sp)
-                                OutlinedTextField(value=editedTitle,onValueChange={editedTitle=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Title")})
-                                OutlinedTextField(value=editedPrompt,onValueChange={editedPrompt=it},modifier=Modifier.fillMaxWidth(),minLines=3,maxLines=7,label={Text("Edit prompt / correction")})
-                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                    TextButton(onClick={updatePromptEntries(promptEntries.map{if(it.id==entry.id)it.copy(title=editedTitle,prompt=editedPrompt,updatedAt=System.currentTimeMillis())else it});promptStatus="Prompt correction saved locally"}){Text("SAVE EDIT",fontSize=9.sp)}
-                                    TextButton(onClick={updatePromptEntries(promptEntries.filterNot{it.id==entry.id})}){Text("DELETE",color=Color(0xFFFF9B9B),fontSize=9.sp)}
-                                }
-                            }
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Text("ACCESSIBILITY SERVICE · ${if(accessibilityEnabled)"ENABLED" else "NOT ENABLED"}",color=if(accessibilityEnabled)green else Color(0xFFFFC36A),fontSize=12.sp)
+                            Button(onClick={context.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))},modifier=Modifier.fillMaxWidth()){Text(if(accessibilityEnabled)"REVIEW ACCESSIBILITY SETTINGS" else "ALLOW ACCESSIBILITY")}
                         }
-                        Text("No commercial AI outputs are collected. Local inference is not integrated; offline support currently covers local tasks, saved prompts, memory-independent commands and planning.",color=muted,fontSize=10.sp)
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Text("MODIFY SYSTEM SETTINGS · ${if(writeSettingsGranted)"ALLOWED" else "NOT ALLOWED"}",color=if(writeSettingsGranted)green else Color(0xFFFFC36A),fontSize=12.sp)
+                            Button(onClick={context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,Uri.parse("package:"+context.packageName)))},modifier=Modifier.fillMaxWidth()){Text(if(writeSettingsGranted)"REVIEW SYSTEM SETTINGS" else "ALLOW SYSTEM SETTINGS")}
+                        }
+                        Text("Return here after changing an Android setting. Status is re-read from Android; JARVIS never fakes a grant.",color=muted,fontSize=10.sp)
                     }
                     "SET"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text("SETTINGS",color=cyan,fontSize=20.sp)
                         Text("Workspace",color=cyan,fontSize=14.sp)
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                            OutlinedButton(onClick={tab="MEMORY"},modifier=Modifier.weight(1f)){Text("MEMORY")}
-                            OutlinedButton(onClick={tab="TASKS"},modifier=Modifier.weight(1f)){Text("TASKS")}
-                        }
-                        OutlinedButton(onClick={tab="LIBRARY"},modifier=Modifier.fillMaxWidth()){Text("KNOWLEDGE & PROMPT LIBRARY")}
+                        OutlinedButton(onClick={tab="WORKSPACE"},modifier=Modifier.fillMaxWidth()){Text("OPEN WORKSPACE · MEMORY / TASKS / FILES")}
+                        OutlinedButton(onClick={tab="PERMISSIONS"},modifier=Modifier.fillMaxWidth()){Text("MANAGE ALL APP PERMISSIONS") }
                         Text("Account",color=cyan,fontSize=14.sp)
                         Text(if(authenticated)"Signed in · cloud account active" else "Signed out",color=Color.White,fontSize=11.sp)
                         Text("Voice",color=cyan,fontSize=14.sp)
@@ -1216,18 +1232,10 @@ class MainActivity:ComponentActivity(){
                         if(authenticated)OutlinedButton(onClick={neuronUsageSummary="Refreshing…";cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}},modifier=Modifier.fillMaxWidth()){Text("REFRESH NEURON USAGE")}
                         Text("Memory",color=cyan,fontSize=14.sp)
                         Text("Cloud memory is account-scoped. Eligible chat interactions are saved; sensitive prompts are excluded by the Worker. View and delete entries from your cloud account.",color=muted,fontSize=10.sp)
-                        OutlinedButton(onClick={tab="MEMORY";if(authenticated){memoryStatus="SYNCING CLOUD MEMORY…";cloud.loadMemory{ok,items->main.post{memoryItems=items;memoryStatus=if(ok)"${items.size} saved interactions · cloud synced" else "Could not load cloud memory."}}}},modifier=Modifier.fillMaxWidth()){Text("MANAGE CLOUD MEMORY")}
-                        Text("Notifications",color=cyan,fontSize=14.sp)
-                        Text("Notifications: ${if(notificationPermissionGranted)"ALLOWED" else "NOT ALLOWED"} · required for background Live STOP control",color=muted,fontSize=10.sp)
-                        OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,context.packageName))},modifier=Modifier.fillMaxWidth()){Text("OPEN NOTIFICATION SETTINGS")}
+                        OutlinedButton(onClick={tab="WORKSPACE";if(authenticated){memoryStatus="SYNCING CLOUD MEMORY…";cloud.loadMemory{ok,items->main.post{memoryItems=items;memoryDrafts=items.associate{it.first to it.second};memoryStatus=if(ok)"${items.size} saved interactions · cloud synced" else "Could not load cloud memory."}}}},modifier=Modifier.fillMaxWidth()){Text("OPEN WORKSPACE MEMORY")}
                         Text("Xiaomi / MIUI background guidance",color=cyan,fontSize=13.sp)
-                        Text("For background Live: enable JARVIS Autostart, set Battery saver to No restrictions, and allow notifications. A persistent JARVIS Live notification provides STOP at all times. Opening Settings does not reset the session.",color=muted,fontSize=10.sp)
-                        Text("Permissions",color=cyan,fontSize=14.sp)
-                        Text("Microphone: ${if(micPermissionGranted)"GRANTED" else "NOT GRANTED"} · Accessibility: ${if(accessibilityEnabled)"ON" else "OFF"} · Modify system settings: ${if(writeSettingsGranted)"GRANTED" else "NOT GRANTED"}",color=muted,fontSize=10.sp)
-                        OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+context.packageName)))},modifier=Modifier.fillMaxWidth()){Text("OPEN APP PERMISSIONS")}
-                        OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))},modifier=Modifier.fillMaxWidth()){Text("OPEN ACCESSIBILITY SETTINGS")}
-                        OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,Uri.parse("package:"+context.packageName)))},modifier=Modifier.fillMaxWidth()){Text("ALLOW BRIGHTNESS CONTROL")}
-                        Text("JARVIS blocks protected/restricted apps, financial actions and credential screens. Calls, messages, posts, deletes, purchases and shares are not executed automatically.",color=muted,fontSize=9.sp)
+                        Text("For background Live: enable JARVIS Autostart, set Battery saver to No restrictions, and allow notifications. The persistent Live notification provides STOP. Permission statuses are refreshed when you return from Android Settings.",color=muted,fontSize=10.sp)
+                        Text("JARVIS blocks protected/restricted apps and credential screens. Calls, messages, posts, deletes, purchases and shares require user confirmation.",color=muted,fontSize=9.sp)
                         Text("Theme",color=cyan,fontSize=14.sp)
                         SettingChoice("Appearance",themeChoice){themeChoice=if(themeChoice=="Dark")"System" else "Dark";settingsPrefs.edit().putString("theme",themeChoice).apply()}
                         Text("Animation level",color=cyan,fontSize=14.sp)
@@ -1282,7 +1290,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
             }
-            if(authenticated) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){listOf("LIVE","CHAT","VOICE","LIBRARY").forEach{label->TextButton(onClick={tab=label;mode=if(label=="LIVE")0 else if(label=="VOICE")1 else 0}){Text(label,color=if(tab==label)cyan else muted,fontSize=10.sp)}}}
+            if(authenticated) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){listOf("LIVE","CHAT","VOICE","WORKSPACE").forEach{label->TextButton(onClick={tab=label;mode=if(label=="LIVE")0 else if(label=="VOICE")1 else 0}){Text(label,color=if(tab==label)cyan else muted,fontSize=10.sp)}}}
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){Image(painterResource(R.drawable.kingston_logo),contentDescription="Kingston creator logo",modifier=Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Made by Kingston",color=muted,fontSize=10.sp)}
         }
     }

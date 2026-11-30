@@ -227,6 +227,8 @@ class CloudBrainClient(context: Context) {
     fun ask(prompt:String,attachments:List<ChatAttachmentPayload>,callback:(Boolean,String,String,JSONObject?,List<KnowledgeSource>)->Unit){
         executor.execute { try {
             if(token().isBlank())throw IllegalStateException("Sign in to the cloud brain in Settings first.")
+            val suppliedText=attachments.mapNotNull{it.textContent}.joinToString("\n")
+            if(LinkSafetyPolicy.unsafeUrlIn(prompt+"\n"+suppliedText)!=null)throw IllegalArgumentException("Local/private network links are blocked. Only public HTTP(S) pages can be analyzed.")
             val payload=JSONObject().put("prompt",prompt)
             val rows=JSONArray()
             attachments.forEach{attachment->
