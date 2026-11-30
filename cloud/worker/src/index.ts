@@ -120,6 +120,12 @@ async function searchPublicKnowledge(query:string,source:string){
 }
 
 function plan(prompt:string){const bits=prompt.split(/\bthen\b|[,;]+/i).map(x=>x.trim()).filter(Boolean);const descriptions=bits.length>1?bits:["Understand: "+prompt,"Prepare a safe plan","Verify the result"];return {goal:prompt,steps:descriptions.map((description,i)=>({id:i+1,description,status:"pending"}))};}
+function extractModelText(out:any){
+ const candidates=[out?.response,out?.choices?.[0]?.message?.content,out?.result?.response,out?.output_text,out?.text,out?.response?.text,out?.result?.response?.text];
+ return candidates.find((value:any)=>typeof value==="string"&&value.trim().length>0)
+  ??candidates.find((value:any)=>Array.isArray(value)&&value.some((part:any)=>typeof part==="string"?part.trim().length>0:typeof part?.text==="string"&&part.text.trim().length>0))
+  ??"";
+}
 function normalizeAnswer(prompt:string,raw:any){
  let answer=(typeof raw==="string"?raw:Array.isArray(raw)?raw.map((v:any)=>typeof v==="string"?v:v?.text||"").join(""):String(raw?.text||"")).trim();
  if(/\b(json|edit.?plan)\b/i.test(prompt)){
@@ -189,7 +195,7 @@ async function route(req:Request,env:Env):Promise<Response>{
   if(!await reserveDailyNeurons(env,"__account__",usageDay,reservedNeurons,limit))return await dailyNeuronLimitResponse(env,"__account__",usageDay,limit,"account");
   try{
    const out:any=await env.AI.run(model,{messages:[{role:"system",content:system},{role:"user",content:prompt}],max_tokens:outputBudget,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}});
-   const raw=out?.response??out?.choices?.[0]?.message?.content??out?.result?.response??out?.output_text??"";
+   const raw=extractModelText(out);
    const answer=normalizeAnswer(prompt,raw);if(!answer)throw new Error("empty_model_response");
    const u=out?.usage||{},pi=Number(u.prompt_tokens??u.input_tokens),po=Number(u.completion_tokens??u.output_tokens),hasTokens=Number.isFinite(pi)&&pi>=0&&Number.isFinite(po)&&po>=0;
    const inputTokens=hasTokens?Math.ceil(pi):estimatedInputTokens,outputTokens=hasTokens?Math.ceil(po):Math.min(outputBudget,Math.max(1,Math.ceil(answer.length/3)));
@@ -206,7 +212,7 @@ async function route(req:Request,env:Env):Promise<Response>{
   if(!await reserveDailyNeurons(env,"__account__",day,reserved,limit))return await dailyNeuronLimitResponse(env,"__account__",day,limit,"account");
   try{
    const out:any=await env.AI.run(model,{messages:[{role:"system",content:system},{role:"user",content:prompt}],max_tokens:maxTokens,temperature:0,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}});
-   const raw=out?.response??out?.choices?.[0]?.message?.content??out?.result?.response??out?.output_text??"";
+   const raw=extractModelText(out);
    const answer=(typeof raw==="string"?raw:Array.isArray(raw)?raw.map((v:any)=>typeof v==="string"?v:v?.text||"").join(""):String(raw?.text||"")).trim();if(!answer)throw new Error("empty_model_response");
    const u=out?.usage||{},pi=Number(u.prompt_tokens??u.input_tokens),po=Number(u.completion_tokens??u.output_tokens),hasTokens=Number.isFinite(pi)&&pi>=0&&Number.isFinite(po)&&po>=0;
    const inputTokens=hasTokens?Math.ceil(pi):estimatedInput,outputTokens=hasTokens?Math.ceil(po):Math.min(maxTokens,Math.max(1,Math.ceil(answer.length/3))),n=Number(u.neurons),actual=Number.isFinite(n)&&n>0?Math.ceil(n):Math.max(1,Math.ceil((inputTokens*rates.input+outputTokens*rates.output)/1000000));

@@ -121,3 +121,31 @@ No paid/commercial editing SDK, paid API, Flow automation, CapCut automation, mu
 The library rejects unapproved hosts and incompatible/unknown licences, and applies the JARVIS safety filter to search terms and returned metadata. User prompts and corrections are stored locally; no commercial AI outputs are collected.
 
 | [Media3 SpeedChangeEffect](https://developer.android.com/reference/androidx/media3/effect/SpeedChangeEffect) and [Effects](https://developer.android.com/reference/androidx/media3/transformer/Effects) | AndroidX Media3 1.5.1 compatibility APIs | The editor uses the version-compatible speed effect / paired audio-video processor path; the newer `EditedMediaItem.Builder.setSpeed` API is not assumed available in the pinned 1.5.1 dependency. |
+
+
+## 2026-11-30 — English voice and multilingual speech routing
+
+| Source | Version / pinned artifact | License / commercial-use assessment | Use / decision |
+|---|---|---|---|
+| [KittenTTS Nano 0.8 int8 model](https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8/tree/84781d7) | Model card revision `84781d7`; sherpa-onnx model archive `kitten-nano-en-v0_8-int8.tar.bz2`, SHA-256 `6fa5be852612ce761094ba74ee6123b4fc4acfefa79bf64dc63acae4a83af2fd`; 15M parameters, 24.4 MB ONNX weights | Apache-2.0 model card and bundled model license; commercial use allowed with notices | Selected and integrated English offline TTS. sherpa-onnx sample catalog identifies male speaker IDs; JARVIS uses speaker ID 0 (`expr-voice-2-m`). Model is downloaded only by CI, not committed to Git. |
+| [sherpa-onnx KittenTTS model documentation](https://k2-fsa.github.io/sherpa/onnx/tts/kitten.html) | Official sherpa-onnx Kitten Nano v0.8 export; Android TTS engine sample supports the same model family | sherpa-onnx runtime Apache-2.0; model license remains separate and is checked above | Kotlin/Android inference reference. |
+| [sherpa-onnx English Kitten Nano sample catalog](https://k2-fsa.github.io/sherpa/onnx/tts/all/English/kitten-nano-en-v0_8-int8.html) | `kitten-nano-en-v0_8-int8`; 24 kHz; eight voices, four male | Bundled model license Apache-2.0 | Speaker mapping and reproducible sample-generation reference. |
+| [Piper en_US-lessac-medium](https://huggingface.co/rhasspy/piper-voices/tree/v1.0.0/en/en_US/lessac/medium) | Piper voice v1.0.0; 63.2 MB ONNX | Excluded: the associated Blizzard 2013 dataset agreement is research-only and expressly excludes commercial speech technology use, notwithstanding the repository's MIT metadata. | Not used. |
+| [Piper en_US-ryan-medium](https://huggingface.co/rhasspy/piper-voices/tree/v1.0.0/en/en_US/ryan/medium) | Piper voice v1.0.0; 63.2 MB ONNX | Excluded: its model card cites CC-BY-NC-SA 4.0 training data. | Not used. |
+| [Tiny Malaysian STT Transducer](https://huggingface.co/Scicom-intl/Tiny-Malaysian-STT-Transducer/tree/932ac5e/streaming/320ms) | Existing pinned revision `932ac5e`, streaming 320 ms int8 transducer | Apache-2.0 | Existing on-device Tamil/English-capable recognition model; English and mixed recognition accuracy still requires dedicated CI audio and native-speaker evaluation. |
+
+The English voice integration routes English tokens to KittenTTS and Tamil-script / known Tanglish tokens to Piper Rasa. The display transcript remains unchanged. Automated coverage creates ten English-only and ten mixed-language WAVs; real POCO M3 playback quality remains `NEEDS-USER-TEST`. No model training was performed or claimed.
+
+
+## 2026-11-30 — editing, motion, phone control and multilingual recognition research
+
+| Source | Version | License / terms | Decision and scope |
+|---|---|---|---|
+| [AndroidX Media3 Transformer](https://developer.android.com/media/media3/transformer) | Existing app dependencies `1.5.1` (`media3-common`, `media3-transformer`, `media3-effect`) | Apache-2.0 | Keep as the core on-device editor/export engine; existing trim, overlays, speed ramps, HSL and 1080p export build on it. No alternate editor engine is being added. |
+| [OpenCV](https://github.com/opencv/opencv) | Evaluate `4.10.0` or newer only if a required effect cannot be built with Media3 | Apache-2.0 for 4.5.0+ | Candidate for tracking, segmentation and image processing. Not integrated: native size and POCO M3 CPU/memory cost need a measured use case first. |
+| [Lottie Android](https://github.com/airbnb/lottie-android) | Pin a stable release only if adopted; repository currently Apache-2.0 | Apache-2.0 | Candidate for lightweight authored vector/motion-graphic overlays. Not integrated because the orb already uses GLES2 and Media3 overlays; avoid a redundant runtime. |
+| [Android AccessibilityService API](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService) | Android SDK API; no third-party runtime | Android platform API; use only for user-enabled accessibility functionality | Keep phone-control implementation on platform APIs. Screen access and interaction must be explicit, visible, user-enabled and limited by JARVIS safety gates. |
+| [Tiny Malaysian STT Transducer](https://huggingface.co/Scicom-intl/Tiny-Malaysian-STT-Transducer/tree/932ac5e/streaming/320ms) | Pinned revision `932ac5e`, streaming 320 ms; 40.4M parameters, 48.7 MB int8 | Apache-2.0 | Existing on-device recognizer supports Malay, English, Mandarin, Tamil and code-switching. Model card states it does not emit a language label and reports weaker Tamil/Mandarin source coverage; CI now checks English and mixed-speech anchor words separately. |
+| [sherpa-onnx Android/Kotlin APIs](https://github.com/k2-fsa/sherpa-onnx) | Existing runtime `2.0.3`, AAR SHA-256 already pinned in CI | Apache-2.0 | Keep as shared offline ASR/TTS runtime for the pinned Tamil and English voice models. |
+
+No large speech datasets, scraped data or gated models were downloaded. No training was performed. The source register is searchable text in this repository; runtime knowledge-library indexing remains a separate app task.

@@ -363,3 +363,18 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Commit `799722d` adds a shared pre-execution check over parsed device-action targets. Protected financial/restricted targets are blocked before app launch, media search or screen taps; sensitive actions return a confirmation-required response. STOP remains immediate.
 - Existing `SafetyPolicyTest` already covers blocked app packages, restricted intent strings, financial actions and password/OTP screen detection; no new category names or search instructions were added.
 - The first commit contains the executor guard only; no test-file changes were made because the existing safety tests already cover the policy predicates. Full Android CI verification is pending.
+
+## English speech and multilingual routing — 30 Nov 2026
+- Research selected KittenTTS Nano 0.8 int8 for English male speech: Apache-2.0 model, 15M parameters, 24.4 MB ONNX weights. Official sherpa-onnx Android model export archive SHA-256 is pinned in CI; weights are downloaded by CI only, not committed to Git. Speaker ID 0 (`expr-voice-2-m`) is selected.
+- Piper Lessac is excluded because the associated Blizzard 2013 dataset agreement is research-only and excludes commercial speech-technology use. Piper Ryan is excluded because its model card cites CC-BY-NC-SA 4.0 data.
+- Added `KittenEnglishTts`, `SpeechLanguageRouter` and `MultilingualSpeechTts`. Live replies route English to Kitten male voice and Tamil-script / known Tanglish tokens to the existing Piper Rasa male voice. Display subtitles remain unchanged. `app-ku` splits into English `app` plus Tamil suffix `க்கு`; brackets, URLs and emoji are omitted from speech.
+- CI downloads and SHA-verifies the English model for app and instrumentation builds. Emulator coverage generates 10 English-only and 10 mixed-language WAV samples, plus existing Tamil samples; unit tests cover language routing, abbreviations, time, names, suffixes and text cleanup.
+- Fixed Media3 export thread confinement by dispatching `VideoEditor.exportProject` to the main application looper before building/starting `Transformer`.
+- English/Tanglish recognition accuracy and actual phone playback remain `NEEDS-USER-TEST`. No training run was performed or claimed.
+
+
+## CI failure triage and English ASR proof — 30 Nov 2026
+- Run `46391237106` completed with Android build, Worker checks and backend tests green; emulator job failed in three existing checks. Evidence: `test07` reported Media3 Transformer wrong-thread access; `VideoEditor.exportProject` now marshals builder/start to the application main looper. `test01` and `test08` exposed empty cloud answers.
+- Root cause in Worker inference parsing: the chat route used nullish coalescing, so an empty-string `response` masked a populated `result.response` / `output_text` field. Added a shared first-non-empty model-output extractor and a regression test; the internal smoke/quality probe and normal chat now use it.
+- Model card research confirms the pinned Tiny Malaysian streaming transducer supports English, Tamil, Malay, Mandarin and code-switching, but emits no language label. Added CI transcription checks for 10 English and 10 mixed-language generated WAVs, with English anchor coverage recorded and checked.
+- `npm run typecheck`, Worker security tests (5 passed) and `git diff --check` passed locally. Android compilation, model-load, sample WAVs, ASR anchor scores and the Media3 fix are pending the next CI run.

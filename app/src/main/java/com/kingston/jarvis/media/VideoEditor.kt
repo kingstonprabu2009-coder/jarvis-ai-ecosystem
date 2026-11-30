@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.ContentValues
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.graphics.Bitmap
 import android.graphics.Matrix
@@ -50,6 +52,12 @@ class VideoEditor(private val context:Context){
     }
 
     fun exportProject(project:VideoEditProject,onProgress:(String)->Unit,onFinished:(Result<VideoExportResult>)->Unit){
+        // Media3 Transformer is application-looper confined. Marshal the entire builder/start path
+        // to the main looper so callers from tests or background workers cannot start it off-thread.
+        if(Looper.myLooper()!=Looper.getMainLooper()){
+            Handler(Looper.getMainLooper()).post { exportProject(project,onProgress,onFinished) }
+            return
+        }
         if(project.segments.isEmpty()){onFinished(Result.failure(IllegalArgumentException("At least one video clip is required")));return}
         if(project.meeshoMode&&project.segments.any{it.productName.isBlank()||it.priceBadge.isBlank()}){onFinished(Result.failure(IllegalArgumentException("Add the supplied product name and individual price badge for every Meesho clip.")));return}
         val exportDir=File(context.getExternalFilesDir(null)?:context.filesDir,"exports")

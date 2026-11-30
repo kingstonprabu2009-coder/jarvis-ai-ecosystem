@@ -25,6 +25,10 @@ object TamilSpeechText {
         "theriyala" to "தெரியல", "puriyala" to "புரியல", "puriyuthu" to "புரியுது", "puriyudhu" to "புரியுது", "idhu" to "இது", "ithu" to "இது", "panra" to "பண்ற", "pannalam" to "பண்ணலாம்"
     )
 
+    /** Public token helpers for the multilingual router; display/subtitle text is never modified. */
+    fun isTamilTransliteration(token: String): Boolean = tamilWords.containsKey(token.lowercase().trim())
+    fun toTamilToken(token: String): String = tamilWords[token.lowercase().trim()] ?: token
+
     private val englishWords = mapOf(
         "hello" to "ஹலோ", "hi" to "ஹாய்", "hey" to "ஹேய்", "how" to "ஹவ்", "are" to "ஆர்", "you" to "யூ",
         "good" to "குட்", "morning" to "மார்னிங்", "afternoon" to "ஆஃப்டர்நூன்", "evening" to "ஈவ்னிங்",

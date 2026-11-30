@@ -31,6 +31,8 @@ import org.junit.runner.RunWith
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import com.kingston.jarvis.voice.PiperRasaTamilTts
+import com.kingston.jarvis.voice.KittenEnglishTts
+import com.kingston.jarvis.voice.MultilingualSpeechTts
 import com.kingston.jarvis.security.SecureApiKeyStore
 import com.kingston.jarvis.brain.CloudBrainClient
 import com.kingston.jarvis.brain.KnowledgeItem
@@ -208,7 +210,9 @@ class JarvisUiSmokeTest {
         check(prompts.load()==listOf(samplePrompt)){"Local prompt library did not persist"}
         prompts.save(emptyList())
         val voice = requireNotNull(compose.activity.debugPiperTts) { "App Piper Rasa TTS instance unavailable" }
-        run {
+        val englishVoice = KittenEnglishTts(InstrumentationRegistry.getInstrumentation().targetContext)
+        val multilingual = MultilingualSpeechTts(voice, englishVoice)
+        try { run {
             val phrase = "வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை."
             val prewarmLatch = java.util.concurrent.CountDownLatch(1)
             var prewarmReady = false
@@ -217,6 +221,12 @@ class JarvisUiSmokeTest {
             voice.prepare { ready, elapsed, error -> prewarmReady = ready; prewarmMs = elapsed; prewarmError = error; prewarmLatch.countDown() }
             check(prewarmLatch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Piper Rasa background prewarm timed out" }
             check(prewarmReady) { "Piper Rasa background prewarm failed: $prewarmError" }
+            val englishLatch = java.util.concurrent.CountDownLatch(1)
+            var englishReady = false
+            var englishError = ""
+            englishVoice.prepare { ready, _, error -> englishReady = ready; englishError = error; englishLatch.countDown() }
+            check(englishLatch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Kitten English background prewarm timed out" }
+            check(englishReady) { "Kitten English model failed to load: $englishError" }
             val firstAudioLatencies = (1..20).map { voice.benchmarkFirstAudioMs(phrase) }.sorted()
             val median = (firstAudioLatencies[9] + firstAudioLatencies[10]) / 2
             val p95 = firstAudioLatencies[18]
@@ -240,20 +250,31 @@ class JarvisUiSmokeTest {
                 "Send the message now.", "Download the video file.", "Your request is complete.", "Thank you. Have a good night."
             )
             val tanglishSamples = listOf(
-                "Naan nalla irukken.", "Neenga epdi irukkinga?", "Enakku konjam help venum.",
+                "Naan good ah irukken.", "Neenga epdi irukkinga today?", "Enakku konjam help venum.",
                 "Innaiku weather nalla irukku.", "Jarvis, enna panra?", "Please enakku sollunga.",
-                "Naalaiku meet pannalam.", "Unga phone ready ah?", "Idhu romba nalla irukku.", "Nandri, see you tomorrow."
+                "Naalaiku meet pannalam.", "Unga phone ready ah?", "Idhu romba good ah irukku.", "Nandri, see you tomorrow."
             )
-            val sampleReport = StringBuilder("category,index,source_chars,speech_chars,duration_seconds\n")
-            listOf("tamil" to tamilSamples, "english" to englishSamples, "tanglish" to tanglishSamples).forEach { (category, phrases) ->
-                phrases.forEachIndexed { index, phrase ->
-                    val speechText = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(phrase)
-                    check(speechText.isNotBlank()) { "$category speech normalization returned blank text at ${index + 1}" }
-                    val output = File(outputDir, "voice-${category}-${(index + 1).toString().padStart(2, '0')}.wav")
-                    val generated = voice.synthesizeWavBlocking(speechText, output)
-                    check(output.isFile && output.length() > 2_000L) { "$category WAV sample ${index + 1} missing" }
-                    sampleReport.append("$category,${index + 1},${phrase.length},${speechText.length},${generated.durationSeconds}\n")
-                }
+            val sampleReport = StringBuilder("category,index,source_chars,speech_chars,duration_seconds,voices\n")
+            tamilSamples.forEachIndexed { index, phrase ->
+                val speechText = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(phrase)
+                val output = File(outputDir, "voice-tamil-${(index + 1).toString().padStart(2, '0')}.wav")
+                val generated = voice.synthesizeWavBlocking(speechText, output)
+                check(output.isFile && output.length() > 2_000L) { "Tamil WAV sample ${index + 1} missing" }
+                sampleReport.append("tamil,${index + 1},${phrase.length},${speechText.length},${generated.durationSeconds},Piper Rasa Male\n")
+            }
+            englishSamples.forEachIndexed { index, phrase ->
+                val output = File(outputDir, "voice-english-${(index + 1).toString().padStart(2, '0')}.wav")
+                val generated = englishVoice.synthesizeWavBlocking(phrase, output)
+                check(output.isFile && output.length() > 2_000L) { "English WAV sample ${index + 1} missing" }
+                sampleReport.append("english,${index + 1},${phrase.length},${phrase.length},${generated.durationSeconds},Kitten English Male\n")
+            }
+            tanglishSamples.forEachIndexed { index, phrase ->
+                val segments = com.kingston.jarvis.voice.SpeechLanguageRouter.split(phrase)
+                check(segments.any { it.tamil } && segments.any { !it.tamil }) { "Mixed speech was not routed to both voices: $phrase -> $segments" }
+                val output = File(outputDir, "voice-mixed-${(index + 1).toString().padStart(2, '0')}.wav")
+                val generated = multilingual.synthesizeWavBlocking(phrase, output)
+                check(output.isFile && output.length() > 2_000L) { "Mixed WAV sample ${index + 1} missing" }
+                sampleReport.append("mixed,${index + 1},${phrase.length},${segments.sumOf { it.text.length }},${generated.durationSeconds},Piper Rasa + Kitten English\n")
             }
             File(outputDir, "voice-samples-report.csv").writeText(sampleReport.toString())
             val longSpeech = com.kingston.jarvis.voice.TamilSpeechText.forSpeech((1..130).joinToString(" ") { "வணக்கம்" })
@@ -261,9 +282,9 @@ class JarvisUiSmokeTest {
             val longWav = File(outputDir, "voice-long-reply.wav")
             val longMetrics = voice.synthesizeWavBlocking(longSpeech, longWav)
             check(longWav.isFile && longMetrics.durationSeconds > 5f) { "Long reply WAV was not synthesized completely" }
-            android.util.Log.i("JarvisPiperTtsTest", "Generated 30 Tamil/English/Tanglish WAV samples plus a long-reply WAV")
+            android.util.Log.i("JarvisPiperTtsTest", "Generated 10 Tamil, 10 English and 10 mixed-voice WAV samples plus a long-reply WAV")
             android.util.Log.i("JarvisPiperTtsTest", "Piper Rasa prewarm=${prewarmMs}ms; 20-run warm first-audio median=${median}ms p95=${p95}ms; full=${metrics.synthesisMs}ms")
-        }
+        } } finally { englishVoice.release() }
     }
 
     @Test fun test06SherpaTamilStreamingAsrTranscribesAndBenchmarks20Runs() {
@@ -310,6 +331,51 @@ class JarvisUiSmokeTest {
         report.writeText("runs=20\nmodel=Tiny Malaysian STT Transducer\nrevision=932ac5e\nlicense=Apache-2.0\nchunk_ms=320\nendpoint_silence_ms=2200\ncontinuous_turns_with_trailing_pause=20\npause_silence_ms=2000\nsample_audio_seconds=$audioSeconds\nfirst_partial_median_ms=${median(partial)}\nfirst_partial_p95_ms=${p95(partial)}\nfinalization_median_ms=${median(finalization)}\nfinalization_p95_ms=${p95(finalization)}\ntotal_processing_median_ms=${median(total)}\ntotal_processing_p95_ms=${p95(total)}\ntamil_script_runs=$tamilRuns\n")
         check(report.isFile && report.length() > 80L) { "20-run local ASR benchmark report missing" }
         android.util.Log.i("JarvisSherpaAsrTest", "20-run Tamil ASR: first partial p95=${p95(partial)}ms; finalization p95=${p95(finalization)}ms; Tamil-script=$tamilRuns/20")
+
+        fun load16kWav(file: File): FloatArray {
+            check(file.isFile && file.length() > 2_000L) { "Multilingual ASR WAV missing: ${file.name}" }
+            val wav = file.readBytes()
+            check(wav.size > 44) { "Multilingual ASR WAV is truncated: ${file.name}" }
+            val h = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN)
+            val sourceRate = h.getInt(24)
+            val count = h.getInt(40).coerceAtMost(wav.size - 44) / 2
+            val pcm16 = ByteBuffer.wrap(wav, 44, count * 2).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            val source = FloatArray(pcm16.remaining()) { pcm16.get().toInt() / 32768f }
+            val targetCount = (source.size * 16000.0 / sourceRate).toInt().coerceAtLeast(1)
+            return FloatArray(targetCount) { i ->
+                val position = i * sourceRate / 16000.0
+                val left = position.toInt().coerceIn(0, source.lastIndex)
+                val right = (left + 1).coerceAtMost(source.lastIndex)
+                val fraction = (position - left).toFloat()
+                source[left] * (1f - fraction) + source[right] * fraction
+            }
+        }
+        val englishAnchors = listOf("hello", "morning", "name", "help", "phone", "network", "message", "video", "request", "thank")
+        val mixedAnchors = listOf("good", "today", "help", "weather", "jarvis", "please", "meet", "phone", "good", "tomorrow")
+        val multilingualRows = mutableListOf<String>()
+        var englishAnchorHits = 0
+        var mixedAnchorHits = 0
+        for (i in 1..10) {
+            val englishFile = File(outputDir, "voice-english-${i.toString().padStart(2, '0')}.wav")
+            val englishPcm = load16kWav(englishFile)
+            val englishResult = asr.transcribeSamples(englishPcm + FloatArray(16000 * 2), 16000).transcript
+            check(englishResult.isNotBlank()) { "English speech recognition returned no text for ${englishFile.name}" }
+            val englishHit = englishResult.lowercase().contains(englishAnchors[i - 1])
+            if (englishHit) englishAnchorHits++
+            multilingualRows += "english,$i,${englishAnchors[i - 1]},${englishHit},${englishResult.replace(',', ' ')}"
+
+            val mixedFile = File(outputDir, "voice-mixed-${i.toString().padStart(2, '0')}.wav")
+            val mixedPcm = load16kWav(mixedFile)
+            val mixedResult = asr.transcribeSamples(mixedPcm + FloatArray(16000 * 2), 16000).transcript
+            check(mixedResult.isNotBlank()) { "Mixed Tamil/English speech recognition returned no text for ${mixedFile.name}" }
+            val mixedHit = mixedResult.lowercase().contains(mixedAnchors[i - 1])
+            if (mixedHit) mixedAnchorHits++
+            multilingualRows += "mixed,$i,${mixedAnchors[i - 1]},${mixedHit},${mixedResult.replace(',', ' ')}"
+        }
+        check(englishAnchorHits >= 7) { "English recognition anchor coverage was $englishAnchorHits/10; expected at least 7/10" }
+        check(mixedAnchorHits >= 5) { "Tanglish/English code-switch anchor coverage was $mixedAnchorHits/10; expected at least 5/10" }
+        File(outputDir, "asr-multilingual-report.csv").writeText("category,index,anchor,anchor_hit,transcript\n" + multilingualRows.joinToString("\n") + "\n")
+        android.util.Log.i("JarvisSherpaAsrTest", "Multilingual ASR anchors: English=$englishAnchorHits/10; mixed=$mixedAnchorHits/10")
     }
 
     @Test fun test01TemporaryInviteAccountLogsInAndGetsRealCloudReply() {
@@ -451,9 +517,10 @@ class JarvisUiSmokeTest {
         val askLatch=CountDownLatch(1)
         val citedSources=java.util.concurrent.atomic.AtomicReference<List<com.kingston.jarvis.brain.KnowledgeSource>>(emptyList())
         val answer=java.util.concurrent.atomic.AtomicReference("")
-        cloud.ask("Summarize the official Android documentation and cite your source."){ok,text,_,_,sources->if(ok){answer.set(text);citedSources.set(sources)};askLatch.countDown()}
+        val askError=java.util.concurrent.atomic.AtomicReference("")
+        cloud.ask("Summarize the official Android documentation and cite your source."){ok,text,_,_,sources->if(ok){answer.set(text);citedSources.set(sources)}else askError.set(text);askLatch.countDown()}
         check(askLatch.await(120,TimeUnit.SECONDS)){"Source-cited cloud answer timed out"}
-        check(answer.get().isNotBlank()){"Cloud answer was empty"}
+        check(answer.get().isNotBlank()){"Cloud answer was empty or failed: ${askError.get().take(220)}"}
         check(citedSources.get().any{it.url==item.url}){"Retrieved answer did not include its saved source reference"}
         File(requireNotNull(context.getExternalFilesDir("ci-proof")),"knowledge-library-report.txt").writeText("memory_add_edit_delete=passed\nsearch_results=${searchItems.get().size}\nsaved_url=${item.url}\nloaded_items=${loaded.get().size}\ncited_sources=${citedSources.get().size}\nanswer_chars=${answer.get().length}\n")
         android.util.Log.i("JarvisKnowledgeTest","Official docs search, save, reload and answer citation verified")

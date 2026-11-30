@@ -21,3 +21,9 @@ def test_auth_routes_have_rate_limits_and_migration():
 
 def test_restricted_actions_keep_worker_safety_gate():
     assert 'function isBlocked(s:string)' in SOURCE
+
+
+def test_model_response_extraction_uses_first_non_empty_supported_shape():
+    assert 'function extractModelText(out:any)' in SOURCE
+    assert 'out?.response,out?.choices?.[0]?.message?.content,out?.result?.response,out?.output_text,out?.text,out?.response?.text,out?.result?.response?.text' in SOURCE
+    assert 'candidates.find((value:any)=>typeof value==="string"&&value.trim().length>0)' in SOURCE

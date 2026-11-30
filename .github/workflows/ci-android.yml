@@ -121,6 +121,19 @@ jobs:
           curl -fL --retry 3 --max-time 60 "$MODEL_URL/ta_IN-rasa_male-medium.onnx.json" -o "$RUNNER_TEMP/ta_IN-rasa_male-medium.onnx.json"
           test "$(stat -c '%s' "$MODEL_DIR/ta_IN-rasa_male-medium.onnx")" -gt 60000000
           python scripts/prepare_piper_rasa.py "$MODEL_DIR/ta_IN-rasa_male-medium.onnx" "$RUNNER_TEMP/ta_IN-rasa_male-medium.onnx.json" "$MODEL_DIR/tokens.txt"
+      - name: Download pinned Apache-2.0 Kitten English male voice model
+        run: |
+          set -euo pipefail
+          ARCHIVE="$RUNNER_TEMP/kitten-nano-en-v0_8-int8.tar.bz2"
+          curl -fL --retry 3 --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-nano-en-v0_8-int8.tar.bz2 -o "$ARCHIVE"
+          echo '6fa5be852612ce761094ba74ee6123b4fc4acfefa79bf64dc63acae4a83af2fd  '"$ARCHIVE" | sha256sum -c -
+          tar -xjf "$ARCHIVE" -C "$RUNNER_TEMP"
+          MODEL_ARCHIVE_ROOT="$RUNNER_TEMP/kitten-nano-en-v0_8-int8"
+          MODEL_DIR=app/src/main/assets/kitten-en
+          mkdir -p "$MODEL_DIR" app/src/main/assets/licenses
+          cp -a "$MODEL_ARCHIVE_ROOT/." "$MODEL_DIR/"
+          test -s "$MODEL_DIR/model.int8.onnx" && test -s "$MODEL_DIR/voices.bin" && test -s "$MODEL_DIR/tokens.txt"
+          if [ -s "$MODEL_DIR/LICENSE" ]; then cp "$MODEL_DIR/LICENSE" app/src/main/assets/licenses/KITTEN-TTS-APACHE-2.0.txt; else curl -fL --retry 2 https://www.apache.org/licenses/LICENSE-2.0.txt -o app/src/main/assets/licenses/KITTEN-TTS-APACHE-2.0.txt; fi
       - name: Prepare private release keystore
         env:
           JARVIS_RELEASE_KEYSTORE_BASE64: ${{ secrets.JARVIS_RELEASE_KEYSTORE_BASE64 }}
@@ -233,6 +246,19 @@ jobs:
           mkdir -p app/libs
           curl -fL --retry 3 --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar -o app/libs/sherpa-onnx-2.0.3.aar
           echo '4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  app/libs/sherpa-onnx-2.0.3.aar' | sha256sum -c -
+      - name: Download pinned Apache-2.0 Kitten English male voice model for instrumentation
+        run: |
+          set -euo pipefail
+          ARCHIVE="$RUNNER_TEMP/kitten-nano-en-v0_8-int8.tar.bz2"
+          curl -fL --retry 3 --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-nano-en-v0_8-int8.tar.bz2 -o "$ARCHIVE"
+          echo '6fa5be852612ce761094ba74ee6123b4fc4acfefa79bf64dc63acae4a83af2fd  '"$ARCHIVE" | sha256sum -c -
+          tar -xjf "$ARCHIVE" -C "$RUNNER_TEMP"
+          MODEL_ARCHIVE_ROOT="$RUNNER_TEMP/kitten-nano-en-v0_8-int8"
+          MODEL_DIR=app/src/main/assets/kitten-en
+          mkdir -p "$MODEL_DIR" app/src/main/assets/licenses
+          cp -a "$MODEL_ARCHIVE_ROOT/." "$MODEL_DIR/"
+          test -s "$MODEL_DIR/model.int8.onnx" && test -s "$MODEL_DIR/voices.bin" && test -s "$MODEL_DIR/tokens.txt"
+          if [ -s "$MODEL_DIR/LICENSE" ]; then cp "$MODEL_DIR/LICENSE" app/src/main/assets/licenses/KITTEN-TTS-APACHE-2.0.txt; else curl -fL --retry 2 https://www.apache.org/licenses/LICENSE-2.0.txt -o app/src/main/assets/licenses/KITTEN-TTS-APACHE-2.0.txt; fi
       - name: Rebuild instrumentation APK
         run: gradle --no-daemon :app:assembleDebugAndroidTest
       - name: Sign instrumentation APK with permanent release certificate

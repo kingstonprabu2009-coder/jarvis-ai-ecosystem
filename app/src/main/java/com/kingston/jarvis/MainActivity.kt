@@ -65,6 +65,8 @@ import com.kingston.jarvis.security.SecureApiKeyStore
 import com.kingston.jarvis.ui.OrbView
 import com.kingston.jarvis.voice.VoiceAvailability
 import com.kingston.jarvis.voice.PiperRasaTamilTts
+import com.kingston.jarvis.voice.KittenEnglishTts
+import com.kingston.jarvis.voice.MultilingualSpeechTts
 import com.kingston.jarvis.voice.MicrophoneCapture
 import com.kingston.jarvis.voice.SherpaTamilAsr
 import com.kingston.jarvis.voice.TamilSpeechText
@@ -166,6 +168,8 @@ class MainActivity:ComponentActivity(){
     val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
     val ttsController=remember{PiperRasaTamilTts(context).also(onTtsCreated)}
+    val englishTtsController=remember{KittenEnglishTts(context)}
+    val multilingualTts=remember(ttsController,englishTtsController){MultilingualSpeechTts(ttsController,englishTtsController)}
     var orbView by remember{mutableStateOf<OrbView?>(null)}
     var authenticated by remember{mutableStateOf(cloud.isLoggedIn())}
     var tab by remember{mutableStateOf(if(authenticated)"LIVE" else "LOGIN")}
@@ -227,7 +231,7 @@ class MainActivity:ComponentActivity(){
     var micStepStatus by remember{mutableStateOf(if(micPermissionGranted)"MIC: Permission granted · waiting for capture" else "MIC: Permission not granted")}
     var sttStepStatus by remember{mutableStateOf("STT: On-device sherpa-onnx Tamil streaming")}
     var brainStepStatus by remember{mutableStateOf("CLOUD BRAIN: Waiting for transcript")}
-    var ttsStepStatus by remember{mutableStateOf("TTS: Piper Rasa Male · offline") }
+    var ttsStepStatus by remember{mutableStateOf("TTS: Tamil Rasa + English Kitten Male · offline") }
     var audioOutputStatus by remember{mutableStateOf("AUDIO OUTPUT: Idle")}
     var neuronUsageSummary by remember{mutableStateOf("Daily budget not loaded")}
     var liveSessionActive by remember{mutableStateOf(false)}
@@ -277,7 +281,7 @@ class MainActivity:ComponentActivity(){
                             audioInterrupted=true
                             interruptedStage=voiceSessionGate.currentStage()
                             micCapture.cancel()
-                            if(interruptedStage==VoiceStage.SPEAKING)ttsController.stopSpeaking()
+                            if(interruptedStage==VoiceStage.SPEAKING)multilingualTts.stopSpeaking()
                             micStepStatus="MIC PAUSED · phone call or another audio interruption"
                         }
                     }
@@ -298,23 +302,25 @@ class MainActivity:ComponentActivity(){
             sherpaAsrStatus=if(result.isSuccess)"Ready · sherpa-onnx Tamil/Tanglish streaming · 320 ms chunks" else "Unavailable · ${result.exceptionOrNull()?.message?:"model load failed"} · Cloud Whisper fallback"
         }}
     }
-    LaunchedEffect(ttsController, authenticated, sherpaAsrReady, sherpaAsrStatus){
+    LaunchedEffect(multilingualTts, authenticated, sherpaAsrReady, sherpaAsrStatus){
         val asrLoadComplete=sherpaAsrReady || sherpaAsrStatus.startsWith("Unavailable")
-        if(authenticated && asrLoadComplete && !ttsController.isReady()){
-            ttsWarmStatus="Preloading Piper Rasa voice in background…"
-            ttsEngineStatus="Preloading offline Tamil voice model…"
-            ttsController.prepare{ready,elapsed,error->
+        if(authenticated && asrLoadComplete && (!ttsController.isReady() || !englishTtsController.isReady())){
+            ttsWarmStatus="Preloading offline Tamil and English male voices…"
+            ttsEngineStatus=ttsWarmStatus
+            val started=SystemClock.elapsedRealtime()
+            multilingualTts.prepare{ready,error->
+                val elapsed=SystemClock.elapsedRealtime()-started
                 ttsWarmReady=ready
                 ttsPrewarmMs=elapsed
-                ttsWarmStatus=if(ready)"Ready · preloaded in ${elapsed} ms" else "Preload failed · ${error.ifBlank{"voice model unavailable"}}"
+                ttsWarmStatus=if(ready)"Ready · both offline voices loaded in ${elapsed} ms" else "Preload failed · ${error.ifBlank{"voice model unavailable"}}"
                 ttsEngineStatus=ttsWarmStatus
             }
-        } else if(ttsController.isReady()){
+        } else if(ttsController.isReady() && englishTtsController.isReady()){
             ttsWarmReady=true
-            ttsWarmStatus="Ready · warm local voice engine"
+            ttsWarmStatus="Ready · warm Tamil and English offline voices"
         }
     }
-    DisposableEffect(ttsController,micCapture,sherpaAsr,audioManager,audioFocusRequest){onDispose{audioManager.abandonAudioFocusRequest(audioFocusRequest);ttsController.release();micCapture.shutdown();sherpaAsr.release()}}
+    DisposableEffect(ttsController,englishTtsController,micCapture,sherpaAsr,audioManager,audioFocusRequest){onDispose{audioManager.abandonAudioFocusRequest(audioFocusRequest);multilingualTts.stopSpeaking();ttsController.release();englishTtsController.release();micCapture.shutdown();sherpaAsr.release()}}
     val keyboard=LocalSoftwareKeyboardController.current
     val stopVoiceSession:()->Unit = {
         voiceSessionGate.stop()
@@ -322,7 +328,7 @@ class MainActivity:ComponentActivity(){
         liveSessionActive=false
         micCapture.cancel()
         cloud.cancelVoiceRequests()
-        ttsController.stopSpeaking()
+        multilingualTts.stopSpeaking()
         activeSpeechText=null
         audioInterrupted=false
         interruptedStage=null
@@ -364,12 +370,12 @@ class MainActivity:ComponentActivity(){
         activeSpeechText=speechText
         if(audioInterrupted){ttsStepStatus="TTS PAUSED · waiting for audio focus";return}
         voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
-        ttsStepStatus="TTS: Piper Rasa Male · synthesizing offline speech"
-        ttsController.speakTamil(speechText,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{
+        ttsStepStatus="TTS: Selecting Tamil or English male voice · offline"
+        multilingualTts.speak(speechText,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{
             if(liveSessionActive && liveSessionId==sessionId && !audioInterrupted){
                 activeSpeechText=null
                 ttsStepStatus=status
-                audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa Male · 22.05 kHz" else "AUDIO OUTPUT: $status"
+                audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Offline Tamil + English male voices" else "AUDIO OUTPUT: $status"
                 mode=if(status.startsWith("Speaking"))0 else 5
                 retryListening(sessionId,if(status.startsWith("Speaking"))350L else 1200L)
             }
@@ -410,7 +416,7 @@ class MainActivity:ComponentActivity(){
                     if(deviceAction?.sensitive!=true)saveLiveHistory(context,liveTranscript)
                     modelLabel=if(deviceAction!=null)"ON-DEVICE ACTION · no Neurons used" else "LOCAL FAST PATH · no Neurons used"
                     mode=3
-                    speakLive(sessionId,TamilSpeechText.forSpeech(localAnswer))
+                    speakLive(sessionId,localAnswer)
                 }else{
                     brainStepStatus="CLOUD BRAIN: Sending authenticated transcript…"
                     val cloudStarted=SystemClock.elapsedRealtime()
@@ -431,7 +437,7 @@ class MainActivity:ComponentActivity(){
                                     val limitMessage = answer.contains("daily", true) || answer.contains("limit", true) || answer.contains("Neuron", true)
                                     if (limitMessage && answer.isNotBlank()) {
                                         ttsStepStatus="TTS: Speaking usage-limit notice"
-                                        speakLive(sessionId,TamilSpeechText.forSpeech(answer))
+                                        speakLive(sessionId,answer)
                                     } else retryListening(sessionId, 1400L)
                                 } else {
                                     voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
@@ -440,7 +446,7 @@ class MainActivity:ComponentActivity(){
                                     saveLiveHistory(context,liveTranscript)
                                     modelLabel="MODEL RESPONSE · $model"
                                     mode=3
-                                    speakLive(sessionId,TamilSpeechText.forSpeech(answer))
+                                    speakLive(sessionId,answer)
                                 }
                             }
                         }
@@ -561,7 +567,7 @@ class MainActivity:ComponentActivity(){
                 liveSessionActive=false
                 micCapture.cancel()
                 cloud.cancelVoiceRequests()
-                ttsController.stopSpeaking()
+                multilingualTts.stopSpeaking()
                 activeSpeechText=null
                 audioInterrupted=false
                 interruptedStage=null
