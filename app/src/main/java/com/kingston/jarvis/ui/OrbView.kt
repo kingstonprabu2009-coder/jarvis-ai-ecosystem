@@ -87,6 +87,9 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     private var ringProgram=0
     private var sphereProgram=0
     private var lineProgram=0
+    private var fallbackProgram=0
+    private var fallbackOrb=buf(floatArrayOf(0f, 0f))
+    private var useFallbackOrb=false
     private lateinit var particles: FloatBuffer
     private lateinit var rings: List<FloatBuffer>
     private lateinit var sphere: FloatBuffer
@@ -251,10 +254,16 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     fun setTilt(x:Float,y:Float){targetTiltX=(y/9.8f).coerceIn(-0.18f,0.18f);targetTiltY=(x/9.8f).coerceIn(-0.18f,0.18f)}
     override fun onSurfaceCreated(gl:GL10?,config:EGLConfig?){
         GLES20.glClearColor(0f,0f,0f,0f)
-        particleProgram=make(vertexParticles,fragmentParticles)
-        ringProgram=make(vertexRing,fragmentRing)
-        sphereProgram=make(vertexSphere,fragmentSphere)
-        lineProgram=make(vertexLine,fragmentLine)
+        // Never draw with an unlinked program or an inactive/invalid attribute.
+        particleProgram=make("particles",vertexParticles,fragmentParticles,"aPos","aPhase")
+        ringProgram=make("rings",vertexRing,fragmentRing,"aPos")
+        sphereProgram=make("sphere",vertexSphere,fragmentSphere,"aPos")
+        lineProgram=make("lines",vertexLine,fragmentLine,"aPos")
+        useFallbackOrb = listOf(particleProgram,ringProgram,sphereProgram,lineProgram).any { it == 0 }
+        if (useFallbackOrb) {
+            android.util.Log.e("JarvisOrb", "Orb shader pipeline failed validation; switching to safe fallback orb")
+            fallbackProgram=makeFallbackProgram()
+        }
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE)
         val rand=Random(412)
@@ -342,6 +351,10 @@ private class OrbRenderer : GLSurfaceView.Renderer {
             else->floatArrayOf(0.05f,0.62f,1f,0.88f)
         }
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        if (useFallbackOrb) {
+            drawFallbackOrb(color)
+            return
+        }
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE)
         GLES20.glUseProgram(sphereProgram)
         val sa=GLES20.glGetAttribLocation(sphereProgram,"aPos")
@@ -415,6 +428,73 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     private fun postFrame(listener:(Float,Int)->Unit,ms:Float,fps:Int){android.os.Handler(android.os.Looper.getMainLooper()).post{listener(ms,fps)}}
     private fun point(p:Double,t:Double)=listOf((sin(p)*cos(t)).toFloat(),cos(p).toFloat(),(sin(p)*sin(t)).toFloat())
     private fun buf(a:FloatArray)=ByteBuffer.allocateDirect(a.size*4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply{put(a);position(0)}
-    private fun shader(type:Int,src:String):Int{val s=GLES20.glCreateShader(type);GLES20.glShaderSource(s,src);GLES20.glCompileShader(s);return s}
-    private fun make(v:String,f:String):Int{val p=GLES20.glCreateProgram();GLES20.glAttachShader(p,shader(GLES20.GL_VERTEX_SHADER,v));GLES20.glAttachShader(p,shader(GLES20.GL_FRAGMENT_SHADER,f));GLES20.glLinkProgram(p);return p}
+    private fun compileShader(label:String,type:Int,src:String):Int {
+        val shader=GLES20.glCreateShader(type)
+        if (shader == 0) { android.util.Log.e("JarvisOrb", "$label: glCreateShader returned 0"); return 0 }
+        GLES20.glShaderSource(shader,src)
+        GLES20.glCompileShader(shader)
+        val status=IntArray(1)
+        GLES20.glGetShaderiv(shader,GLES20.GL_COMPILE_STATUS,status,0)
+        val info=GLES20.glGetShaderInfoLog(shader).orEmpty()
+        if (status[0] == 0) {
+            android.util.Log.e("JarvisOrb", "$label shader compile failed: $info")
+            GLES20.glDeleteShader(shader)
+            return 0
+        }
+        if (info.isNotBlank()) android.util.Log.i("JarvisOrb", "$label shader info: $info")
+        return shader
+    }
+
+    private fun make(label:String,v:String,f:String,vararg requiredAttributes:String):Int {
+        val vertex=compileShader("$label vertex",GLES20.GL_VERTEX_SHADER,v)
+        if (vertex == 0) return 0
+        val fragment=compileShader("$label fragment",GLES20.GL_FRAGMENT_SHADER,f)
+        if (fragment == 0) { GLES20.glDeleteShader(vertex); return 0 }
+        val program=GLES20.glCreateProgram()
+        if (program == 0) { GLES20.glDeleteShader(vertex); GLES20.glDeleteShader(fragment); return 0 }
+        GLES20.glAttachShader(program,vertex)
+        GLES20.glAttachShader(program,fragment)
+        GLES20.glLinkProgram(program)
+        val status=IntArray(1)
+        GLES20.glGetProgramiv(program,GLES20.GL_LINK_STATUS,status,0)
+        val info=GLES20.glGetProgramInfoLog(program).orEmpty()
+        GLES20.glDeleteShader(vertex)
+        GLES20.glDeleteShader(fragment)
+        if (status[0] == 0) {
+            android.util.Log.e("JarvisOrb", "$label program link failed: $info")
+            GLES20.glDeleteProgram(program)
+            return 0
+        }
+        val maxAttribs=IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_MAX_VERTEX_ATTRIBS,maxAttribs,0)
+        for (name in requiredAttributes) {
+            val location=GLES20.glGetAttribLocation(program,name)
+            android.util.Log.i("JarvisOrb", "$label attribute $name=$location (max=${maxAttribs[0]})")
+            if (location < 0 || location >= maxAttribs[0]) {
+                android.util.Log.e("JarvisOrb", "$label invalid required attribute $name=$location")
+                GLES20.glDeleteProgram(program)
+                return 0
+            }
+        }
+        if (info.isNotBlank()) android.util.Log.i("JarvisOrb", "$label program info: $info")
+        return program
+    }
+
+    private fun makeFallbackProgram():Int {
+        val vertex="""attribute vec2 aPosition; void main(){ gl_Position=vec4(aPosition,0.0,1.0); gl_PointSize=180.0; }"""
+        val fragment="""precision mediump float; void main(){ vec2 p=gl_PointCoord-vec2(0.5); float d=length(p); float core=1.0-smoothstep(0.08,0.5,d); float halo=1.0-smoothstep(0.22,0.5,d); gl_FragColor=vec4(0.08,0.72,1.0,core*0.72+halo*0.20); }"""
+        return make("fallback orb",vertex,fragment,"aPosition")
+    }
+
+    private fun drawFallbackOrb(color:FloatArray) {
+        if (fallbackProgram == 0) return // clear transparent frame is the final safe fallback
+        GLES20.glUseProgram(fallbackProgram)
+        val location=GLES20.glGetAttribLocation(fallbackProgram,"aPosition")
+        if (location < 0) return
+        GLES20.glEnableVertexAttribArray(location)
+        GLES20.glVertexAttribPointer(location,2,GLES20.GL_FLOAT,false,0,fallbackOrb)
+        GLES20.glDrawArrays(GLES20.GL_POINTS,0,1)
+        GLES20.glDisableVertexAttribArray(location)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE_MINUS_SRC_ALPHA)
+    }
 }
