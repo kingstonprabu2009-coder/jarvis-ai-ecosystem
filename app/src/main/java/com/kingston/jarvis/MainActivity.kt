@@ -68,7 +68,6 @@ import com.kingston.jarvis.security.SecureApiKeyStore
 import com.kingston.jarvis.ui.OrbView
 import com.kingston.jarvis.voice.VoiceAvailability
 import com.kingston.jarvis.voice.PiperRasaTamilTts
-import com.kingston.jarvis.voice.KittenEnglishTts
 import com.kingston.jarvis.voice.LiveVoiceForegroundService
 import com.kingston.jarvis.voice.LiveSessionRuntime
 import com.kingston.jarvis.voice.MultilingualSpeechTts
@@ -175,8 +174,7 @@ class MainActivity:ComponentActivity(){
     val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
     val ttsController=remember{PiperRasaTamilTts(context).also(onTtsCreated)}
-    val englishTtsController=remember{KittenEnglishTts(context)}
-    val multilingualTts=remember(ttsController,englishTtsController){MultilingualSpeechTts(ttsController,englishTtsController)}
+    val multilingualTts=remember(ttsController){MultilingualSpeechTts(ttsController)}
     var orbView by remember{mutableStateOf<OrbView?>(null)}
     var authenticated by remember{mutableStateOf(cloud.isLoggedIn())}
     var tab by remember{mutableStateOf(if(authenticated)"LIVE" else "LOGIN")}
@@ -243,7 +241,7 @@ class MainActivity:ComponentActivity(){
     var micStepStatus by remember{mutableStateOf(if(micPermissionGranted)"MIC: Permission granted · waiting for capture" else "MIC: Permission not granted")}
     var sttStepStatus by remember{mutableStateOf("STT: On-device sherpa-onnx Tamil streaming")}
     var brainStepStatus by remember{mutableStateOf("CLOUD BRAIN: Waiting for transcript")}
-    var ttsStepStatus by remember{mutableStateOf("TTS: Tamil Rasa + English Kitten Male · offline") }
+    var ttsStepStatus by remember{mutableStateOf("TTS: Piper Rasa single voice · offline") }
     var audioOutputStatus by remember{mutableStateOf("AUDIO OUTPUT: Idle")}
     var neuronUsageSummary by remember{mutableStateOf("Daily budget not loaded")}
     var liveSessionActive by remember{mutableStateOf(LiveSessionRuntime.isActive)}
@@ -319,23 +317,23 @@ class MainActivity:ComponentActivity(){
     }
     LaunchedEffect(multilingualTts, authenticated, sherpaAsrReady, sherpaAsrStatus){
         val asrLoadComplete=sherpaAsrReady || sherpaAsrStatus.startsWith("Unavailable")
-        if(authenticated && asrLoadComplete && (!ttsController.isReady() || !englishTtsController.isReady())){
-            ttsWarmStatus="Preloading offline Tamil and English male voices…"
+        if(authenticated && asrLoadComplete && !ttsController.isReady()){
+            ttsWarmStatus="Preloading the single offline Piper Rasa voice…"
             ttsEngineStatus=ttsWarmStatus
             val started=SystemClock.elapsedRealtime()
             multilingualTts.prepare{ready,error->
                 val elapsed=SystemClock.elapsedRealtime()-started
                 ttsWarmReady=ready
                 ttsPrewarmMs=elapsed
-                ttsWarmStatus=if(ready)"Ready · both offline voices loaded in ${elapsed} ms" else "Preload failed · ${error.ifBlank{"voice model unavailable"}}"
+                ttsWarmStatus=if(ready)"Ready · Piper Rasa loaded in ${elapsed} ms" else "Preload failed · ${error.ifBlank{"voice model unavailable"}}"
                 ttsEngineStatus=ttsWarmStatus
             }
-        } else if(ttsController.isReady() && englishTtsController.isReady()){
+        } else if(ttsController.isReady()){
             ttsWarmReady=true
-            ttsWarmStatus="Ready · warm Tamil and English offline voices"
+            ttsWarmStatus="Ready · warm Piper Rasa single voice"
         }
     }
-    DisposableEffect(ttsController,englishTtsController,micCapture,sherpaAsr,audioManager,audioFocusRequest){onDispose{
+    DisposableEffect(ttsController,micCapture,sherpaAsr,audioManager,audioFocusRequest){onDispose{
         if(LiveSessionRuntime.isActive && ownsLiveSessionState) LiveSessionRuntime.markActivityDisposed()
         else { audioManager.abandonAudioFocusRequest(audioFocusRequest);multilingualTts.release();micCapture.shutdown();sherpaAsr.release() }
     }}
@@ -396,13 +394,13 @@ class MainActivity:ComponentActivity(){
         activeSpeechText=speechText
         if(audioInterrupted){ttsStepStatus="TTS PAUSED · waiting for audio focus";return}
         voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
-        ttsStepStatus="TTS: Selecting Tamil or English male voice · offline"
+        ttsStepStatus="TTS: Piper Rasa single voice · offline"
         multilingualTts.setSpeechSpeed(speechSpeed)
         multilingualTts.speak(speechText,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{
             if(liveSessionActive && liveSessionId==sessionId && !audioInterrupted){
                 activeSpeechText=null
                 ttsStepStatus=status
-                audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Offline Tamil + English male voices" else "AUDIO OUTPUT: $status"
+                audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa · one offline voice" else "AUDIO OUTPUT: $status"
                 mode=if(status.startsWith("Speaking"))0 else 5
                 retryListening(sessionId,if(status.startsWith("Speaking"))350L else 1200L)
             }
@@ -972,8 +970,8 @@ class MainActivity:ComponentActivity(){
                         }
                     }
                     "VOICE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                        Text("TAMIL VOICE SYSTEM",color=cyan,fontSize=18.sp)
-                        Text("DEFAULT · PIPER RASA MALE (MEDIUM)",color=green,fontSize=12.sp)
+                        Text("ONE MULTILINGUAL VOICE",color=cyan,fontSize=18.sp)
+                        Text("SELECTED · PIPER RASA MALE (MEDIUM)",color=green,fontSize=12.sp)
                         Text("Offline neural TTS · sherpa-onnx 2.0.3 · 22,050 Hz · CPU",color=muted,fontSize=11.sp)
                         Text("Status: $ttsEngineStatus",color=muted,fontSize=10.sp)
                         Text("Speech speed · ${"%.2f".format(speechSpeed)}×",color=cyan,fontSize=12.sp)
@@ -987,18 +985,19 @@ class MainActivity:ComponentActivity(){
                             valueRange=SpeechSpeed.MIN..SpeechSpeed.MAX,
                             modifier=Modifier.fillMaxWidth().testTag("speech-speed-slider")
                         )
-                        Text("Applies to both offline male voices · saved on this device",color=muted,fontSize=9.sp)
+                        Text("Applies to the selected voice for every language · saved on this device",color=muted,fontSize=9.sp)
                         Text("Warm engine: ${if(ttsWarmReady) "READY" else "LOADING"} · $ttsWarmStatus",color=muted,fontSize=10.sp)
                         OutlinedButton(onClick={
-                            ttsEngineStatus="Generating offline Tamil voice sample…"
-                            ttsController.setSpeechSpeed(speechSpeed)
-                            ttsController.speakTamil("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை.",onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{ttsEngineStatus=status}}
-                        },modifier=Modifier.fillMaxWidth()){Text("TEST MALE TAMIL VOICE")}
-                        Text("Voice model: tinisoft · Piper Tamil Rasa Male medium · CC-BY-4.0",color=muted,fontSize=10.sp)
+                            ttsEngineStatus="Generating selected-voice Tamil + English sample…"
+                            multilingualTts.setSpeechSpeed(speechSpeed)
+                            multilingualTts.speak("வணக்கம். Hello. Naan JARVIS. Your app is ready.",onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{ttsEngineStatus=status}}
+                        },modifier=Modifier.fillMaxWidth()){Text("TEST SELECTED VOICE · TAMIL")}
+                        Text("Voice model: tinisoft · Piper Tamil Rasa Male medium · CC-BY-4.0. One voice handles every language.",color=muted,fontSize=10.sp)
+                        Text("English words use a reviewed Tamil-script pronunciation lexicon. Unreviewed names may need a lexicon update; human listening verification is still pending.",color=muted,fontSize=9.sp)
                         Text("Attribution: AI4Bharat Rasa expressive speech dataset; Varadhan et al., INTERSPEECH 2024. Full credit is recorded in SOURCES.md.",color=muted,fontSize=9.sp)
                         Text("Phonemizer: piper-phonemize v1.6.1 (GPL-3.0-or-later). JARVIS source and corresponding notices are included in this repository.",color=muted,fontSize=9.sp)
                         Text("Tamil STT: ${voice.tamilStt().message}",color=muted,fontSize=10.sp)
-                        Text("No Android/Google TTS fallback or voice selector is used.",color=green,fontSize=10.sp)
+                        Text("One engine speaks Tamil, Tanglish and English. No second English-only engine. No additional voice has passed the bilingual pronunciation gate yet.",color=green,fontSize=10.sp)
                     }
                     "TASKS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Text("TASK CONTROL · OFFLINE LIST",color=cyan,fontSize=18.sp)

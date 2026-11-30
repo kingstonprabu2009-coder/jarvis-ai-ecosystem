@@ -35,7 +35,6 @@ import org.junit.runner.RunWith
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import com.kingston.jarvis.voice.PiperRasaTamilTts
-import com.kingston.jarvis.voice.KittenEnglishTts
 import com.kingston.jarvis.voice.MultilingualSpeechTts
 import com.kingston.jarvis.voice.LiveSessionRuntime
 import com.kingston.jarvis.voice.LiveVoiceForegroundService
@@ -162,15 +161,10 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("LIVE").performClick()
         val orb = requireNotNull(compose.activity.debugOrbView) { "Live orb view was not created" }
         val frameSamples = mutableListOf<Float>()
-        val fpsSamples = mutableListOf<Int>()
         fun collectFrames() {
-            repeat(20) {
-                Thread.sleep(40)
-                val ms = compose.activity.debugOrbFrameMs
-                val fps = compose.activity.debugOrbFps
-                if (ms > 0f) frameSamples += ms
-                if (fps > 0) fpsSamples += fps
-            }
+            orb.resetFrameSamples()
+            repeat(20) { Thread.sleep(40) }
+            frameSamples += orb.debugFrameSamples().filter { it > 0f }
         }
         val shapeNames = listOf("sphere", "cube", "wave", "double-helix", "torus")
         shapeNames.forEachIndexed { index, name ->
@@ -186,30 +180,38 @@ class JarvisUiSmokeTest {
         }
         // Exercise pinch-out (1→2→4→8 particle clusters), twist, hold-to-gather and release burst.
         val downTime=android.os.SystemClock.uptimeMillis()
-        val down=MotionEvent.obtain(downTime,downTime,MotionEvent.ACTION_DOWN,100f,100f,0)
+        val down=MotionEvent.obtain(downTime,downTime,MotionEvent.ACTION_DOWN,160f,200f,0)
         orb.onTouchEvent(down);down.recycle()
-        val pointerDown=twoFingerEvent(downTime,downTime+10,MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),100f,100f,200f,100f)
+        val pointerDown=twoFingerEvent(downTime,downTime+10,MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),160f,200f,240f,200f)
         orb.onTouchEvent(pointerDown);pointerDown.recycle()
-        val pinchTwist=twoFingerEvent(downTime,downTime+60,MotionEvent.ACTION_MOVE,50f,80f,250f,120f)
-        orb.onTouchEvent(pinchTwist);pinchTwist.recycle()
-        val pointerUp=twoFingerEvent(downTime,downTime+70,MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),50f,80f,250f,120f)
+        val pinch2=twoFingerEvent(downTime,downTime+30,MotionEvent.ACTION_MOVE,140f,180f,260f,220f)
+        orb.onTouchEvent(pinch2);pinch2.recycle()
+        check(orb.debugClusterCount()==2) { "First pinch step should split into 2 clusters, got ${orb.debugClusterCount()}" }
+        val pinch4=twoFingerEvent(downTime,downTime+50,MotionEvent.ACTION_MOVE,110f,160f,290f,240f)
+        orb.onTouchEvent(pinch4);pinch4.recycle()
+        check(orb.debugClusterCount()==4) { "Second pinch step should split into 4 clusters, got ${orb.debugClusterCount()}" }
+        val pinch8=twoFingerEvent(downTime,downTime+70,MotionEvent.ACTION_MOVE,65f,140f,335f,260f)
+        orb.onTouchEvent(pinch8);pinch8.recycle()
+        check(orb.debugClusterCount()==8) { "Third pinch step should split into 8 clusters, got ${orb.debugClusterCount()}" }
+        val pointerUp=twoFingerEvent(downTime,downTime+80,MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),65f,140f,335f,260f)
         orb.onTouchEvent(pointerUp);pointerUp.recycle()
-        val holdMove=MotionEvent.obtain(downTime,downTime+600,MotionEvent.ACTION_MOVE,56f,86f,0)
+        val holdMove=MotionEvent.obtain(downTime,downTime+600,MotionEvent.ACTION_MOVE,70f,145f,0)
         orb.onTouchEvent(holdMove);holdMove.recycle()
-        val release=MotionEvent.obtain(downTime,downTime+700,MotionEvent.ACTION_UP,56f,86f,0)
+        val release=MotionEvent.obtain(downTime,downTime+700,MotionEvent.ACTION_UP,70f,145f,0)
         orb.onTouchEvent(release);release.recycle()
         val gestures=orb.debugGestureState()
         check(gestures[0]>1f) { "Pinch zoom did not change orb scale: ${gestures[0]}" }
-        check(gestures[1]>0.1f) { "Pinch-out did not split particles into multiple clusters: ${gestures[1]}" }
+        check(gestures[1]>0.76f) { "Pinch-out did not reach the 8-cluster split: ${gestures[1]}" }
+        check(kotlin.math.abs(gestures[5])>0.1f) { "Two-finger twist did not rotate the orb: ${gestures[5]}" }
         check(gestures[3]>0.5f) { "Long hold did not gather particles: ${gestures[3]}" }
         check(gestures[4]>0.5f) { "Release did not trigger a burst: ${gestures[4]}" }
         saveChatScreenshot("orb-interaction-split.png")
         orb.resetGestures()
-        check(frameSamples.size >= 100) { "Orb frame timing samples missing: ${frameSamples.size}" }
+        check(frameSamples.size >= 30) { "Orb renderer frame timing samples missing: ${frameSamples.size}" }
         val sortedFrames = frameSamples.sorted()
         val medianFrameMs = sortedFrames[sortedFrames.size / 2]
         val p95FrameMs = sortedFrames[(kotlin.math.ceil(sortedFrames.size * 0.95).toInt() - 1).coerceAtLeast(0)]
-        val medianFps = if (fpsSamples.isEmpty()) 0 else fpsSamples.sorted()[fpsSamples.size / 2]
+        val medianFps = if (medianFrameMs <= 0f) 0 else (1000f / medianFrameMs).toInt()
         val frameReport = File(requireNotNull(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir("ci-proof")), "orb-frame-benchmark.txt")
         frameReport.writeText("frames=${frameSamples.size}\nmedian_frame_ms=$medianFrameMs\np95_frame_ms=$p95FrameMs\nmedian_fps=$medianFps\nstates=6\nshapes=5\n")
         compose.runOnIdle { orb.setMode(0); orb.clearShapeOverride(); orb.setVoiceAmplitude(0f) }
@@ -243,8 +245,7 @@ class JarvisUiSmokeTest {
         check(prompts.load()==listOf(samplePrompt)){"Local prompt library did not persist"}
         prompts.save(emptyList())
         val voice = requireNotNull(compose.activity.debugPiperTts) { "App Piper Rasa TTS instance unavailable" }
-        val englishVoice = KittenEnglishTts(InstrumentationRegistry.getInstrumentation().targetContext)
-        val multilingual = MultilingualSpeechTts(voice, englishVoice)
+        val multilingual = MultilingualSpeechTts(voice)
         try { run {
             val phrase = "வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை."
             val prewarmLatch = java.util.concurrent.CountDownLatch(1)
@@ -254,12 +255,6 @@ class JarvisUiSmokeTest {
             voice.prepare { ready, elapsed, error -> prewarmReady = ready; prewarmMs = elapsed; prewarmError = error; prewarmLatch.countDown() }
             check(prewarmLatch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Piper Rasa background prewarm timed out" }
             check(prewarmReady) { "Piper Rasa background prewarm failed: $prewarmError" }
-            val englishLatch = java.util.concurrent.CountDownLatch(1)
-            var englishReady = false
-            var englishError = ""
-            englishVoice.prepare { ready, _, error -> englishReady = ready; englishError = error; englishLatch.countDown() }
-            check(englishLatch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Kitten English background prewarm timed out" }
-            check(englishReady) { "Kitten English model failed to load: $englishError" }
             val firstAudioLatencies = (1..20).map { voice.benchmarkFirstAudioMs(phrase) }.sorted()
             val median = (firstAudioLatencies[9] + firstAudioLatencies[10]) / 2
             val p95 = firstAudioLatencies[18]
@@ -296,18 +291,20 @@ class JarvisUiSmokeTest {
                 sampleReport.append("tamil,${index + 1},${phrase.length},${speechText.length},${generated.durationSeconds},Piper Rasa Male\n")
             }
             englishSamples.forEachIndexed { index, phrase ->
+                val spoken = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(phrase)
+                check(spoken.none { it in 'A'..'Z' || it in 'a'..'z' }) { "English lexicon left Latin text for the selected Piper voice: $phrase -> $spoken" }
                 val output = File(outputDir, "voice-english-${(index + 1).toString().padStart(2, '0')}.wav")
-                val generated = englishVoice.synthesizeWavBlocking(phrase, output)
-                check(output.isFile && output.length() > 2_000L) { "English WAV sample ${index + 1} missing" }
-                sampleReport.append("english,${index + 1},${phrase.length},${phrase.length},${generated.durationSeconds},Kitten English Male\n")
+                val generated = multilingual.synthesizeWavBlocking(phrase, output)
+                check(output.isFile && output.length() > 2_000L) { "Single-voice English WAV sample ${index + 1} missing" }
+                sampleReport.append("english,${index + 1},${phrase.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
             }
             tanglishSamples.forEachIndexed { index, phrase ->
-                val segments = com.kingston.jarvis.voice.SpeechLanguageRouter.split(phrase)
-                check(segments.any { it.tamil } && segments.any { !it.tamil }) { "Mixed speech was not routed to both voices: $phrase -> $segments" }
+                val spoken = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(phrase)
+                check(spoken.none { it in 'A'..'Z' || it in 'a'..'z' }) { "Tanglish lexicon left Latin text for the selected Piper voice: $phrase -> $spoken" }
                 val output = File(outputDir, "voice-mixed-${(index + 1).toString().padStart(2, '0')}.wav")
                 val generated = multilingual.synthesizeWavBlocking(phrase, output)
-                check(output.isFile && output.length() > 2_000L) { "Mixed WAV sample ${index + 1} missing" }
-                sampleReport.append("mixed,${index + 1},${phrase.length},${segments.sumOf { it.text.length }},${generated.durationSeconds},Piper Rasa + Kitten English\n")
+                check(output.isFile && output.length() > 2_000L) { "Single-voice Tanglish WAV sample ${index + 1} missing" }
+                sampleReport.append("mixed,${index + 1},${phrase.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
             }
             File(outputDir, "voice-samples-report.csv").writeText(sampleReport.toString())
             val longSpeech = com.kingston.jarvis.voice.TamilSpeechText.forSpeech((1..130).joinToString(" ") { "வணக்கம்" })
@@ -315,9 +312,9 @@ class JarvisUiSmokeTest {
             val longWav = File(outputDir, "voice-long-reply.wav")
             val longMetrics = voice.synthesizeWavBlocking(longSpeech, longWav)
             check(longWav.isFile && longMetrics.durationSeconds > 5f) { "Long reply WAV was not synthesized completely" }
-            android.util.Log.i("JarvisPiperTtsTest", "Generated 10 Tamil, 10 English and 10 mixed-voice WAV samples plus a long-reply WAV")
+            android.util.Log.i("JarvisPiperTtsTest", "Generated 10 Tamil, 10 English and 10 Tanglish WAV samples with one Piper Rasa voice plus a long-reply WAV")
             android.util.Log.i("JarvisPiperTtsTest", "Piper Rasa prewarm=${prewarmMs}ms; 20-run warm first-audio median=${median}ms p95=${p95}ms; full=${metrics.synthesisMs}ms")
-        } } finally { englishVoice.release() }
+        } } finally { /* The app-owned Piper engine is released with the activity. */ }
     }
 
     @Test fun test06SherpaTamilStreamingAsrTranscribesAndBenchmarks20Runs() {

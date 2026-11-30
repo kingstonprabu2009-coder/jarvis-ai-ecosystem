@@ -121,20 +121,6 @@ jobs:
           curl -fL --retry 3 --max-time 60 "$MODEL_URL/ta_IN-rasa_male-medium.onnx.json" -o "$RUNNER_TEMP/ta_IN-rasa_male-medium.onnx.json"
           test "$(stat -c '%s' "$MODEL_DIR/ta_IN-rasa_male-medium.onnx")" -gt 60000000
           python scripts/prepare_piper_rasa.py "$MODEL_DIR/ta_IN-rasa_male-medium.onnx" "$RUNNER_TEMP/ta_IN-rasa_male-medium.onnx.json" "$MODEL_DIR/tokens.txt"
-      - name: Download pinned Apache-2.0 Kitten English male voice model
-        run: |
-          set -euo pipefail
-          ARCHIVE="$RUNNER_TEMP/kitten-nano-en-v0_8-int8.tar.bz2"
-          curl -fL --retry 3 --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-nano-en-v0_8-int8.tar.bz2 -o "$ARCHIVE"
-          echo '6fa5be852612ce761094ba74ee6123b4fc4acfefa79bf64dc63acae4a83af2fd  '"$ARCHIVE" | sha256sum -c -
-          tar -xjf "$ARCHIVE" -C "$RUNNER_TEMP"
-          MODEL_ARCHIVE_ROOT="$RUNNER_TEMP/kitten-nano-en-v0_8-int8"
-          MODEL_DIR=app/src/main/assets/kitten-en
-          mkdir -p "$MODEL_DIR" app/src/main/assets/licenses
-          cp -a "$MODEL_ARCHIVE_ROOT/." "$MODEL_DIR/"
-          rm -rf "$MODEL_DIR/espeak-ng-data"
-          test -s "$MODEL_DIR/model.int8.onnx" && test -s "$MODEL_DIR/voices.bin" && test -s "$MODEL_DIR/tokens.txt"
-          if [ -s "$MODEL_DIR/LICENSE" ]; then cp "$MODEL_DIR/LICENSE" app/src/main/assets/licenses/KITTEN-TTS-APACHE-2.0.txt; else curl -fL --retry 2 https://www.apache.org/licenses/LICENSE-2.0.txt -o app/src/main/assets/licenses/KITTEN-TTS-APACHE-2.0.txt; fi
       - name: Prepare private release keystore
         env:
           JARVIS_RELEASE_KEYSTORE_BASE64: ${{ secrets.JARVIS_RELEASE_KEYSTORE_BASE64 }}
@@ -247,19 +233,6 @@ jobs:
           mkdir -p app/libs
           curl -fL --retry 3 --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar -o app/libs/sherpa-onnx-2.0.3.aar
           echo '4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  app/libs/sherpa-onnx-2.0.3.aar' | sha256sum -c -
-      - name: Download pinned Apache-2.0 Kitten English male voice model for instrumentation
-        run: |
-          set -euo pipefail
-          ARCHIVE="$RUNNER_TEMP/kitten-nano-en-v0_8-int8.tar.bz2"
-          curl -fL --retry 3 --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-nano-en-v0_8-int8.tar.bz2 -o "$ARCHIVE"
-          echo '6fa5be852612ce761094ba74ee6123b4fc4acfefa79bf64dc63acae4a83af2fd  '"$ARCHIVE" | sha256sum -c -
-          tar -xjf "$ARCHIVE" -C "$RUNNER_TEMP"
-          MODEL_ARCHIVE_ROOT="$RUNNER_TEMP/kitten-nano-en-v0_8-int8"
-          MODEL_DIR=app/src/main/assets/kitten-en
-          mkdir -p "$MODEL_DIR" app/src/main/assets/licenses
-          cp -a "$MODEL_ARCHIVE_ROOT/." "$MODEL_DIR/"
-          test -s "$MODEL_DIR/model.int8.onnx" && test -s "$MODEL_DIR/voices.bin" && test -s "$MODEL_DIR/tokens.txt"
-          if [ -s "$MODEL_DIR/LICENSE" ]; then cp "$MODEL_DIR/LICENSE" app/src/main/assets/licenses/KITTEN-TTS-APACHE-2.0.txt; else curl -fL --retry 2 https://www.apache.org/licenses/LICENSE-2.0.txt -o app/src/main/assets/licenses/KITTEN-TTS-APACHE-2.0.txt; fi
       - name: Rebuild instrumentation APK
         run: gradle --no-daemon :app:assembleDebugAndroidTest
       - name: Sign instrumentation APK with permanent release certificate
@@ -502,8 +475,8 @@ jobs:
           retention-days: 30
 
   final-release-proof:
-    needs: [android-build, android-emulator-tests, deploy-cloud-brain, voice-latency-bench]
-    if: success()
+    needs: [android-build, android-emulator-tests]
+    if: ${{ always() && needs.android-build.result == 'success' && needs.android-emulator-tests.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -514,20 +487,6 @@ jobs:
         with:
           name: JARVIS-emulator-proof
           path: emulator-proof
-      - uses: actions/download-artifact@v4
-        with:
-          name: JARVIS-voice-latency-report
-          path: voice-latency-report
-      - name: Verify cloud voice-mode reply latency
-        run: |
-          python - <<'PY'
-          import json,sys
-          report=json.load(open('voice-latency-report/cloud_eval.json',encoding='utf-8'))
-          latency=report['voice_latency']
-          print(json.dumps(latency,indent=2))
-          if not latency.get('target_met'):
-              print('REPORT ONLY: end-to-end component-sum target not met; release is not blocked by performance metrics.')
-          PY
       - name: Verify on-device Piper first-audio p95 and sample
         run: |
           python - <<'PY'

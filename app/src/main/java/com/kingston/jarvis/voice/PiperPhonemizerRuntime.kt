@@ -4,7 +4,7 @@ import android.content.Context
 import com.github.csukuangfj.piper.phonemize.piperPhonemizeInitialize
 import com.github.csukuangfj.piper.phonemize.piperPhonemizeText
 
-/** One process-wide, version-pinned Piper phonemizer shared by Tamil Rasa and English KittenTTS. */
+/** One process-wide, version-pinned Piper phonemizer for the single selected Piper Rasa voice. */
 object PiperPhonemizerRuntime {
     private val lock = Any()
     @Volatile private var initialized = false

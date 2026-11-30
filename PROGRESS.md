@@ -1,3 +1,23 @@
+# FINAL MASTER PROMPT — latest checkpoint (30 Nov 2026)
+
+This section supersedes older delivery-order statements below. Current required order: **1 VOICE → 2 LIVE → 3 ORB → 4 EDITING → 5 SIMPLE UI → 6 COMMANDS → 7 CHAT → 8 BRAIN → 9 CLOUD**. Never launch or interact with the physical app screen; builds/tests run on the CI emulator only. Keep cloud deployment disabled unless explicitly authorized.
+
+## Item 1 — VOICE single-engine correction (implementation prepared; CI pending)
+- Removed the English-only Kitten TTS runtime and language-based voice router. `MultilingualSpeechTts` now normalizes every Tamil, Tanglish and English reply and sends it through the one selected Piper Rasa Male Medium engine.
+- Added reviewed Tamil-script readings for common English terms, acronyms and named products/services; added regression tests for JARVIS and named entities. Visible transcript/subtitle text is not changed. The current English/Tanglish sample corpus fails CI if Latin words remain unnormalized.
+- CI instrumentation now creates 10 Tamil, 10 English and 10 Tanglish WAVs through the same Piper engine. No alternate voice currently passes the Tamil + English same-voice gate, so no alternative is listed. Generated WAVs establish synthesis, not human intelligibility; POCO M3 listening/pronunciation remains `NEEDS-USER-TEST`.
+- Fixed `final-release-proof` dependencies so free-tier runs can verify the signed APK and local Piper proof even when optional Cloudflare deployment/remote latency jobs are skipped. The remote cloud latency benchmark remains optional and cloud deployment remains off.
+- Commit `13e4850` (Chat history restore + attachment safety tests) has been pushed; its CI result is being checked. Voice correction is in the working tree and awaits its own commit/run.
+
+## Current truthful status
+- VOICE: implementation prepared, **CI pending**; POCO M3 listening `NEEDS-USER-TEST`.
+- LIVE: PARTIAL; streaming/latency optimization and continuous-turn proof still needed.
+- ORB: PARTIAL; gestures and orb states have emulator proof, visual clipping/physical FPS need review.
+- EDITING: PARTIAL; advanced effects and POCO M3 render-time proof remain.
+- SIMPLE UI, COMMANDS, CHAT, BRAIN and CLOUD: PARTIAL/UNFINISHED per the detailed historical checkpoints below; do not promote without item-specific green tests and proof.
+
+---
+
 ## Part 5 — knowledge, memory, tasks and prompt library checkpoint (30 Nov 2026)
 - Added editable cloud memory entries: add, edit and delete through authenticated endpoints.
 - Added a local offline task list with add/complete/delete and the ability to save planner steps as checklist items. Planner steps remain suggestions; no autonomous agent execution is claimed.

@@ -29,6 +29,25 @@ object TamilSpeechText {
     fun isTamilTransliteration(token: String): Boolean = tamilWords.containsKey(token.lowercase().trim())
     fun toTamilToken(token: String): String = tamilWords[token.lowercase().trim()] ?: token
 
+    // Explicit readings for names and technical terms commonly spoken by JARVIS.
+    // Unknown words are not silently guessed; extend this reviewed lexicon from pronunciation tests.
+    private val englishPronunciationOverrides = mapOf(
+        "kingston" to "கிங்ஸ்டன்", "uses" to "யூசஸ்", "on" to "ஆன்", "piper" to "பைப்பர்", "rasa" to "ரசா",
+        "chatgpt" to "சாட்ஜிபிடி", "openai" to "ஓபன் ஏ ஐ", "cloudflare" to "கிளவுட்ஃப்ளேர்",
+        "github" to "கிட்ஹப்", "termux" to "டெர்மக்ஸ்", "poco" to "போகோ",
+        "xiaomi" to "சியோமி", "meesho" to "மீஷோ", "youtube" to "யூடியூப்",
+        "sketchware" to "ஸ்கெட்ச்வேர்", "gemini" to "ஜெமினி", "kling" to "க்ளிங்",
+        "jarvis" to "ஜார்விஸ்", "android" to "ஆண்ட்ராய்டு", "whatsapp" to "வாட்ஸ்அப்",
+        "google" to "கூகுள்", "sherpa" to "ஷெர்பா", "onnx" to "ஓ என் என் எக்ஸ்",
+        "neuron" to "நியூரான்", "worker" to "வொர்க்கர்", "emulator" to "எமுலேட்டர்",
+        "accessibility" to "அக்செசிபிலிட்டி", "notification" to "நோட்டிஃபிகேஷன்",
+        "streaming" to "ஸ்ட்ரீமிங்", "latency" to "லேட்டன்சி", "benchmark" to "பெஞ்ச்மார்க்",
+        "multilingual" to "மல்டிலிங்குவல்", "workspace" to "வொர்க்ஸ்பேஸ்", "api" to "ஏ பி ஐ",
+        "https" to "எச் டி டி பி எஸ்", "http" to "எச் டி டி பி", "wifi" to "வைஃபை",
+        "gpu" to "ஜி பி யூ", "cpu" to "சி பி யூ", "apk" to "ஏ பி கே",
+        "sha256" to "எஸ் எச் ஏ இருநூற்று ஐம்பத்தாறு"
+    )
+
     private val englishWords = mapOf(
         "hello" to "ஹலோ", "hi" to "ஹாய்", "hey" to "ஹேய்", "how" to "ஹவ்", "are" to "ஆர்", "you" to "யூ",
         "good" to "குட்", "morning" to "மார்னிங்", "afternoon" to "ஆஃப்டர்நூன்", "evening" to "ஈவ்னிங்",
@@ -77,7 +96,7 @@ object TamilSpeechText {
         text = text.replace(Regex("[^\\p{L}\\p{M}\\s.,!?;:]"), " ")
         text = text.split(Regex("\\s+")).filter { it.isNotBlank() }.joinToString(" ") { token ->
             val key = token.lowercase().trim('.', ',', '!', '?', ';', ':', '\'', '’', '/')
-            val mapped = tamilWords[key] ?: englishWords[key]
+            val mapped = tamilWords[key] ?: englishPronunciationOverrides[key] ?: englishWords[key]
             if (mapped == null) token else token.replace(Regex("^[.,!?;:'’/]+|[.,!?;:'’/]+$"), "")
                 .let { mapped + token.takeLastWhile { c -> c in ".,!?:;/'’" } }
         }.replace(Regex("\\s+([.,!?;:])"), "$1").trim()

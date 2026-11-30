@@ -31,6 +31,16 @@ class TamilSpeechTextTest {
         assertFalse(speech.contains(":"))
     }
 
+    @Test fun properNamesAndTechnicalTermsUseReviewedRasaReadings() {
+        val speech = TamilSpeechText.forSpeech("Kingston uses ChatGPT with Cloudflare on POCO.")
+        assertTrue(speech.contains("கிங்ஸ்டன்"))
+        assertTrue(speech.contains("சாட்ஜிபிடி"))
+        assertTrue(speech.contains("கிளவுட்ஃப்ளேர்"))
+        assertTrue(speech.contains("போகோ"))
+        assertFalse(speech.contains("Kingston"))
+        assertFalse(speech.contains("ChatGPT"))
+    }
+
     @Test fun bracketedTranslationsAndEmojiAreNotSpoken() {
         val speech = TamilSpeechText.forSpeech("வணக்கம் (hello translation) 😊 Jarvis!")
         assertFalse(speech.contains("hello"))
