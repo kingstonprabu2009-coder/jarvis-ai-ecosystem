@@ -18,6 +18,8 @@ import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.atan2
+import kotlin.math.abs
 
 class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
     private val renderer = OrbRenderer()
@@ -25,6 +27,9 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
     private val tiltSensor = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private var lastX = 0f
     private var lastY = 0f
+    private var lastSpan = 0f
+    private var lastTouchAngle = 0f
+    private var touchDownAt = 0L
     init {
         setEGLContextClientVersion(2)
         setEGLConfigChooser(8, 8, 8, 8, 16, 0)
@@ -55,16 +60,75 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { lastX=e.x; lastY=e.y; renderer.pulse=1f; return true }
-            MotionEvent.ACTION_MOVE -> {
-                renderer.dragX += (e.x-lastX)*0.006f
-                renderer.dragY += (e.y-lastY)*0.006f
-                lastX=e.x; lastY=e.y; return true
+            MotionEvent.ACTION_DOWN -> {
+                lastX=e.x; lastY=e.y; touchDownAt=e.eventTime
+                lastSpan=0f; renderer.gather=0f; renderer.pulse=1f
+                return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { renderer.pulse=1f; return true }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if(e.pointerCount>=2){lastSpan=pointerSpan(e);lastTouchAngle=pointerAngle(e)}
+                renderer.pulse=1f
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if(e.pointerCount>=2){
+                    val span=pointerSpan(e).coerceAtLeast(1f)
+                    val touchAngle=pointerAngle(e)
+                    if(lastSpan>0f){
+                        renderer.zoom=(renderer.zoom*(span/lastSpan)).coerceIn(0.62f,1.55f)
+                        var angleDelta=touchAngle-lastTouchAngle
+                        while(angleDelta>Math.PI.toFloat())angleDelta-=2f*Math.PI.toFloat()
+                        while(angleDelta< -Math.PI.toFloat())angleDelta+=2f*Math.PI.toFloat()
+                        renderer.dragX+=angleDelta*0.75f
+                        val spreadDelta=(span-lastSpan)/width.toFloat().coerceAtLeast(1f)*1.5f
+                        renderer.spread=(renderer.spread+spreadDelta).coerceIn(0f,1f)
+                        renderer.split=renderer.spread
+                    }
+                    lastSpan=span;lastTouchAngle=touchAngle
+                }else{
+                    val dx=e.x-lastX;val dy=e.y-lastY
+                    renderer.dragX+=dx*0.006f
+                    renderer.dragY+=dy*0.006f
+                    val movement=sqrt(dx*dx+dy*dy)
+                    renderer.spread=(renderer.spread+movement/width.toFloat().coerceAtLeast(1f)*0.32f).coerceIn(0f,1f)
+                    renderer.split=renderer.spread
+                    if(e.eventTime-touchDownAt>=480L)renderer.gather=1f
+                    lastX=e.x;lastY=e.y
+                }
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                lastSpan=0f
+                val remaining=(0 until e.pointerCount).firstOrNull{it!=e.actionIndex}
+                if(remaining!=null){lastX=e.getX(remaining);lastY=e.getY(remaining)}
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                renderer.gather=if(e.eventTime-touchDownAt>=480L)1f else 0f
+                renderer.pulse=1f
+                renderer.burst=1f
+                lastSpan=0f
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                renderer.gather=0f;renderer.burst=0f;lastSpan=0f
+                return true
+            }
         }
         return true
     }
+
+    private fun pointerSpan(event:MotionEvent):Float{
+        if(event.pointerCount<2)return 0f
+        val dx=event.getX(0)-event.getX(1);val dy=event.getY(0)-event.getY(1)
+        return sqrt(dx*dx+dy*dy)
+    }
+    private fun pointerAngle(event:MotionEvent):Float{
+        if(event.pointerCount<2)return 0f
+        return atan2(event.getY(1)-event.getY(0),event.getX(1)-event.getX(0))
+    }
+    fun debugGestureState():FloatArray=renderer.gestureState()
+    fun resetGestures(){renderer.zoom=1f;renderer.split=0f;renderer.spread=0f;renderer.gather=0f;renderer.burst=0f;renderer.dragX=0f;renderer.dragY=0f}
 }
 
 private class OrbRenderer : GLSurfaceView.Renderer {
@@ -72,6 +136,11 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     @Volatile var pulse=0f
     @Volatile var dragX=0f
     @Volatile var dragY=0f
+    @Volatile var zoom=1f
+    @Volatile var split=0f
+    @Volatile var spread=0f
+    @Volatile var gather=0f
+    @Volatile var burst=0f
     @Volatile var voiceAmplitude=0f
     @Volatile var shapeOverride=-1f
     @Volatile var batterySaver=false
@@ -118,6 +187,11 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         uniform float uTiltY;
         uniform float uAmp;
         uniform float uPulse;
+        uniform float uZoom;
+        uniform float uSplit;
+        uniform float uSpread;
+        uniform float uGather;
+        uniform float uBurst;
         varying float vGlow;
         vec3 morphPoint(vec3 p,float phase,float strand){
           vec3 d=normalize(p);
@@ -142,7 +216,16 @@ private class OrbRenderer : GLSurfaceView.Renderer {
           float flow=sin(t+aPhase)*0.035+uAmp*0.08;
           float strand=mod(floor(aPhase*2.0),2.0);
           vec3 shaped=morphPoint(aPos,uShape,strand);
-          float rr=1.0+flow+burst*0.42+uAmp*0.08+uPulse*0.18;
+          float clusterCount=uSplit<0.22?1.0:(uSplit<0.48?2.0:(uSplit<0.76?4.0:8.0));
+          float clusterId=mod(floor(aPhase*1.2732395),clusterCount);
+          float clusterAngle=6.2831853*clusterId/clusterCount+uTime*0.28+sin(uTime*0.7+clusterId)*0.16;
+          float clusterRadius=0.52+uSpread*1.18+sin(uTime*1.15+clusterId*1.7)*0.12;
+          vec3 clusterCenter=vec3(cos(clusterAngle)*clusterRadius,sin(clusterId*2.399)*0.52,sin(clusterAngle)*clusterRadius);
+          vec3 separated=clusterCenter+normalize(aPos)*0.23;
+          shaped=mix(shaped,separated,clamp(uSplit,0.0,1.0));
+          shaped=mix(shaped,vec3(0.0),clamp(uGather,0.0,1.0)*0.88);
+          burst=max(burst,uBurst);
+          float rr=1.0+flow+burst*0.62+uAmp*0.08+uPulse*0.18;
           float x=shaped.x*cos(t)-shaped.z*sin(t);
           float z=shaped.x*sin(t)+shaped.z*cos(t);
           float y=shaped.y+sin(t*1.7+aPhase)*0.025;
@@ -152,7 +235,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
           float xx=x*cos(uTiltY+uDragX)-zz*sin(uTiltY+uDragX);
           float z2=x*sin(uTiltY+uDragX)+zz*cos(uTiltY+uDragX);
           float persp=1.0/(1.8+z2*0.18);
-          gl_Position=vec4(xx*persp*1.9,yy*persp*1.9,z2*0.05,1.0);
+          gl_Position=vec4(xx*persp*1.9*uZoom,yy*persp*1.9*uZoom,z2*0.05,1.0);
           gl_PointSize=uSize*(0.85+0.3*(1.0-radial))*(1.0+burst*1.5+uAmp*0.4+uPulse*0.7)*persp;
           vGlow=0.55+0.45*sin(t*2.0+aPhase)+burst*0.3;
         }
@@ -174,7 +257,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         attribute vec3 aPos;
         uniform float uTime; uniform float uTiltX; uniform float uTiltY;
         uniform float uDragX; uniform float uDragY; uniform float uRadius;
-        uniform float uSpeed; uniform float uPerspective;
+        uniform float uSpeed; uniform float uPerspective; uniform float uZoom;
         void main(){
           float a=uTime*uSpeed;
           float x=aPos.x*cos(a)-aPos.z*sin(a);
@@ -184,17 +267,18 @@ private class OrbRenderer : GLSurfaceView.Renderer {
           float xx=x*cos(uTiltY+uDragX)-zz*sin(uTiltY+uDragX);
           float z2=x*sin(uTiltY+uDragX)+zz*cos(uTiltY+uDragX);
           float k=1.0/(1.75+z2*uPerspective);
-          gl_Position=vec4(xx*uRadius*k, y*uRadius*k, z2*0.08,1.0);
+          gl_Position=vec4(xx*uRadius*k*uZoom, y*uRadius*k*uZoom, z2*0.08,1.0);
         }
     """.trimIndent()
     private val fragmentRing = """
-        precision mediump float; uniform vec4 uColor; uniform float uAlpha;
-        void main(){gl_FragColor=vec4(uColor.rgb,uColor.a*uAlpha);}
+        precision mediump float; uniform vec4 uColor; uniform float uAlpha; uniform float uSplit;
+        void main(){gl_FragColor=vec4(uColor.rgb,uColor.a*uAlpha*(1.0-uSplit*0.52));}
     """.trimIndent()
     private val vertexSphere = """
         precision mediump float;
         attribute vec3 aPos; uniform float uTime; uniform float uPulse; uniform float uShape;
         uniform float uDragX; uniform float uDragY; uniform float uTiltX; uniform float uTiltY;
+        uniform float uZoom;
         varying vec3 vN; varying vec3 vP;
         vec3 morphPoint(vec3 p,float phase){
           vec3 d=normalize(p);
@@ -224,24 +308,24 @@ private class OrbRenderer : GLSurfaceView.Renderer {
           float xx=x*cos(uTiltY+uDragX)-zz*sin(uTiltY+uDragX);
           float z2=x*sin(uTiltY+uDragX)+zz*cos(uTiltY+uDragX);
           vN=normalize(vec3(xx,yy,z2));vP=vec3(xx,yy,z2);
-          gl_Position=vec4(xx*0.92,yy*0.92,z2*0.08,1.0);
+          gl_Position=vec4(xx*0.92*uZoom,yy*0.92*uZoom,z2*0.08,1.0);
         }
     """.trimIndent()
     private val fragmentSphere = """
         precision mediump float; varying vec3 vN; varying vec3 vP;
-        uniform vec4 uColor; uniform float uTime; uniform float uPulse; uniform float uAmp;
+        uniform vec4 uColor; uniform float uTime; uniform float uPulse; uniform float uAmp; uniform float uSplit;
         void main(){
           vec3 n=normalize(vN);
           float fres=pow(1.0-max(dot(n,vec3(0.0,0.0,1.0)),0.0),3.2);
           float core=exp(-dot(vP.xy,vP.xy)*19.0);
           float energy=0.5+0.5*sin(atan(vP.y,vP.x)*18.0+uTime*2.0);
-          float alpha=0.035+fres*0.42+core*0.25+uPulse*0.05+uAmp*0.12;
+          float alpha=(0.035+fres*0.42+core*0.25+uPulse*0.05+uAmp*0.12)*(1.0-uSplit*0.68);
           vec3 c=mix(uColor.rgb,vec3(0.35,0.98,1.0),clamp(fres+core*energy,0.0,1.0));
           gl_FragColor=vec4(c,alpha);
         }
     """.trimIndent()
     private val vertexLine = """
-        attribute vec3 aPos; uniform float uTime; uniform float uShape; uniform float uDragX; uniform float uDragY;
+        attribute vec3 aPos; uniform float uTime; uniform float uShape; uniform float uDragX; uniform float uDragY; uniform float uZoom;
         vec3 morphPoint(vec3 p,float phase){
           vec3 d=normalize(p);vec3 cube=d*(0.88/max(max(abs(d.x),abs(d.y)),abs(d.z)));
           vec3 wave=vec3(p.x,p.y+sin(p.x*5.5+uTime)*0.14,p.z);
@@ -251,10 +335,11 @@ private class OrbRenderer : GLSurfaceView.Renderer {
           float s=mod(phase,5.0);float t=fract(s);t=t*t*(3.0-2.0*t);
           if(s<1.0)return mix(p,cube,t);if(s<2.0)return mix(cube,wave,t);if(s<3.0)return mix(wave,helix,t);if(s<4.0)return mix(helix,torus,t);return mix(torus,p,t);
         }
-        void main(){vec3 p=morphPoint(aPos,uShape);float a=uTime*0.18;float x=p.x*cos(a)-p.z*sin(a);float z=p.x*sin(a)+p.z*cos(a);float y=p.y*cos(uDragY)-z*sin(uDragY);float zz=p.y*sin(uDragY)+z*cos(uDragY);float xx=x*cos(uDragX)-zz*sin(uDragX);gl_Position=vec4(xx,y,z*0.05,1.0);}
+        void main(){vec3 p=morphPoint(aPos,uShape);float a=uTime*0.18;float x=p.x*cos(a)-p.z*sin(a);float z=p.x*sin(a)+p.z*cos(a);float y=p.y*cos(uDragY)-z*sin(uDragY);float zz=p.y*sin(uDragY)+z*cos(uDragY);float xx=x*cos(uDragX)-zz*sin(uDragX);gl_Position=vec4(xx*uZoom,y*uZoom,z*0.05,1.0);}
     """.trimIndent()
     private val fragmentLine = """precision mediump float;uniform vec4 uColor;void main(){gl_FragColor=vec4(uColor.rgb,0.42);}"""
 
+    fun gestureState()=floatArrayOf(zoom,split,spread,gather,burst,dragX,dragY)
     fun setTilt(x:Float,y:Float){targetTiltX=(y/9.8f).coerceIn(-0.18f,0.18f);targetTiltY=(x/9.8f).coerceIn(-0.18f,0.18f)}
     override fun onSurfaceCreated(gl:GL10?,config:EGLConfig?){
         GLES20.glClearColor(0f,0f,0f,0f)
@@ -359,6 +444,10 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         lastFrameNs=now
         angle+=0.014f
         pulse=(pulse*0.94f).coerceAtLeast(0f)
+        burst=(burst*0.93f).coerceAtLeast(0f)
+        spread=(spread*0.9975f).coerceAtLeast(0f)
+        split=(split*0.9975f).coerceAtLeast(0f)
+        gather=(gather*0.94f).coerceAtLeast(0f)
         tiltX+=(targetTiltX-tiltX)*0.035f;tiltY+=(targetTiltY-tiltY)*0.035f
         val amp=voiceAmplitude
         val shape=if(shapeOverride>=0f)shapeOverride else angle*0.38f
@@ -387,6 +476,8 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uDragY"),dragY)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uTiltX"),tiltX)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uTiltY"),tiltY)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uZoom"),zoom)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uSplit"),split)
         GLES20.glUniform4fv(GLES20.glGetUniformLocation(sphereProgram,"uColor"),1,color,0)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,sphereVertices);GLES20.glDisableVertexAttribArray(sa)
         GLES20.glUseProgram(lineProgram)
@@ -397,6 +488,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(GLES20.glGetUniformLocation(lineProgram,"uShape"),shape)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(lineProgram,"uDragX"),dragX+tiltY)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(lineProgram,"uDragY"),dragY+tiltX)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(lineProgram,"uZoom"),zoom)
         GLES20.glUniform4fv(GLES20.glGetUniformLocation(lineProgram,"uColor"),1,color,0)
         GLES20.glLineWidth(1f)
         GLES20.glDrawArrays(GLES20.GL_LINES,0,wireVertices)
@@ -406,6 +498,8 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         GLES20.glUseProgram(ringProgram)
         val ra=GLES20.glGetAttribLocation(ringProgram,"aPos");GLES20.glEnableVertexAttribArray(ra)
         GLES20.glUniform4fv(GLES20.glGetUniformLocation(ringProgram,"uColor"),1,color,0)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uSplit"),split)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uZoom"),zoom)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTime"),angle)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uDragX"),dragX)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uDragY"),dragY)
@@ -434,6 +528,11 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uTime"),angle*(if(mode==2)2.8f else 1f))
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uShape"),shape)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uPulse"),pulse)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uZoom"),zoom)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uSplit"),split)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uSpread"),spread)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uGather"),gather)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uBurst"),burst)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uSize"),if(mode==1)7.0f else 6.0f)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uDragX"),dragX)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uDragY"),dragY)

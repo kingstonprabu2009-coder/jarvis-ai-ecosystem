@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import android.Manifest
+import android.view.MotionEvent
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Before
 import org.junit.FixMethodOrder
@@ -34,6 +35,15 @@ class JarvisUiSmokeTest {
         dir.mkdirs()
         FileOutputStream(File(dir, name)).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
+    }
+
+    private fun twoFingerEvent(downTime:Long,eventTime:Long,action:Int,x1:Float,y1:Float,x2:Float,y2:Float):MotionEvent{
+        val properties=Array(2){index->MotionEvent.PointerProperties().apply{id=index;toolType=MotionEvent.TOOL_TYPE_FINGER}}
+        val coordinates=arrayOf(
+            MotionEvent.PointerCoords().apply{x=x1;y=y1;pressure=1f;size=1f},
+            MotionEvent.PointerCoords().apply{x=x2;y=y2;pressure=1f;size=1f}
+        )
+        return MotionEvent.obtain(downTime,eventTime,action,2,properties,coordinates,0,0,1f,1f,0,0,0,0)
     }
 
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
@@ -121,6 +131,27 @@ class JarvisUiSmokeTest {
             collectFrames()
             saveChatScreenshot("orb-state-$name.png")
         }
+        // Exercise pinch-out (1→2→4→8 particle clusters), twist, hold-to-gather and release burst.
+        val downTime=android.os.SystemClock.uptimeMillis()
+        val down=MotionEvent.obtain(downTime,downTime,MotionEvent.ACTION_DOWN,100f,100f,0)
+        orb.onTouchEvent(down);down.recycle()
+        val pointerDown=twoFingerEvent(downTime,downTime+10,MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),100f,100f,200f,100f)
+        orb.onTouchEvent(pointerDown);pointerDown.recycle()
+        val pinchTwist=twoFingerEvent(downTime,downTime+60,MotionEvent.ACTION_MOVE,50f,80f,250f,120f)
+        orb.onTouchEvent(pinchTwist);pinchTwist.recycle()
+        val pointerUp=twoFingerEvent(downTime,downTime+70,MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),50f,80f,250f,120f)
+        orb.onTouchEvent(pointerUp);pointerUp.recycle()
+        val holdMove=MotionEvent.obtain(downTime,downTime+600,MotionEvent.ACTION_MOVE,56f,86f,0)
+        orb.onTouchEvent(holdMove);holdMove.recycle()
+        val release=MotionEvent.obtain(downTime,downTime+700,MotionEvent.ACTION_UP,56f,86f,0)
+        orb.onTouchEvent(release);release.recycle()
+        val gestures=orb.debugGestureState()
+        check(gestures[0]>1f) { "Pinch zoom did not change orb scale: ${gestures[0]}" }
+        check(gestures[1]>0.1f) { "Pinch-out did not split particles into multiple clusters: ${gestures[1]}" }
+        check(gestures[3]>0.5f) { "Long hold did not gather particles: ${gestures[3]}" }
+        check(gestures[4]>0.5f) { "Release did not trigger a burst: ${gestures[4]}" }
+        saveChatScreenshot("orb-interaction-split.png")
+        orb.resetGestures()
         check(frameSamples.size >= 100) { "Orb frame timing samples missing: ${frameSamples.size}" }
         val sortedFrames = frameSamples.sorted()
         val medianFrameMs = sortedFrames[sortedFrames.size / 2]

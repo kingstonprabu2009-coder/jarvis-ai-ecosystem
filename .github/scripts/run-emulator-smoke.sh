@@ -57,6 +57,7 @@ if [ "$TEST_STATUS" -eq 0 ]; then
     done
   done
   test -s emulator-chat-screenshots/orb-frame-benchmark.txt || TEST_STATUS=1
+  test -s emulator-chat-screenshots/orb-interaction-split.png || TEST_STATUS=1
   for proof in orb-shape-sphere orb-shape-cube orb-shape-wave orb-shape-double-helix orb-shape-torus orb-state-idle orb-state-listening orb-state-thinking orb-state-speaking orb-state-working orb-state-error; do
     test -s "emulator-chat-screenshots/${proof}.png" || TEST_STATUS=1
   done

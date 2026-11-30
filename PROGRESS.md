@@ -1,3 +1,11 @@
+## Part 1 — orb interaction implementation checkpoint (30 Nov 2026)
+- Added pinch zoom (bounded 0.62×–1.55×), two-finger twist rotation, drag-to-spread, long-hold gathering, and release burst. Particle field transitions through 1/2/4/8 moving clusters; cluster centers orbit/wobble so they separate, float, and merge as the spread decays. Sphere and rings fade while split; all orb layers honor zoom. Existing morph shapes, rings, filaments, voice amplitude reaction, transparency and measured adaptive particle quality remain.
+- Added an emulator instrumentation assertion for pinch/twist/cluster split/hold/release and a new `orb-interaction-split.png` proof artifact. This is not yet CI-verified. The physical POCO M3 frame rate remains `NEEDS-USER-TEST`.
+- Part 1 remains PARTIAL: no separately-rendered collision physics or individual sphere meshes for each cluster, no independent multi-orb drag handles, and no device performance measurement yet.
+- Current Part 2/4 commits `12b8292` and `b9fafab` are pushed. Current Part 1 edits are in the working tree and need explicit commit + CI.
+
+---
+
 ## Part 4 — initial on-device action engine checkpoint (30 Nov 2026)
 - Added an offline deterministic command parser and AccessibilityService executor in the current working tree. Commands include Back, Home, Recents, scroll up/down, move/swipe directions, tap a named visible label, read visible screen text locally, volume up/down/mute, brightness with Android's explicit Modify system settings permission, app launch by installed launcher label, Spotify/YouTube search, active-media play/pause, and STOP. Simple actions bypass cloud; screen text is never sent to cloud and is not saved in Live history.
 - Multi-step parser handles `then`, `and`, Tanglish `panni`, and Tamil connectors; known pattern `Spotify open panni indha song play pannu` resolves to app launch + active-media play. App search uses Android launcher intent visibility, not QUERY_ALL_PACKAGES. Search results are opened, not falsely reported as auto-playing; playback depends on app/queue/account.
