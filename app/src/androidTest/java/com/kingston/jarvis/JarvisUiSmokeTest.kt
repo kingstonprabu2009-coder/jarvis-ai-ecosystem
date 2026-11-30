@@ -417,7 +417,8 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Password · 10+ characters").performTextInput(password)
         compose.onNodeWithText("Name · invite registration").performTextInput("JARVIS CI Temporary")
         compose.onNodeWithText("Invite code · registration only").performTextInput(invite)
-        compose.onNodeWithText("JOIN WITH INVITE").performClick()
+        compose.onNodeWithText("JOIN WITH INVITE").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        saveChatScreenshot("login-registration-pending.png")
         val registrationErrors = listOf(
             "Registration failed:",
             "That invite code is invalid or expired.",
@@ -428,6 +429,7 @@ class JarvisUiSmokeTest {
             compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty() ||
                 registrationErrors.any { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() }
         }
+        saveChatScreenshot("login-registration-result.png")
         val registrationSucceeded = compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty()
         if (!registrationSucceeded) {
             val visibleError = registrationErrors.firstOrNull { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() } ?: "no registration result was rendered"

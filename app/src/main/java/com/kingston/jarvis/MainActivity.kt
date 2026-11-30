@@ -672,7 +672,7 @@ class MainActivity:ComponentActivity(){
             Spacer(Modifier.height(6.dp))
             Box(Modifier.weight(1f).fillMaxWidth()){
                 when(tab){
-                    "LOGIN"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().animateContentSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+                    "LOGIN"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Spacer(Modifier.height(24.dp))
                         Text("J A R V I S",color=cyan,fontSize=30.sp)
                         Text("CLOUD IDENTITY GATEWAY",color=muted,fontSize=11.sp)
