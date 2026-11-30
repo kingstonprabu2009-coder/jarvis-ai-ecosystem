@@ -153,6 +153,39 @@ class JarvisUiSmokeTest {
             check(metrics.sampleRate == 22050) { "Expected 22050 Hz audio, got ${metrics.sampleRate}" }
             check(metrics.durationSeconds > 0.5f) { "Generated sample was unexpectedly short: ${metrics.durationSeconds}s" }
             check(report.isFile && report.length() > 40L) { "20-run TTS benchmark report missing" }
+            val tamilSamples = listOf(
+                "வணக்கம். நான் நலமாக இருக்கிறேன்.", "நீங்கள் எப்படி இருக்கிறீர்கள்?", "இன்று வானிலை நன்றாக உள்ளது.",
+                "உங்கள் பெயர் என்ன?", "நான் உங்களுக்கு உதவுகிறேன்.", "சிறிது நேரம் காத்திருக்கவும்.",
+                "இப்போது தொடங்கலாம்.", "நாளை மீண்டும் சந்திப்போம்.", "உங்கள் கோரிக்கை கிடைத்தது.", "மிக்க நன்றி."
+            )
+            val englishSamples = listOf(
+                "Hello. How are you?", "Good morning. Welcome.", "Please tell me your name.",
+                "Can you help me today?", "Your phone is ready.", "The network connection is working.",
+                "Send the message now.", "Download the video file.", "Your request is complete.", "Thank you. Have a good night."
+            )
+            val tanglishSamples = listOf(
+                "Naan nalla irukken.", "Neenga epdi irukkinga?", "Enakku konjam help venum.",
+                "Innaiku weather nalla irukku.", "Jarvis, enna panra?", "Please enakku sollunga.",
+                "Naalaiku meet pannalam.", "Unga phone ready ah?", "Idhu romba nalla irukku.", "Nandri, see you tomorrow."
+            )
+            val sampleReport = StringBuilder("category,index,source_chars,speech_chars,duration_seconds\n")
+            listOf("tamil" to tamilSamples, "english" to englishSamples, "tanglish" to tanglishSamples).forEach { (category, phrases) ->
+                phrases.forEachIndexed { index, phrase ->
+                    val speechText = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(phrase)
+                    check(speechText.isNotBlank()) { "$category speech normalization returned blank text at ${index + 1}" }
+                    val output = File(outputDir, "voice-${category}-${(index + 1).toString().padStart(2, '0')}.wav")
+                    val generated = voice.synthesizeWavBlocking(speechText, output)
+                    check(output.isFile && output.length() > 2_000L) { "$category WAV sample ${index + 1} missing" }
+                    sampleReport.append("$category,${index + 1},${phrase.length},${speechText.length},${generated.durationSeconds}\n")
+                }
+            }
+            File(outputDir, "voice-samples-report.csv").writeText(sampleReport.toString())
+            val longSpeech = com.kingston.jarvis.voice.TamilSpeechText.forSpeech((1..130).joinToString(" ") { "வணக்கம்" })
+            check(longSpeech.length > 900) { "Long reply speech text was truncated before synthesis" }
+            val longWav = File(outputDir, "voice-long-reply.wav")
+            val longMetrics = voice.synthesizeWavBlocking(longSpeech, longWav)
+            check(longWav.isFile && longMetrics.durationSeconds > 5f) { "Long reply WAV was not synthesized completely" }
+            android.util.Log.i("JarvisPiperTtsTest", "Generated 30 Tamil/English/Tanglish WAV samples plus a long-reply WAV")
             android.util.Log.i("JarvisPiperTtsTest", "Piper Rasa 20-run first-audio benchmark: cold=${firstAudioLatencies.first()}ms warm median=${median}ms warm p95=${p95}ms; full=${metrics.synthesisMs}ms")
         } finally {
             voice.release()
@@ -188,7 +221,8 @@ class JarvisUiSmokeTest {
         awaitAppTamilAsr()
         val asr = requireNotNull(compose.activity.debugSherpaAsr) { "App sherpa ASR instance unavailable" }
         check(asr.isReady) { "App sherpa ASR is not ready" }
-        val metrics = (1..20).map { asr.transcribeSamples(samples, 16000) }
+        val samplesWithPause = samples + FloatArray(16000 * 2)
+        val metrics = (1..20).map { asr.transcribeSamples(samplesWithPause, 16000) }
         check(metrics.all { it.transcript.isNotBlank() && it.firstPartialMs > 0L }) { "Streaming ASR did not produce partial/final text in all 20 runs" }
         val tamilRuns = metrics.count { item -> item.transcript.any { it in '\u0B80'..'\u0BFF' } }
         check(tamilRuns >= 15) { "Tamil-script recognition was inconsistent: $tamilRuns/20 runs" }
@@ -199,7 +233,7 @@ class JarvisUiSmokeTest {
         val total = metrics.map { it.totalProcessingMs }
         val audioSeconds = samples.size.toDouble() / 16000.0
         val report = File(outputDir, "asr-benchmark.txt")
-        report.writeText("runs=20\nmodel=Tiny Malaysian STT Transducer\nrevision=932ac5e\nlicense=Apache-2.0\nchunk_ms=320\nendpoint_silence_ms=350\nsample_audio_seconds=$audioSeconds\nfirst_partial_median_ms=${median(partial)}\nfirst_partial_p95_ms=${p95(partial)}\nfinalization_median_ms=${median(finalization)}\nfinalization_p95_ms=${p95(finalization)}\ntotal_processing_median_ms=${median(total)}\ntotal_processing_p95_ms=${p95(total)}\ntamil_script_runs=$tamilRuns\n")
+        report.writeText("runs=20\nmodel=Tiny Malaysian STT Transducer\nrevision=932ac5e\nlicense=Apache-2.0\nchunk_ms=320\nendpoint_silence_ms=2200\ncontinuous_turns_with_trailing_pause=20\npause_silence_ms=2000\nsample_audio_seconds=$audioSeconds\nfirst_partial_median_ms=${median(partial)}\nfirst_partial_p95_ms=${p95(partial)}\nfinalization_median_ms=${median(finalization)}\nfinalization_p95_ms=${p95(finalization)}\ntotal_processing_median_ms=${median(total)}\ntotal_processing_p95_ms=${p95(total)}\ntamil_script_runs=$tamilRuns\n")
         check(report.isFile && report.length() > 80L) { "20-run local ASR benchmark report missing" }
         android.util.Log.i("JarvisSherpaAsrTest", "20-run Tamil ASR: first partial p95=${p95(partial)}ms; finalization p95=${p95(finalization)}ms; Tamil-script=$tamilRuns/20")
     }

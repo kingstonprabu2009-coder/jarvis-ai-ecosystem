@@ -49,6 +49,13 @@ if [ "$TEST_STATUS" -eq 0 ]; then
   test -s emulator-chat-screenshots/piper-rasa-male-sample.wav || TEST_STATUS=1
   test -s emulator-chat-screenshots/piper-rasa-benchmark.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/asr-benchmark.txt || TEST_STATUS=1
+  test -s emulator-chat-screenshots/voice-samples-report.csv || TEST_STATUS=1
+  test -s emulator-chat-screenshots/voice-long-reply.wav || TEST_STATUS=1
+  for language in tamil english tanglish; do
+    for index in $(seq -w 1 10); do
+      test -s "emulator-chat-screenshots/voice-${language}-${index}.wav" || TEST_STATUS=1
+    done
+  done
   test -s emulator-chat-screenshots/orb-frame-benchmark.txt || TEST_STATUS=1
   for proof in orb-shape-sphere orb-shape-cube orb-shape-wave orb-shape-double-helix orb-shape-torus orb-state-idle orb-state-listening orb-state-thinking orb-state-speaking orb-state-working orb-state-error; do
     test -s "emulator-chat-screenshots/${proof}.png" || TEST_STATUS=1

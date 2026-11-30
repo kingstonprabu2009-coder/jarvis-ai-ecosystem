@@ -49,8 +49,8 @@ class SherpaTamilAsr(context: Context) {
                         modelType = "zipformer2",
                     ),
                     endpointConfig = EndpointConfig(
-                        rule1 = EndpointRule(false, 0.35f, 0.0f),
-                        rule2 = EndpointRule(true, 0.35f, 0.0f),
+                        rule1 = EndpointRule(false, 2.2f, 0.0f),
+                        rule2 = EndpointRule(true, 2.2f, 0.0f),
                         rule3 = EndpointRule(false, 0.0f, 20.0f),
                     ),
                     enableEndpoint = true,

@@ -36,7 +36,7 @@ class PiperRasaTamilTts(context: Context) {
         cancelled.set(false)
         lastFirstAudioLatencyMs = null
         executor.execute {
-            val message = runCatching { streamSpeech(text.take(900), onAmplitude, onFirstAudio) }
+            val message = runCatching { streamSpeech(text, onAmplitude, onFirstAudio) }
                 .fold(onSuccess = { it }, onFailure = { "Piper Rasa TTS failed: ${it.message ?: it.javaClass.simpleName}" })
             main.post { onAmplitude(0f); callback(message) }
         }
@@ -45,7 +45,7 @@ class PiperRasaTamilTts(context: Context) {
     /** Measures time until complete synthesized audio is ready (the bundled JNI callback API is intentionally avoided). */
     fun benchmarkFirstAudioMs(text: String): Long {
         require(text.isNotBlank()) { "No Tamil text to benchmark" }
-        val firstSentence = splitSentences(text).first()
+        val firstSentence = speechChunks(text).first()
         val started = System.nanoTime()
         val generated = synthesize(firstSentence)
         check(generated.samples.isNotEmpty()) { "sherpa-onnx produced no first-sentence audio samples" }
@@ -63,7 +63,7 @@ class PiperRasaTamilTts(context: Context) {
 
     private fun streamSpeech(text: String, onAmplitude: (Float) -> Unit, onFirstAudio: (Long) -> Unit): String {
         require(text.isNotBlank()) { "No Tamil text to speak" }
-        val sentences = splitSentences(text)
+        val sentences = speechChunks(text)
         var track: AudioTrack? = null
         var firstAudioStartedNs = 0L
         try {
@@ -102,7 +102,9 @@ class PiperRasaTamilTts(context: Context) {
                     var writtenOffset = 0
                     while (writtenOffset < pcm.size && !cancelled.get()) {
                         val written = outputTrack.write(pcm, writtenOffset, pcm.size - writtenOffset, AudioTrack.WRITE_BLOCKING)
-                        if (written <= 0) break
+                        if (written < 0 && !cancelled.get()) error("AudioTrack playback interrupted ($written)")
+                        if (written == 0 && !cancelled.get()) error("AudioTrack stopped accepting speech audio")
+                        if (cancelled.get()) break
                         if (lastFirstAudioLatencyMs == null) {
                             val latency = (System.nanoTime() - firstAudioStartedNs) / 1_000_000L
                             lastFirstAudioLatencyMs = latency
@@ -124,8 +126,25 @@ class PiperRasaTamilTts(context: Context) {
         return if (cancelled.get()) "Piper Rasa Male speech stopped." else "Speaking with Piper Rasa Male · offline Tamil · sherpa-onnx."
     }
 
-    private fun splitSentences(text: String): List<String> =
-        text.trim().split(Regex("(?<=[.!?।])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+    private fun speechChunks(text: String): List<String> {
+        val sentences = text.trim().split(Regex("(?<=[.!?।])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+        return sentences.flatMap { sentence ->
+            if (sentence.length <= 260) listOf(sentence) else {
+                val chunks = mutableListOf<String>()
+                val current = StringBuilder()
+                sentence.split(Regex("\\s+")).forEach { word ->
+                    if (current.isNotEmpty() && current.length + word.length + 1 > 260) {
+                        chunks += current.toString()
+                        current.clear()
+                    }
+                    if (current.isNotEmpty()) current.append(' ')
+                    current.append(word)
+                }
+                if (current.isNotEmpty()) chunks += current.toString()
+                chunks
+            }
+        }
+    }
 
     private fun synthesize(text: String): com.k2fsa.sherpa.onnx.GeneratedAudio {
         require(text.isNotBlank()) { "No Tamil text to synthesize" }

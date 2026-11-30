@@ -364,6 +364,7 @@ jobs:
             emulator-chat-screenshots/*.png
             emulator-chat-screenshots/*.wav
             emulator-chat-screenshots/*.txt
+            emulator-chat-screenshots/*.csv
             ${{ runner.temp }}/jarvis-ci-cleanup.txt
           if-no-files-found: warn
           retention-days: 30

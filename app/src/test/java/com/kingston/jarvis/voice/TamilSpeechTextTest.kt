@@ -1,0 +1,38 @@
+package com.kingston.jarvis.voice
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TamilSpeechTextTest {
+    @Test fun tanglishTamilWordsBecomeTamilScript() {
+        val speech = TamilSpeechText.forSpeech("Naan epdi irukken? Enakku help venum.")
+        assertTrue(speech.contains("நான்"))
+        assertTrue(speech.contains("எப்படி"))
+        assertTrue(speech.contains("இருக்கேன்"))
+        assertTrue(speech.contains("எனக்கு"))
+        assertTrue(speech.contains("வேணும்"))
+    }
+
+    @Test fun EnglishTermsHaveExplicitTamilVoiceReadings() {
+        assertEquals("ஹலோ. ஹவ் ஆர் யூ?", TamilSpeechText.forSpeech("Hello. How are you?"))
+    }
+
+    @Test fun pricesTimesAndAbbreviationsAreSpokenWithoutSymbols() {
+        val speech = TamilSpeechText.forSpeech("AI update at 7:30 costs ₹500")
+        assertTrue(speech.contains("ஏ ஐ"))
+        assertTrue(speech.contains("ஏழு மணி முப்பது"))
+        assertTrue(speech.contains("ஐநூறு ரூபாய்"))
+        assertFalse(speech.contains("₹"))
+        assertFalse(speech.contains(":"))
+    }
+
+    @Test fun bracketedTranslationsAndEmojiAreNotSpoken() {
+        val speech = TamilSpeechText.forSpeech("வணக்கம் (hello translation) 😊 Jarvis!")
+        assertFalse(speech.contains("hello"))
+        assertFalse(speech.contains("translation"))
+        assertFalse(speech.contains("😊"))
+        assertTrue(speech.contains("ஜார்விஸ்"))
+    }
+}
