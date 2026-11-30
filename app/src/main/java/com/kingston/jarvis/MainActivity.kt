@@ -75,6 +75,7 @@ import com.kingston.jarvis.media.MeeshoReelPromptBuilder
 import com.kingston.jarvis.security.SafetyPolicy
 import com.kingston.jarvis.workspace.WorkspaceFileStore
 import com.kingston.jarvis.security.SecureApiKeyStore
+import com.kingston.jarvis.security.CrashReportManager
 import com.kingston.jarvis.ui.OrbView
 import com.kingston.jarvis.voice.VoiceAvailability
 import com.kingston.jarvis.voice.PiperRasaTamilTts
@@ -91,6 +92,7 @@ import com.kingston.jarvis.voice.VoiceSessionGate
 import com.kingston.jarvis.voice.VoiceStage
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 private val bg=Color(0xFF030811)
 private val panel=Color(0xFF0A1728)
@@ -174,7 +176,6 @@ class MainActivity:ComponentActivity(){
     var batterySaver by remember{mutableStateOf(settingsPrefs.getBoolean("battery_saver",false))}
     var soundsOn by remember{mutableStateOf(settingsPrefs.getBoolean("sounds",true))}
     var hapticsOn by remember{mutableStateOf(settingsPrefs.getBoolean("haptics",true))}
-    var autoUpdate by remember{mutableStateOf(settingsPrefs.getBoolean("auto_update",false))}
     var privateMode by remember{mutableStateOf(settingsPrefs.getBoolean("private_mode",false))}
     var languageChoice by remember{mutableStateOf(settingsPrefs.getString("language","Auto detect")?:"Auto detect")}
     var modelChoice by remember{mutableStateOf(settingsPrefs.getString("model","Cloud")?:"Cloud")}
@@ -187,6 +188,22 @@ class MainActivity:ComponentActivity(){
     var apiKeyConfigured by remember{mutableStateOf(secureApiKeyStore.isConfigured(apiKeyProvider))}
     var apiKeyStatus by remember{mutableStateOf(if(apiKeyConfigured)"Encrypted key stored on this device" else "No key stored")}
     val cloud=remember{CloudBrainClient(context)}
+    val crashReportManager=remember(context){CrashReportManager(context).also{it.install()}}
+    var pendingCrashReport by remember{mutableStateOf(crashReportManager.readPending())}
+    var crashReportStatus by remember{mutableStateOf(if(pendingCrashReport==null)"No pending crash report" else "A redacted crash report is stored locally.")}
+    var crashBusy by remember{mutableStateOf(false)}
+    var updateBusy by remember{mutableStateOf(false)}
+    var updateStatus by remember{mutableStateOf("Not checked")}
+    var updateUrl by remember{mutableStateOf("")}
+    var updateHash by remember{mutableStateOf("")}
+    var passwordBusy by remember{mutableStateOf(false)}
+    var currentPassword by remember{mutableStateOf("")}
+    var newPassword by remember{mutableStateOf("")}
+    var passwordStatus by remember{mutableStateOf("Password changes require the current password.")}
+    var backupBusy by remember{mutableStateOf(false)}
+    var backupStatus by remember{mutableStateOf("No backup exported")}
+    var auditBusy by remember{mutableStateOf(false)}
+    var auditStatus by remember{mutableStateOf("Not run")}
     val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
     val ttsController=remember{PiperRasaTamilTts(context).also(onTtsCreated)}
@@ -1249,8 +1266,30 @@ class MainActivity:ComponentActivity(){
                         Text("Sounds and haptics",color=cyan,fontSize=14.sp)
                         SettingToggle("UI sounds","Preference saved; sound effects are not yet wired.",soundsOn){soundsOn=it;settingsPrefs.edit().putBoolean("sounds",it).apply()}
                         SettingToggle("Haptics","Preference saved; haptic events are not yet wired.",hapticsOn){hapticsOn=it;settingsPrefs.edit().putBoolean("haptics",it).apply()}
-                        Text("Auto-update",color=cyan,fontSize=14.sp)
-                        SettingToggle("Check for updates automatically","Preference saved; in-app updater is not yet implemented.",autoUpdate){autoUpdate=it;settingsPrefs.edit().putBoolean("auto_update",it).apply()}
+                        Text("App updater",color=cyan,fontSize=14.sp)
+                        Button(onClick={updateBusy=true;updateStatus="Checking signed release manifest…";cloud.checkForUpdate(com.kingston.jarvis.BuildConfig.VERSION_CODE){ok,message,url,hash->main.post{updateBusy=false;updateStatus=message;updateUrl=url;updateHash=hash}}},enabled=!updateBusy,modifier=Modifier.fillMaxWidth()) { if(updateBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Text("CHECK FOR UPDATES") }
+                        Text("$updateStatus${if(updateHash.isNotBlank())"\nAPK SHA256: $updateHash" else ""}",color=muted,fontSize=9.sp)
+                        if(updateUrl.isNotBlank())OutlinedButton(onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(updateUrl))) }.onFailure{updateStatus="Could not open release link: ${it.message}"}},modifier=Modifier.fillMaxWidth()){Text("OPEN RELEASE DOWNLOAD PAGE")}
+                        Text("Updater checks a signed manifest only; it never downloads or installs without your action. No release distribution is published yet.",color=muted,fontSize=9.sp)
+                        Text("Password security",color=cyan,fontSize=14.sp)
+                        OutlinedTextField(value=currentPassword,onValueChange={currentPassword=it},modifier=Modifier.fillMaxWidth(),label={Text("Current password")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+                        OutlinedTextField(value=newPassword,onValueChange={newPassword=it},modifier=Modifier.fillMaxWidth(),label={Text("New password · 10+ characters")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+                        Button(onClick={passwordBusy=true;cloud.changePassword(currentPassword,newPassword){ok,message->main.post{passwordBusy=false;passwordStatus=message;if(ok){currentPassword="";newPassword=""}}}},enabled=authenticated&&!passwordBusy&&currentPassword.isNotBlank()&&newPassword.length>=10,modifier=Modifier.fillMaxWidth()){if(passwordBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("CHANGE PASSWORD")}
+                        Text("$passwordStatus\nForgot-password email delivery is BLOCKED until a verified free-tier sender/domain is configured. No email is sent.",color=muted,fontSize=9.sp)
+                        Text("Private crash reports",color=cyan,fontSize=14.sp)
+                        Text("$crashReportStatus\nCrash details stay in app-private storage. Nothing uploads automatically; the Worker redacts contact details, credentials and URLs again.",color=muted,fontSize=9.sp)
+                        if(pendingCrashReport!=null){
+                            Button(onClick={crashBusy=true;cloud.submitCrashReport(com.kingston.jarvis.BuildConfig.VERSION_NAME,pendingCrashReport!!){ok,message->main.post{crashBusy=false;crashReportStatus=message;if(ok){crashReportManager.clear();pendingCrashReport=null}}}},enabled=authenticated&&!crashBusy,modifier=Modifier.fillMaxWidth()){if(crashBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("SEND REDACTED CRASH REPORT")}
+                            OutlinedButton(onClick={crashReportManager.clear();pendingCrashReport=null;crashReportStatus="Pending report deleted from this device."},modifier=Modifier.fillMaxWidth()){Text("DELETE LOCAL CRASH REPORT")}
+                        }
+                        if(cloud.isAdmin()){
+                            Text("ADMIN CLOUD TOOLS",color=cyan,fontSize=14.sp)
+                            Button(onClick={auditBusy=true;auditStatus="Running…";cloud.runSecurityAudit{ok,result->main.post{auditBusy=false;auditStatus=if(ok)result else "Audit failed · $result"}}},enabled=!auditBusy,modifier=Modifier.fillMaxWidth()){if(auditBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("RUN SECURITY AUDIT")}
+                            Text(auditStatus,color=muted,fontSize=9.sp)
+                            Button(onClick={backupBusy=true;backupStatus="Exporting redacted cloud backup…";cloud.exportCloudBackup{ok,result->main.post{backupBusy=false;if(ok){runCatching{val dir=context.getExternalFilesDir("backups")?:File(context.filesDir,"backups");dir.mkdirs();val file=File(dir,"jarvis-cloud-backup-${System.currentTimeMillis()}.json");file.writeText(result);backupStatus="Backup saved to ${file.absolutePath}"}.onFailure{backupStatus="Backup received but local save failed: ${it.message}"}}else backupStatus="Backup failed · $result"}}},enabled=!backupBusy,modifier=Modifier.fillMaxWidth()){if(backupBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("EXPORT CLOUD BACKUP")}
+                            Text(backupStatus,color=muted,fontSize=9.sp)
+                            Text("Invite API is available to admins; no real invite was generated in this run.",color=muted,fontSize=9.sp)
+                        }
                         Text("Privacy",color=cyan,fontSize=14.sp)
                         SettingToggle("Private mode","Stops local chat-history persistence on future sends only; cloud memory policy remains server-controlled.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply()}
                         Text("Encrypted API Key Vault",color=cyan,fontSize=14.sp)

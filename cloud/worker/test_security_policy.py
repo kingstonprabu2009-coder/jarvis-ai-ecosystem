@@ -104,3 +104,43 @@ def test_explicit_user_corrections_become_editable_memory():
     assert 'function explicitUserCorrection' in SOURCE
     assert '"correction",correction' in SOURCE
     assert 'kind,content,created_at FROM memories' in SOURCE
+
+
+def test_admin_backup_is_admin_only_and_excludes_authentication_secrets():
+    assert 'if(path==="/v1/admin/backup"&&method==="GET")' in SOURCE
+    assert 'const uid=await userId(req,env);await requireAdmin(uid,env);' in SOURCE
+    assert 'password hashes and salts' in SOURCE
+    assert 'sessions' in SOURCE and 'invite hashes/codes' in SOURCE
+    assert 'email addresses' in SOURCE and 'raw action prompts' in SOURCE
+    assert 'cache-control":"private, no-store' in SOURCE
+
+
+def test_crash_reports_are_bounded_rate_limited_and_redacted():
+    assert 'if(path==="/v1/crash-report"&&method==="POST")' in SOURCE
+    assert 'bodyLimited(req,16000)' in SOURCE
+    assert 'authAttemptAllowed(req,env,"crash_report",3600,5' in SOURCE
+    assert 'function redactCrashText' in SOURCE
+    assert '[EMAIL]' in SOURCE and '[PHONE]' in SOURCE and 'Bearer [REDACTED]' in SOURCE
+    assert 'stack_redacted' in SOURCE
+
+
+def test_security_audit_and_crash_review_are_admin_only():
+    assert 'if(path==="/v1/admin/security-audit"&&method==="GET")' in SOURCE
+    assert 'if(path==="/v1/admin/crash-reports"&&method==="GET")' in SOURCE
+    assert 'password_reset_email_delivery:"BLOCKED_NOT_CONFIGURED"' in SOURCE
+    assert 'await recordAdminAudit(env,uid,"security_audit"' in SOURCE
+
+
+def test_update_manifest_pins_release_signer_and_public_https_hosts():
+    assert 'if(path==="/v1/app/update"&&method==="GET")' in SOURCE
+    assert 'if(path==="/v1/admin/app-update"&&method==="POST")' in SOURCE
+    assert '2c4916a820317c8612198239970d2fc8a7c20eb80d6cdb4bef3f905bda3575cf' in SOURCE
+    assert 'objects.githubusercontent.com' in SOURCE
+    assert '/^([a-f0-9]{64})$/' in SOURCE
+
+
+def test_password_change_verifies_current_password_and_rotates_sessions():
+    assert 'if(path==="/v1/auth/change-password"&&method==="POST")' in SOURCE
+    assert 'passwordHash(current,row.password_salt)!==row.password_hash' in SOURCE
+    assert 'DELETE FROM sessions WHERE user_id=?' in SOURCE
+    assert 'INSERT INTO sessions(token_hash,user_id,expires_at,created_at)' in SOURCE

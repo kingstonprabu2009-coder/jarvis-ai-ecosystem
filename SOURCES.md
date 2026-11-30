@@ -146,3 +146,11 @@ No large speech datasets, scraped data or gated models were downloaded. No train
 
 
 The same eight public source records are seeded into the existing Cloudflare D1 `knowledge` / FTS5 index by migration `0006_open_source_research_index.sql`. The migration stores only short metadata summaries and HTTPS references (no weights or datasets), uses URL-based idempotency, and relies on the existing FTS insert trigger. It remains within the existing free-tier D1 storage footprint.
+
+## Cloud operations and privacy controls
+- Cloudflare Workers + D1 remain the only configured cloud runtime/data services; R2 is disabled and no paid service is enabled.
+- `GET /v1/admin/backup` is an owner/admin-only logical export. It includes account IDs/roles, editable memories, public knowledge metadata/content, usage, redacted crash reports and audit records. It deliberately excludes email addresses, password hashes/salts, sessions, invite codes/hashes, reset tokens and raw action prompts. Responses are private and `no-store`.
+- Crash reports are opt-in from the app, stored locally until the user taps Send, rate-limited, size-limited and scrubbed server-side for bearer tokens, emails, phone numbers, credential-like values and URLs.
+- `GET /v1/admin/security-audit` reports table/configuration/count checks without returning secret values. `admin_audit_log` records administrative actions without storing invite codes or credentials.
+- Update manifests require HTTPS release hosts, SHA-256 values and the fixed existing APK signer fingerprint `2c4916a820317c8612198239970d2fc8a7c20eb80d6cdb4bef3f905bda3575cf`. The manifest checker does not download or install APKs. Release distribution is not configured because the repository is private and no public release host/R2 bucket is enabled.
+- Password change requires the current password and rotates sessions. Forgot-password delivery remains unavailable until a verified free-tier email sender/domain is configured; no reset email is sent and no reset token is printed in this build.

@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URI
 import java.util.concurrent.Executors
 import java.util.concurrent.CancellationException
 
@@ -31,7 +32,9 @@ class CloudBrainClient(context: Context) {
     fun model()=prefs.getString("model","").orEmpty()
     fun setEndpoint(value:String){prefs.edit().putString("endpoint",value.trim().trimEnd('/')).apply()}
     fun isLoggedIn()=token().isNotBlank()
-    fun logout(){prefs.edit().remove("token").apply()}
+    fun role()=prefs.getString("role","user").orEmpty()
+    fun isAdmin()=role()=="admin"||role()=="owner"
+    fun logout(){prefs.edit().remove("token").remove("role").remove("email").apply()}
     fun check(callback:(Boolean,String)->Unit){
         executor.execute { try {
             val health=request("/health","GET",null,false)
@@ -40,6 +43,8 @@ class CloudBrainClient(context: Context) {
             if(token().isBlank()) callback(false,"HEALTH OK · SESSION SIGNED OUT · model=$model")
             else try {
                 request("/v1/memory","GET",null,true)
+                val profile=request("/v1/profile","GET",null,true)
+                prefs.edit().putString("role",profile.optString("role","user")).apply()
                 callback(true,"HEALTH OK · SESSION VALID · model=$model")
             } catch(e:Exception) {
                 callback(false,"HEALTH OK · SESSION INVALID · ${e.message?:"token rejected"} · model=$model")
@@ -141,7 +146,7 @@ class CloudBrainClient(context: Context) {
             val r=request("/v1/auth/login","POST",JSONObject().put("email",email).put("password",password),false)
             val t=r.optString("access_token")
             if(t.isBlank())throw IllegalStateException(r.optString("error","Login failed"))
-            prefs.edit().putString("token",t).putString("email",email).apply()
+            prefs.edit().putString("token",t).putString("email",email).putString("role",r.optString("role","user")).apply()
             callback(true,"Signed in to Cloud Brain")
         }catch(e:Exception){callback(false,e.message?: "Login failed")} }
     }
@@ -150,7 +155,7 @@ class CloudBrainClient(context: Context) {
             val r=request("/v1/auth/register","POST",JSONObject().put("email",email).put("name",name).put("password",password).put("invite_code",invite),false)
             val t=r.optString("access_token")
             if(t.isBlank())throw IllegalStateException(r.optString("error","Registration failed"))
-            prefs.edit().putString("token",t).putString("email",email).apply()
+            prefs.edit().putString("token",t).putString("email",email).putString("role",r.optString("role","user")).apply()
             callback(true,"Owner/user account created and signed in")
         }catch(e:Exception){callback(false,e.message?: "Registration failed")} }
     }
@@ -254,6 +259,44 @@ class CloudBrainClient(context: Context) {
             callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"),sources)
         }catch(e:Exception){callback(false,e.message?:"Cloud error","",null,emptyList())} }
     }
+    fun changePassword(currentPassword:String,newPassword:String,callback:(Boolean,String)->Unit){
+        executor.execute{try{
+            val result=request("/v1/auth/change-password","POST",JSONObject().put("current_password",currentPassword).put("new_password",newPassword),true)
+            val next=result.optString("access_token");if(next.isBlank())throw IllegalStateException("Password update returned no refreshed session.")
+            prefs.edit().putString("token",next).apply();callback(true,"Password changed. Other sessions were signed out.")
+        }catch(error:Exception){callback(false,error.message?:"Password change failed.")}}
+    }
+
+    fun submitCrashReport(appVersion:String,report:String,callback:(Boolean,String)->Unit){
+        executor.execute{try{
+            val result=request("/v1/crash-report","POST",JSONObject().put("app_version",appVersion).put("summary","Uncaught application exception").put("stack_trace",report.take(11000)),true)
+            if(!result.optBoolean("accepted"))throw IllegalStateException("Crash report was not accepted.")
+            callback(true,"Redacted crash report submitted.")
+        }catch(error:Exception){callback(false,error.message?:"Crash report upload failed.")}}
+    }
+
+    fun checkForUpdate(currentVersionCode:Int,callback:(Boolean,String,String,String)->Unit){
+        executor.execute{try{
+            val result=request("/v1/app/update?version_code=$currentVersionCode","GET",null,false)
+            if(!result.optBoolean("update_available")){callback(true,result.optString("reason","No update available."),"","");return@execute}
+            val manifest=result.optJSONObject("manifest")?:throw IllegalStateException("Update manifest is missing.")
+            val url=manifest.optString("apk_url"),hash=manifest.optString("apk_sha256").lowercase(),signer=manifest.optString("signer_sha256").lowercase()
+            val host=runCatching{URI(url).host}.getOrNull()
+            val allowed=host in setOf("github.com","objects.githubusercontent.com","releases.githubusercontent.com")
+            if(!allowed||!hash.matches(Regex("[a-f0-9]{64}"))||signer!="2c4916a820317c8612198239970d2fc8a7c20eb80d6cdb4bef3f905bda3575cf")throw IllegalStateException("Update manifest failed URL, APK hash or signer verification.")
+            val name=manifest.optString("version_name","new release"),notes=manifest.optString("release_notes")
+            callback(true,"Update available: $name · ${manifest.optInt("version_code")}\nAPK SHA256: $hash\n$notes",url,hash)
+        }catch(error:Exception){callback(false,error.message?:"Update check failed.","","")}}
+    }
+
+    fun exportCloudBackup(callback:(Boolean,String)->Unit){
+        executor.execute{try{val result=request("/v1/admin/backup","GET",null,true);callback(true,result.toString(2))}catch(error:Exception){callback(false,error.message?:"Backup export failed.")}}
+    }
+
+    fun runSecurityAudit(callback:(Boolean,String)->Unit){
+        executor.execute{try{val result=request("/v1/admin/security-audit","GET",null,true);callback(true,result.toString(2))}catch(error:Exception){callback(false,error.message?:"Security audit failed.")}}
+    }
+
     private fun request(path:String,method:String,payload:JSONObject?,authenticated:Boolean,voiceEpoch:Long?=null,readTimeoutMs:Int=45000):JSONObject{
         val base=endpoint()
         if(base.isBlank())throw IllegalStateException("Set the Cloud Brain URL in Settings.")

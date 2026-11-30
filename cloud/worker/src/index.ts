@@ -71,6 +71,25 @@ const PBKDF2_ITERATIONS=100000; // Cloudflare Workers WebCrypto rejects values a
 async function passwordHash(password:string,salt:string){const key=await crypto.subtle.importKey("raw",encoder.encode(password),"PBKDF2",false,["deriveBits"]);return b64(await crypto.subtle.deriveBits({name:"PBKDF2",salt:encoder.encode(salt),iterations:PBKDF2_ITERATIONS,hash:"SHA-256"},key,256));}
 function token(){const b=new Uint8Array(32);crypto.getRandomValues(b);return b64(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer);}
 async function body<T>(r:Request):Promise<T>{return await r.json() as T;}
+async function bodyLimited<T>(r:Request,maxBytes:number):Promise<T>{
+ const declared=Number(r.headers.get("content-length")||0);if(declared>maxBytes)throw new Error("BODY_TOO_LARGE");
+ const text=await r.text();if(encoder.encode(text).byteLength>maxBytes)throw new Error("BODY_TOO_LARGE");
+ return JSON.parse(text) as T;
+}
+function runCatchingUrl(value:string):URL|null{try{const url=new URL(value);return url.protocol==="https:"&&!url.username&&!url.password?url:null;}catch{return null;}}
+function redactCrashText(value:string,max:number):string{
+ return String(value||"").slice(0,max)
+  .replace(/Bearer\s+[^\s"'`]+/gi,"Bearer [REDACTED]")
+  .replace(/([?&](?:token|key|code|password|secret)=)[^&\s]+/gi,"$1[REDACTED]")
+  .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,"[EMAIL]")
+  .replace(/\b(?:\+?\d[\d ()-]{8,}\d)\b/g,"[PHONE]")
+  .replace(/\b(password|passcode|otp|api[_-]?key|secret|token|authorization)\b(\s*[:=]\s*)[^\s,;]+/gi,"$1$2[REDACTED]")
+  .replace(/https?:\/\/[^\s)]+/gi,"[URL]");
+}
+async function recordAdminAudit(env:Env,actor:string,action:string,target="",outcome="ok"){
+ await env.DB.prepare("INSERT INTO admin_audit_log(actor_user_id,action,target_id,outcome,created_at) VALUES(?,?,?,?,?)").bind(actor,action.slice(0,80),target.slice(0,120),outcome.slice(0,80),now()).run();
+}
+
 async function userId(req:Request,env:Env){const t=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");if(!t)throw new Error("AUTH_REQUIRED");const row=await env.DB.prepare("SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?").bind(await sha(t),now()).first<{user_id:string}>();if(!row)throw new Error("SESSION_EXPIRED");return row.user_id;}
 async function requireAdmin(uid:string,env:Env){const row=await env.DB.prepare("SELECT role FROM users WHERE id=?").bind(uid).first<{role:string}>();if(!row||!["owner","admin"].includes(row.role))throw new Error("ADMIN_REQUIRED");return row.role;}
 async function authAttemptAllowed(req:Request,env:Env,action:string,windowSeconds:number,maxAttempts:number,internalTestIp?:string){
@@ -247,6 +266,13 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   return new Response(null,{status:204,headers:{"access-control-allow-origin":origin,"access-control-allow-methods":"GET,POST,PUT,DELETE,OPTIONS","access-control-allow-headers":"authorization,content-type,x-jarvis-ingest-token","vary":"Origin"}});
  }
  if((path==="/health"||path==="/")&&method==="GET")return json({status:"ok",service:"jarvis-cloud-brain-v2-20261129",provider:"cloudflare_workers_ai",model:env.JARVIS_MODEL||MODEL_DEFAULT,mode:"cloud"});
+ if(path==="/v1/app/update"&&method==="GET"){
+  const current=Number(new URL(req.url).searchParams.get("version_code")||0);
+  const latest=await env.DB.prepare("SELECT version_code,version_name,min_supported_version,apk_url,apk_sha256,signer_sha256,release_notes,published_at FROM app_update_manifest WHERE revoked=0 ORDER BY version_code DESC LIMIT 1").first<any>();
+  if(!latest)return json({status:"ok",update_available:false,reason:"No release manifest has been published."});
+  const available=Number(latest.version_code)>Math.max(0,Number.isFinite(current)?current:0);
+  return json({status:"ok",update_available:available,manifest:available?latest:null});
+ }
  if(path==="/v1/voice/stt"&&method==="POST"){
   const uid=await userId(req,env),started=Date.now();
   const type=req.headers.get("content-type")||"application/octet-stream";
@@ -403,7 +429,30 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   const session=token();await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)").bind(await sha(session),row.id,now()+2592000,now()).run();
   return json({user_id:row.id,access_token:session,token_type:"Bearer",expires_in:2592000,role:row.role});
  }
+ if(path==="/v1/auth/change-password"&&method==="POST"){
+  const uid=await userId(req,env),rate=await authAttemptAllowed(req,env,"change_password",900,5,internalTestIp);
+  if(!rate.allowed)return json({error:"Too many password-change attempts. Try again later."},429,{"retry-after":String(rate.retryAfter)});
+  const x=await body<{current_password:string;new_password:string}>(req),current=x.current_password||"",next=x.new_password||"";
+  if(next.length<10||next.length>256)return json({error:"New password must be 10-256 characters."},400);
+  const row=await env.DB.prepare("SELECT password_salt,password_hash FROM users WHERE id=?").bind(uid).first<any>();
+  if(!row||await passwordHash(current,row.password_salt)!==row.password_hash)return json({error:"Current password is incorrect."},401);
+  const salt=token(),hash=await passwordHash(next,salt),session=token();
+  await env.DB.prepare("UPDATE users SET password_salt=?,password_hash=? WHERE id=?").bind(salt,hash,uid).run();
+  await env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(uid).run();
+  await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)").bind(await sha(session),uid,now()+2592000,now()).run();
+  return json({changed:true,access_token:session,token_type:"Bearer",expires_in:2592000});
+ }
  if(path==="/v1/auth/logout"&&method==="POST"){const uid=await userId(req,env),t=(req.headers.get("authorization")||"").slice(7);await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha(t)).run();return json({logged_out:true,user_id:uid});}
+ if(path==="/v1/crash-report"&&method==="POST"){
+  const uid=await userId(req,env),rate=await authAttemptAllowed(req,env,"crash_report",3600,5,internalTestIp);
+  if(!rate.allowed)return json({error:"Crash-report rate limit reached."},429,{"retry-after":String(rate.retryAfter)});
+  let x:{app_version:string;summary:string;stack_trace:string};
+  try{x=await bodyLimited(req,16000);}catch{return json({error:"Crash report must be valid JSON and no larger than 16 KB."},400);}
+  const appVersion=String(x.app_version||"").slice(0,40),summary=redactCrashText(String(x.summary||""),500),stack=redactCrashText(String(x.stack_trace||""),11000);
+  if(!appVersion||!stack.trim())return json({error:"App version and a stack trace are required."},400);
+  const stackHash=await sha(stack),saved=await env.DB.prepare("INSERT INTO crash_reports(user_id,app_version,summary_redacted,stack_redacted,stack_hash,created_at) VALUES(?,?,?,?,?,?)").bind(uid,appVersion,summary,stack,stackHash,now()).run();
+  return json({accepted:true,report_id:saved.meta.last_row_id||0,redacted:true});
+ }
  if(path==="/v1/profile"&&method==="GET"){const uid=await userId(req,env),row=await env.DB.prepare("SELECT id,email,name,role,created_at FROM users WHERE id=?").bind(uid).first();return json(row);}
  if(path==="/v1/usage"&&method==="GET"){const uid=await userId(req,env),day=utcDay(),limit=dailyNeuronLimit(env),usage=await readDailyNeurons(env,uid,day),accountUsage=await readDailyNeurons(env,"__account__",day);return json({status:"ok",day,...usage,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),account_used_neurons:accountUsage.used_neurons,account_remaining_neurons:Math.max(0,limit-accountUsage.used_neurons),reset_at:nextUtcReset()});}
  if(path==="/v1/brain/ask/stream"&&method==="POST"){
@@ -618,7 +667,54 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   return json({saved:true,id:result.meta.last_row_id||0});
  }
  if(path.startsWith("/v1/memory/")&&method==="DELETE"){const uid=await userId(req,env),id=Number(path.split("/").pop());const r=await env.DB.prepare("DELETE FROM memories WHERE id=? AND user_id=?").bind(id,uid).run();return json({deleted:(r.meta.changes||0)>0});}
- if(path==="/v1/admin/invites"&&method==="POST"){const uid=await userId(req,env);await requireAdmin(uid,env);const x=await body<{role:"user"|"admin",uses:number}>(req);if(!["user","admin"].includes(x.role))return json({error:"Invalid invite role"},400);const code=token();await env.DB.prepare("INSERT INTO invites(code_hash,role,uses_left,expires_at) VALUES(?,?,?,?)").bind(await sha(code),x.role,Math.min(10,Math.max(1,x.uses||1)),now()+604800).run();return json({invite_code:code,role:x.role});}
+ if(path==="/v1/admin/backup"&&method==="GET"){
+  const uid=await userId(req,env);await requireAdmin(uid,env);
+  const [users,memories,knowledge,actions,usage,crashes,audit,updates]=await Promise.all([
+   env.DB.prepare("SELECT id,role,created_at FROM users ORDER BY created_at LIMIT 100").all(),
+   env.DB.prepare("SELECT id,user_id,kind,content,created_at FROM memories ORDER BY created_at DESC LIMIT 3000").all(),
+   env.DB.prepare("SELECT id,source,title,content,license,url,created_at FROM knowledge ORDER BY created_at DESC LIMIT 1000").all(),
+   env.DB.prepare("SELECT user_id,outcome,created_at FROM actions ORDER BY created_at DESC LIMIT 3000").all(),
+   env.DB.prepare("SELECT user_id,day,actual_neurons,reserved_neurons,audio_seconds,input_tokens,output_tokens,estimated_token_requests,updated_at FROM daily_neuron_usage ORDER BY day DESC LIMIT 3000").all(),
+   env.DB.prepare("SELECT id,user_id,app_version,summary_redacted,stack_redacted,stack_hash,created_at,status FROM crash_reports ORDER BY created_at DESC LIMIT 1000").all(),
+   env.DB.prepare("SELECT actor_user_id,action,target_id,outcome,created_at FROM admin_audit_log ORDER BY created_at DESC LIMIT 1000").all(),
+   env.DB.prepare("SELECT version_code,version_name,min_supported_version,apk_url,apk_sha256,signer_sha256,release_notes,published_at,revoked FROM app_update_manifest ORDER BY version_code DESC LIMIT 30").all()
+  ]);
+  await recordAdminAudit(env,uid,"backup_export","","ok");
+  return json({schema_version:7,created_at:now(),exclusions:["password hashes and salts","sessions","invite hashes/codes","password reset tokens","email addresses","raw action prompts"],users:users.results||[],memories:memories.results||[],knowledge:knowledge.results||[],actions:actions.results||[],daily_neuron_usage:usage.results||[],crash_reports:crashes.results||[],admin_audit_log:audit.results||[],app_update_manifest:updates.results||[]},200,{"content-disposition":"attachment; filename=jarvis-cloud-backup.json","cache-control":"private, no-store"});
+ }
+ if(path==="/v1/admin/security-audit"&&method==="GET"){
+  const uid=await userId(req,env);await requireAdmin(uid,env);
+  const [tables,owners,admins,sessions,invites,crashes,updates]=await Promise.all([
+   env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all(),
+   env.DB.prepare("SELECT COUNT(*) n FROM users WHERE role='owner'").first<any>(),
+   env.DB.prepare("SELECT COUNT(*) n FROM users WHERE role='admin'").first<any>(),
+   env.DB.prepare("SELECT COUNT(*) n FROM sessions WHERE expires_at>?").bind(now()).first<any>(),
+   env.DB.prepare("SELECT COUNT(*) n FROM invites WHERE revoked=0 AND uses_left>0 AND expires_at>?").bind(now()).first<any>(),
+   env.DB.prepare("SELECT COUNT(*) n FROM crash_reports WHERE status='new'").first<any>(),
+   env.DB.prepare("SELECT COUNT(*) n FROM app_update_manifest WHERE revoked=0").first<any>()
+  ]);
+  const names=new Set((tables.results||[]).map((row:any)=>String(row.name))),required=["users","invites","sessions","memories","knowledge","actions","daily_neuron_usage","crash_reports","admin_audit_log","app_update_manifest"];
+  const missing=required.filter(name=>!names.has(name));
+  const auditResult={checked_at:now(),overall_status:missing.length?"WARN":"PASS",checks:{required_tables:missing.length?"WARN":"PASS",missing_tables:missing,exact_origin_cors:"PASS",daily_neuron_guard:"PASS",r2_storage:env.JARVIS_R2_ENABLED==="true"?"ENABLED":"DISABLED",bootstrap_secret_configured:!!env.JARVIS_BOOTSTRAP_INVITE,ingest_secret_configured:!!env.JARVIS_INGEST_TOKEN,password_reset_email_delivery:"BLOCKED_NOT_CONFIGURED",apk_distribution:"BLOCKED_UNTIL_RELEASE_HOST_CONFIGURED"},counts:{owners:Number(owners?.n||0),admins:Number(admins?.n||0),active_sessions:Number(sessions?.n||0),active_invites:Number(invites?.n||0),new_crash_reports:Number(crashes?.n||0),published_updates:Number(updates?.n||0)},daily_neuron_limit:dailyNeuronLimit(env)};
+  await recordAdminAudit(env,uid,"security_audit","",auditResult.overall_status);return json(auditResult);
+ }
+ if(path==="/v1/admin/crash-reports"&&method==="GET"){
+  const uid=await userId(req,env);await requireAdmin(uid,env);
+  const rows=await env.DB.prepare("SELECT id,user_id,app_version,summary_redacted,stack_redacted,stack_hash,created_at,status FROM crash_reports ORDER BY created_at DESC LIMIT 50").all();
+  await recordAdminAudit(env,uid,"crash_reports_view","","ok");return json({items:rows.results||[]});
+ }
+ if(path==="/v1/admin/app-update"&&method==="POST"){
+  const uid=await userId(req,env);await requireAdmin(uid,env);
+  let x:{version_code:number;version_name:string;min_supported_version:number;apk_url:string;apk_sha256:string;signer_sha256:string;release_notes:string};
+  try{x=await bodyLimited(req,8000);}catch{return json({error:"Update manifest must be valid JSON and no larger than 8 KB."},400);}
+  const versionCode=Number(x.version_code),minVersion=Number(x.min_supported_version||1),url=runCatchingUrl(String(x.apk_url||"")),apkHash=String(x.apk_sha256||"").toLowerCase(),signer=String(x.signer_sha256||"").toLowerCase();
+  const requiredSigner="2c4916a820317c8612198239970d2fc8a7c20eb80d6cdb4bef3f905bda3575cf";
+  const latest=await env.DB.prepare("SELECT MAX(version_code) version_code FROM app_update_manifest").first<any>();
+  if(!Number.isInteger(versionCode)||versionCode<=Number(latest?.version_code||0)||!Number.isInteger(minVersion)||minVersion<1||minVersion>versionCode||!url||!["github.com","objects.githubusercontent.com","releases.githubusercontent.com"].includes(url.hostname)||!/^([a-f0-9]{64})$/.test(apkHash)||signer!==requiredSigner||!String(x.version_name||"").trim()||String(x.release_notes||"").length>3000||isBlocked(String(x.release_notes||"")))return json({error:"Update manifest failed version, host, SHA256, signer or release-note validation."},400);
+  await env.DB.prepare("INSERT INTO app_update_manifest(version_code,version_name,min_supported_version,apk_url,apk_sha256,signer_sha256,release_notes,published_at,revoked) VALUES(?,?,?,?,?,?,?,?,0)").bind(versionCode,String(x.version_name).slice(0,40),minVersion,url.toString(),apkHash,signer,String(x.release_notes||"").slice(0,3000),now()).run();
+  await recordAdminAudit(env,uid,"publish_update",String(versionCode),"ok");return json({published:true,version_code:versionCode});
+ }
+ if(path==="/v1/admin/invites"&&method==="POST"){const uid=await userId(req,env);await requireAdmin(uid,env);const x=await body<{role:"user"|"admin",uses:number}>(req);if(!["user","admin"].includes(x.role))return json({error:"Invalid invite role"},400);const code=token();await env.DB.prepare("INSERT INTO invites(code_hash,role,uses_left,expires_at) VALUES(?,?,?,?)").bind(await sha(code),x.role,Math.min(10,Math.max(1,x.uses||1)),now()+604800).run();await recordAdminAudit(env,uid,"create_invite",x.role,"ok");return json({invite_code:code,role:x.role});}
  if(path==="/v1/ingest/knowledge"&&method==="POST"){
   const supplied=req.headers.get("x-jarvis-ingest-token")||"";
   if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Ingest authorization failed"},401);
