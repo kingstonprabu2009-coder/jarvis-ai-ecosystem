@@ -73,8 +73,9 @@ function token(){const b=new Uint8Array(32);crypto.getRandomValues(b);return b64
 async function body<T>(r:Request):Promise<T>{return await r.json() as T;}
 async function userId(req:Request,env:Env){const t=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");if(!t)throw new Error("AUTH_REQUIRED");const row=await env.DB.prepare("SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?").bind(await sha(t),now()).first<{user_id:string}>();if(!row)throw new Error("SESSION_EXPIRED");return row.user_id;}
 async function requireAdmin(uid:string,env:Env){const row=await env.DB.prepare("SELECT role FROM users WHERE id=?").bind(uid).first<{role:string}>();if(!row||!["owner","admin"].includes(row.role))throw new Error("ADMIN_REQUIRED");return row.role;}
-async function authAttemptAllowed(req:Request,env:Env,action:string,windowSeconds:number,maxAttempts:number){
- const sourceIp=req.headers.get("CF-Connecting-IP")||"unknown";
+async function authAttemptAllowed(req:Request,env:Env,action:string,windowSeconds:number,maxAttempts:number,internalTestIp?:string){
+ // Only the internal self-test may supply this trusted in-process override. External requests always use Cloudflare's client IP.
+ const sourceIp=internalTestIp||req.headers.get("CF-Connecting-IP")||"unknown";
  const ipHash=await sha(`${env.JARVIS_INGEST_TOKEN||"jarvis-auth-rate-limit"}:${sourceIp}`);
  const current=now(),windowStart=Math.floor(current/windowSeconds)*windowSeconds;
  await env.DB.prepare("DELETE FROM auth_rate_limits WHERE window_start<?").bind(current-Math.max(windowSeconds*2,3600)).run();
@@ -142,7 +143,7 @@ async function init(env:Env){
  if(owner){await env.DB.prepare("UPDATE invites SET revoked=1,uses_left=0 WHERE code_hash=?").bind(h).run();return;}
  await env.DB.prepare("INSERT OR IGNORE INTO invites(code_hash,role,uses_left,expires_at) VALUES(?,?,1,?)").bind(h,"owner",now()+31536000).run();
 }
-async function route(req:Request,env:Env):Promise<Response>{
+async function route(req:Request,env:Env,internalTestIp?:string):Promise<Response>{
  const u=new URL(req.url),path=u.pathname,method=req.method;
  if(method==="OPTIONS"){
   const origin=allowedCorsOrigin(req,env);
@@ -223,9 +224,9 @@ async function route(req:Request,env:Env):Promise<Response>{
  if(path==="/internal/auth-self-test"&&method==="POST"){
   const supplied=req.headers.get("x-jarvis-ingest-token")||"";
   if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Auth self-test authorization failed"},401);
-  const inviteCode=token(),testPassword=token()+"A1!",testEmail="jarvis-ci-"+token().slice(0,12)+"@example.invalid",inviteHash=await sha(inviteCode);
+  const inviteCode=token(),testPassword=token()+"A1!",testEmail="jarvis-ci-"+token().slice(0,12)+"@example.invalid",inviteHash=await sha(inviteCode),testClientIp="ci-"+token(),testClientIpHash=await sha(`${env.JARVIS_INGEST_TOKEN||"jarvis-auth-rate-limit"}:${testClientIp}`);
   let testUserId="";const budgetProbeId="__budget_probe_"+token(),budgetAccountId="__budget_account_probe_"+token(),budgetDay=utcDay();
-  const invoke=async(path:string,data:any,bearer="")=>{const headers=new Headers({"content-type":"application/json"});if(bearer)headers.set("authorization","Bearer "+bearer);return await route(new Request("https://jarvis-internal"+path,{method:"POST",headers,body:JSON.stringify(data)}),env);};
+  const invoke=async(path:string,data:any,bearer="")=>{const headers=new Headers({"content-type":"application/json"});if(bearer)headers.set("authorization","Bearer "+bearer);return await route(new Request("https://jarvis-internal"+path,{method:"POST",headers,body:JSON.stringify(data)}),env,testClientIp);};
   const check=async(label:string,path:string,data:any,bearer="")=>{const r=await invoke(path,data,bearer),j:any=await r.json();return {label,status:r.status,error:j.error||null,data:j};};
   try{
    await env.DB.prepare("INSERT INTO invites(code_hash,role,uses_left,expires_at,revoked) VALUES(?,?,?,?,0)").bind(inviteHash,"user",1,now()+600).run();
@@ -253,12 +254,13 @@ async function route(req:Request,env:Env):Promise<Response>{
    return json({status:"failed",error:detail||"Unknown auth test error",temp_account_created:!!testUserId},503);
   }finally{
    await env.DB.prepare("DELETE FROM daily_neuron_usage WHERE user_id IN (?,?,?)").bind(budgetProbeId,budgetProbeId+"_second",budgetAccountId).run();
+   await env.DB.prepare("DELETE FROM auth_rate_limits WHERE ip_hash=?").bind(testClientIpHash).run();
    if(testUserId){await env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(testUserId).run();await env.DB.prepare("DELETE FROM users WHERE id=?").bind(testUserId).run();}
    await env.DB.prepare("DELETE FROM invites WHERE code_hash=?").bind(inviteHash).run();
   }
  }
  if(path==="/v1/auth/register"&&method==="POST"){
-  const rate=await authAttemptAllowed(req,env,"register",3600,5);
+  const rate=await authAttemptAllowed(req,env,"register",3600,5,internalTestIp);
   if(!rate.allowed)return json({error:"Too many registration attempts. Try again later."},429,{"retry-after":String(rate.retryAfter)});
   const x=await body<{email:string,name:string,password:string,invite_code:string}>(req);
   const email=(x.email||"").trim().toLowerCase(),name=(x.name||"").trim(),password=x.password||"",inviteCode=x.invite_code||"";
@@ -298,7 +300,7 @@ async function route(req:Request,env:Env):Promise<Response>{
   return json({user_id:id,access_token:session,token_type:"Bearer",expires_in:2592000,role});
  }
  if(path==="/v1/auth/login"&&method==="POST"){
-  const rate=await authAttemptAllowed(req,env,"login",900,10);
+  const rate=await authAttemptAllowed(req,env,"login",900,10,internalTestIp);
   if(!rate.allowed)return json({error:"Too many login attempts. Try again later."},429,{"retry-after":String(rate.retryAfter)});
   const x=await body<{email:string,password:string}>(req),row=await env.DB.prepare("SELECT id,password_salt,password_hash,role FROM users WHERE email=?").bind((x.email||"").toLowerCase()).first<any>();
   if(!row||await passwordHash(x.password||"",row.password_salt)!==row.password_hash)return json({error:"Invalid credentials"},401);
