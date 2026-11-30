@@ -46,6 +46,7 @@ import com.kingston.jarvis.voice.VoiceAvailability
 import com.kingston.jarvis.voice.PiperRasaTamilTts
 import com.kingston.jarvis.voice.MicrophoneCapture
 import com.kingston.jarvis.voice.SherpaTamilAsr
+import com.kingston.jarvis.voice.TamilSpeechText
 import com.kingston.jarvis.voice.VoiceSessionGate
 import com.kingston.jarvis.voice.VoiceStage
 import org.json.JSONArray

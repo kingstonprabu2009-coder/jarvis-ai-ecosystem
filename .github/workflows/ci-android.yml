@@ -160,6 +160,14 @@ jobs:
             --key-pass env:JARVIS_RELEASE_KEY_PASSWORD \
             --out "$OUTPUT_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS/apksigner" verify --verbose "$OUTPUT_APK"
+          ACTUAL_SIGNER="$("$BUILD_TOOLS/apksigner" verify --print-certs "$OUTPUT_APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr '[:upper:]' '[:lower:]')"
+          EXPECTED_SIGNER="2c4916a820317c8612198239970d2fc8a7c20eb80d6cdb4bef3f905bda3575cf"
+          test -n "$ACTUAL_SIGNER"
+          if [ "$ACTUAL_SIGNER" != "$EXPECTED_SIGNER" ]; then
+            echo "Release signer fingerprint mismatch; refusing to publish APK."
+            exit 1
+          fi
+          echo "Required permanent release signer fingerprint verified."
           rm -f "$ALIGNED_APK"
       - name: Remove temporary private keystore
         if: always()
