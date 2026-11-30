@@ -149,3 +149,6 @@ The English voice integration routes English tokens to KittenTTS and Tamil-scrip
 | [sherpa-onnx Android/Kotlin APIs](https://github.com/k2-fsa/sherpa-onnx) | Existing runtime `2.0.3`, AAR SHA-256 already pinned in CI | Apache-2.0 | Keep as shared offline ASR/TTS runtime for the pinned Tamil and English voice models. |
 
 No large speech datasets, scraped data or gated models were downloaded. No training was performed. The source register is searchable text in this repository; runtime knowledge-library indexing remains a separate app task.
+
+
+The same eight public source records are seeded into the existing Cloudflare D1 `knowledge` / FTS5 index by migration `0006_open_source_research_index.sql`. The migration stores only short metadata summaries and HTTPS references (no weights or datasets), uses URL-based idempotency, and relies on the existing FTS insert trigger. It remains within the existing free-tier D1 storage footprint.

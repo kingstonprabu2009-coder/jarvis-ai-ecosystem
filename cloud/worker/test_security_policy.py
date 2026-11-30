@@ -1,4 +1,5 @@
 from pathlib import Path
+import sqlite3
 
 ROOT = Path(__file__).parent
 SOURCE = (ROOT / "src" / "index.ts").read_text()
@@ -39,3 +40,20 @@ def test_internal_auth_self_test_uses_isolated_trusted_rate_limit_identity():
 def test_internal_auth_self_test_cleans_its_rate_limit_probe_row():
     assert 'testClientIp="ci-"+token()' in SOURCE
     assert 'DELETE FROM auth_rate_limits WHERE ip_hash=?' in SOURCE
+
+
+def test_open_source_research_index_migration_is_small_licensed_and_searchable():
+    db = sqlite3.connect(":memory:")
+    db.executescript((ROOT / "migrations" / "0001_initial.sql").read_text())
+    db.executescript((ROOT / "migrations" / "0004_knowledge_metadata.sql").read_text())
+    migration = (ROOT / "migrations" / "0006_open_source_research_index.sql").read_text()
+    db.executescript(migration)
+    rows = db.execute("SELECT source,title,content,license,url FROM knowledge ORDER BY id").fetchall()
+    assert len(rows) == 8
+    assert all(url.startswith("https://") for _, _, _, _, url in rows)
+    assert all(license in {"apache-2.0", "cc-by-4.0", "reference-only"} for _, _, _, license, _ in rows)
+    assert all(len(content) < 1000 for _, _, content, _, _ in rows)
+    assert db.execute("SELECT COUNT(*) FROM knowledge_fts WHERE knowledge_fts MATCH 'KittenTTS'").fetchone()[0] >= 1
+    db.executescript(migration)
+    assert db.execute("SELECT COUNT(*) FROM knowledge").fetchone()[0] == 8
+    db.close()
