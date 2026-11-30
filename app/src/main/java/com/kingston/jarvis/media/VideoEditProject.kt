@@ -12,7 +12,10 @@ data class VideoSegment(
     val priceBadge:String="",
     val suppliedDetails:String="",
     val motionPreset:String="NONE",
-    val motionKeyframes:List<MotionKeyframe> = emptyList()
+    val motionKeyframes:List<MotionKeyframe> = emptyList(),
+    val timedCaptions:List<TimedCaption> = emptyList(),
+    val transitionInMs:Long=0L,
+    val transitionOutMs:Long=0L
 )
 
 data class VideoEditProject(
@@ -29,10 +32,50 @@ data class VideoEditProject(
     val meeshoMode:Boolean = true,
     val muteSourceAudio:Boolean = true,
     val audioTracks:List<AudioTrack> = emptyList(),
-    val beatBpm:Float = 120f
+    val beatBpm:Float = 120f,
+    val videoTracks:List<VideoTrack> = emptyList()
 )
 
 data class AudioTrack(val name:String,val clips:List<Uri>)
+data class VideoTrack(val name:String,val segments:List<VideoSegment>,val offsetMs:Long=0L,val opacity:Float=0.85f,val scale:Float=0.38f)
+data class TimedCaption(val text:String,val startMs:Long,val endMs:Long,val animation:String="FADE")
+data class TimedCaptionVisualState(val alpha:Float,val scale:Float,val anchorY:Float)
+
+object VideoTrackPlanner {
+    fun compositedTrackCount(mainClipCount:Int,overlayTrackClipCounts:List<Int>):Int=(if(mainClipCount>0)1 else 0)+overlayTrackClipCounts.count{it>0}
+    fun effectiveTracks(project:VideoEditProject):List<VideoTrack> = buildList {
+        if(project.segments.isNotEmpty())add(VideoTrack("Main Video",project.segments,0L,1f,1f))
+        addAll(project.videoTracks.filter{it.segments.isNotEmpty()})
+    }
+}
+
+object TimedCaptionPlanner {
+    val animations=listOf("FADE","POP","SLIDE")
+    fun state(caption:TimedCaption,timeMs:Long,fadeMs:Long=220L):TimedCaptionVisualState {
+        if(caption.endMs<=caption.startMs||timeMs<caption.startMs||timeMs>caption.endMs)return TimedCaptionVisualState(0f,1f,-0.76f)
+        val fade=fadeMs.coerceAtLeast(1L)
+        val fadeIn=((timeMs-caption.startMs).toFloat()/fade).coerceIn(0f,1f)
+        val fadeOut=((caption.endMs-timeMs).toFloat()/fade).coerceIn(0f,1f)
+        val alpha=minOf(fadeIn,fadeOut)
+        val animation=caption.animation.uppercase()
+        val scale=if(animation=="POP")0.82f+0.18f*alpha else 1f
+        val anchorY=if(animation=="SLIDE")-0.76f-0.12f*(1f-alpha) else -0.76f
+        return TimedCaptionVisualState(alpha,scale,anchorY)
+    }
+}
+
+object TransitionPlanner {
+    fun blackAlpha(timeMs:Long,durationMs:Long,fadeInMs:Long,fadeOutMs:Long):Float {
+        val duration=durationMs.coerceAtLeast(1L)
+        val time=timeMs.coerceIn(0L,duration)
+        val fadeIn=fadeInMs.coerceIn(0L,duration/2L)
+        val fadeOut=fadeOutMs.coerceIn(0L,duration/2L)
+        val fromBlack=if(fadeIn>0L&&time<fadeIn)1f-time.toFloat()/fadeIn else 0f
+        val toBlack=if(fadeOut>0L&&time>duration-fadeOut)(time-(duration-fadeOut)).toFloat()/fadeOut else 0f
+        return maxOf(fromBlack,toBlack).coerceIn(0f,1f)
+    }
+}
+
 data class MotionKeyframe(val timeMs:Long,val scale:Float,val translateX:Float=0f,val translateY:Float=0f)
 
 data class MeeshoProduct(val name:String,val price:String,val suppliedDetails:String="")

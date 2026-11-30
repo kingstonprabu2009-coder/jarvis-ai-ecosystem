@@ -5,44 +5,56 @@ import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Small local autosave store for the current edit project; media bytes are never copied here. */
+/** Local autosave store for the complete edit timeline; media bytes are never copied here. */
 class EditProjectStore(context:Context){
     private val prefs=context.applicationContext.getSharedPreferences("jarvis_video_edit_project_v1",Context.MODE_PRIVATE)
 
-    fun save(project:VideoEditProject){
-        val clips=JSONArray().apply{project.segments.forEach{clip->put(JSONObject()
+    private fun encodeSegments(segments:List<VideoSegment>)=JSONArray().apply{segments.forEach{clip->
+        put(JSONObject()
             .put("uri",clip.uri.toString()).put("start_ms",clip.startMs).put("end_ms",clip.endMs?:-1L)
             .put("speed",clip.speed.toDouble()).put("speed_ramp",clip.speedRamp)
             .put("product_name",clip.productName).put("price",clip.priceBadge).put("details",clip.suppliedDetails).put("motion",clip.motionPreset)
-            .put("motion_keyframes",JSONArray().apply{clip.motionKeyframes.forEach{frame->put(JSONObject().put("time_ms",frame.timeMs).put("scale",frame.scale.toDouble()).put("x",frame.translateX.toDouble()).put("y",frame.translateY.toDouble()))}}))}}
+            .put("motion_keyframes",JSONArray().apply{clip.motionKeyframes.forEach{frame->put(JSONObject().put("time_ms",frame.timeMs).put("scale",frame.scale.toDouble()).put("x",frame.translateX.toDouble()).put("y",frame.translateY.toDouble()))}})
+            .put("timed_captions",JSONArray().apply{clip.timedCaptions.forEach{caption->put(JSONObject().put("text",caption.text).put("start_ms",caption.startMs).put("end_ms",caption.endMs).put("animation",caption.animation))}})
+            .put("transition_in_ms",clip.transitionInMs).put("transition_out_ms",clip.transitionOutMs))
+    }}
+
+    private fun decodeSegments(clips:JSONArray):List<VideoSegment> = buildList {
+        for(i in 0 until clips.length()){
+            val c=clips.optJSONObject(i)?:continue
+            val rawUri=c.optString("uri");if(rawUri.isBlank())continue
+            val keyframes=c.optJSONArray("motion_keyframes")?:JSONArray()
+            val motion=buildList{for(k in 0 until keyframes.length()){val frame=keyframes.optJSONObject(k)?:continue;add(MotionKeyframe(frame.optLong("time_ms",0L),frame.optDouble("scale",1.0).toFloat(),frame.optDouble("x",0.0).toFloat(),frame.optDouble("y",0.0).toFloat()))}}
+            val captionsJson=c.optJSONArray("timed_captions")?:JSONArray()
+            val captions=buildList{for(k in 0 until captionsJson.length()){val item=captionsJson.optJSONObject(k)?:continue;val text=item.optString("text");val start=item.optLong("start_ms",0L);val end=item.optLong("end_ms",0L);if(text.isNotBlank()&&end>start)add(TimedCaption(text,start,end,item.optString("animation","FADE")))}}
+            add(VideoSegment(Uri.parse(rawUri),c.optLong("start_ms",0L),c.optLong("end_ms",-1L).takeIf{it>=0L},c.optDouble("speed",1.0).toFloat(),c.optBoolean("speed_ramp",false),c.optString("product_name"),c.optString("price"),c.optString("details"),c.optString("motion","NONE"),motion,captions,c.optLong("transition_in_ms",0L),c.optLong("transition_out_ms",0L)))
+        }
+    }
+
+    fun save(project:VideoEditProject){
+        val clips=encodeSegments(project.segments)
         val sfx=JSONArray().apply{project.sfxUris.forEach{put(it.toString())}}
         val audioTracks=JSONArray().apply{project.audioTracks.forEach{track->put(JSONObject().put("name",track.name).put("clips",JSONArray().apply{track.clips.forEach{put(it.toString())}}))}}
-        val json=JSONObject().put("clips",clips).put("sfx",sfx).put("audio_tracks",audioTracks).put("beat_bpm",project.beatBpm.toDouble()).put("aspect",project.aspectRatio)
+        val videoTracks=JSONArray().apply{project.videoTracks.forEach{track->put(JSONObject().put("name",track.name).put("segments",encodeSegments(track.segments)).put("offset_ms",track.offsetMs).put("opacity",track.opacity.toDouble()).put("scale",track.scale.toDouble()))}}
+        val json=JSONObject().put("clips",clips).put("sfx",sfx).put("audio_tracks",audioTracks).put("video_tracks",videoTracks).put("beat_bpm",project.beatBpm.toDouble()).put("aspect",project.aspectRatio)
             .put("speed",project.speed.toDouble()).put("speed_ramp",project.speedRamp)
             .put("saturation",project.saturation.toDouble()).put("lightness",project.lightness.toDouble()).put("hue",project.hue.toDouble())
             .put("title",project.title).put("caption",project.caption).put("meesho",project.meeshoMode).put("mute_source_audio",project.muteSourceAudio)
         prefs.edit().putString("project",json.toString()).apply()
     }
 
-    fun load():VideoEditProject? {
-        return runCatching{
+    fun load():VideoEditProject? = runCatching{
         val raw=prefs.getString("project",null)?:return null
         val json=JSONObject(raw)
-        val clips=json.optJSONArray("clips")?:JSONArray()
-        val segments=buildList{for(i in 0 until clips.length()){
-            val c=clips.optJSONObject(i)?:continue
-            val rawUri=c.optString("uri");if(rawUri.isBlank())continue
-            val keyframes=c.optJSONArray("motion_keyframes")?:JSONArray()
-            val motion=buildList{for(k in 0 until keyframes.length()){val frame=keyframes.optJSONObject(k)?:continue;add(MotionKeyframe(frame.optLong("time_ms",0L),frame.optDouble("scale",1.0).toFloat(),frame.optDouble("x",0.0).toFloat(),frame.optDouble("y",0.0).toFloat()))}}
-            add(VideoSegment(Uri.parse(rawUri),c.optLong("start_ms",0L),c.optLong("end_ms",-1L).takeIf{it>=0L},c.optDouble("speed",1.0).toFloat(),c.optBoolean("speed_ramp",false),c.optString("product_name"),c.optString("price"),c.optString("details"),c.optString("motion","NONE"),motion))
-        }}
+        val segments=decodeSegments(json.optJSONArray("clips")?:JSONArray())
         val sfx=json.optJSONArray("sfx")?:JSONArray()
         val sfxUris=buildList{for(i in 0 until sfx.length())sfx.optString(i).takeIf{it.isNotBlank()}?.let{add(Uri.parse(it))}}
         val audioJson=json.optJSONArray("audio_tracks")?:JSONArray()
         val audioTracks=buildList{for(i in 0 until audioJson.length()){val item=audioJson.optJSONObject(i)?:continue;val files=item.optJSONArray("clips")?:JSONArray();val clips=buildList{for(j in 0 until files.length())files.optString(j).takeIf{it.isNotBlank()}?.let{add(Uri.parse(it))}};if(clips.isNotEmpty())add(AudioTrack(item.optString("name","SFX Track ${i+1}"),clips))}}
-        VideoEditProject(segments,sfxUris,json.optString("aspect","9:16"),json.optDouble("speed",1.0).toFloat(),json.optBoolean("speed_ramp",false),json.optDouble("saturation",0.0).toFloat(),json.optDouble("lightness",0.0).toFloat(),json.optDouble("hue",0.0).toFloat(),json.optString("title"),json.optString("caption"),json.optBoolean("meesho",true),json.optBoolean("mute_source_audio",true),audioTracks,json.optDouble("beat_bpm",120.0).toFloat())
-        }.getOrNull()
-    }
+        val videoJson=json.optJSONArray("video_tracks")?:JSONArray()
+        val videoTracks=buildList{for(i in 0 until videoJson.length()){val item=videoJson.optJSONObject(i)?:continue;val trackSegments=decodeSegments(item.optJSONArray("segments")?:JSONArray());if(trackSegments.isNotEmpty())add(VideoTrack(item.optString("name","Video Track ${i+2}"),trackSegments,item.optLong("offset_ms",0L).coerceAtLeast(0L),item.optDouble("opacity",0.85).toFloat().coerceIn(0f,1f),item.optDouble("scale",0.38).toFloat().coerceIn(0.15f,1f)))}}
+        VideoEditProject(segments,sfxUris,json.optString("aspect","9:16"),json.optDouble("speed",1.0).toFloat(),json.optBoolean("speed_ramp",false),json.optDouble("saturation",0.0).toFloat(),json.optDouble("lightness",0.0).toFloat(),json.optDouble("hue",0.0).toFloat(),json.optString("title"),json.optString("caption"),json.optBoolean("meesho",true),json.optBoolean("mute_source_audio",true),audioTracks,json.optDouble("beat_bpm",120.0).toFloat(),videoTracks)
+    }.getOrNull()
 
     fun clear(){prefs.edit().remove("project").apply()}
 }

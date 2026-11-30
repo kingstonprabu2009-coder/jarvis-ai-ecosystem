@@ -50,6 +50,8 @@ import com.kingston.jarvis.brain.PromptLibraryStore
 import com.kingston.jarvis.media.EditProjectStore
 import com.kingston.jarvis.media.VideoEditProject
 import com.kingston.jarvis.media.VideoSegment
+import com.kingston.jarvis.media.VideoTrack
+import com.kingston.jarvis.media.TimedCaption
 import com.kingston.jarvis.media.VideoEditor
 import com.kingston.jarvis.media.ChatAttachmentProcessor
 import com.kingston.jarvis.media.MeeshoReelPromptBuilder
@@ -161,11 +163,12 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Speech speed", substring = true).assertIsDisplayed()
         compose.onNodeWithTag("speech-speed-slider").assertIsDisplayed()
         compose.onNodeWithText("LIVE").performClick()
-        var candidate=compose.activity.debugOrbView
-        val attachDeadline=System.currentTimeMillis()+5000L
-        while((candidate==null||!candidate.isAttachedToWindow||candidate.width<=0||candidate.height<=0)&&System.currentTimeMillis()<attachDeadline){Thread.sleep(50);candidate=compose.activity.debugOrbView}
-        val orb = requireNotNull(candidate) { "Live orb view was not created or attached" }
-        check(orb.isAttachedToWindow&&orb.width>0&&orb.height>0) { "Live orb view is not attached: ${orb.debugRenderState()}" }
+        compose.waitUntil(10_000) {
+            val live=compose.activity.debugOrbView
+            live!=null&&live.isAttachedToWindow&&live.isShown&&live.width>0&&live.height>0
+        }
+        val orb=requireNotNull(compose.activity.debugOrbView) { "Live orb view was not created" }
+        compose.runOnIdle { check(orb.isAttachedToWindow&&orb.isShown&&orb.width>0&&orb.height>0) { "Live orb view is not attached/shown: ${orb.debugRenderState()}" } }
         val frameSamples = mutableListOf<Float>()
         fun collectFrames() {
             orb.resetFrameSamples()
@@ -492,15 +495,22 @@ class JarvisUiSmokeTest {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val proofDir=requireNotNull(context.getExternalFilesDir("ci-proof"))
         val sampleVideo=File(proofDir,"jarvis-ci-video.mp4")
-        val sampleSfx=File(proofDir,"jarvis-ci-sfx.m4a")
+        val sampleSfx=File(proofDir,"jarvis-ci-sfx.wav")
         check(sampleVideo.isFile&&sampleVideo.length()>2_000L){"CI synthetic video input missing"}
         check(sampleSfx.isFile&&sampleSfx.length()>500L){"CI synthetic SFX input missing"}
         val project=VideoEditProject(
-            segments=listOf(VideoSegment(Uri.fromFile(sampleVideo),0L,1_800L,1f,true,"Sample T-shirt","₹299","Supplied sample detail")),
+            segments=listOf(VideoSegment(Uri.fromFile(sampleVideo),0L,1_800L,1f,true,"Sample T-shirt","₹299","Supplied sample detail",timedCaptions=listOf(TimedCaption("Timed caption proof",200L,1_500L,"POP")),transitionInMs=250L,transitionOutMs=250L)),
             sfxUris=listOf(Uri.fromFile(sampleSfx)),aspectRatio="9:16",speed=1f,speedRamp=true,
             saturation=8f,lightness=2f,hue=4f,title="CI export",caption=MeeshoReelPromptBuilder.REQUIRED_CAPTION,
-            meeshoMode=true,muteSourceAudio=true
+            meeshoMode=true,muteSourceAudio=true,
+            videoTracks=listOf(VideoTrack("Overlay Track 2",listOf(VideoSegment(Uri.fromFile(sampleVideo),0L,1_800L)),offsetMs=250L,opacity=0.72f,scale=0.36f))
         )
+        val projectStore=EditProjectStore(context)
+        projectStore.save(project)
+        val restoredProject=requireNotNull(projectStore.load()){"Multitrack editor autosave could not be restored"}
+        check(restoredProject.videoTracks.size==1&&restoredProject.videoTracks.first().offsetMs==250L&&restoredProject.videoTracks.first().scale==0.36f){"Video overlay track did not survive autosave"}
+        check(restoredProject.segments.first().timedCaptions.single().text=="Timed caption proof"&&restoredProject.segments.first().transitionInMs==250L){"Timed caption/transition settings did not survive autosave"}
+        projectStore.clear()
         val latch=CountDownLatch(1)
         val result=java.util.concurrent.atomic.AtomicReference<Result<com.kingston.jarvis.media.VideoExportResult>?>(null)
         val progress=java.util.concurrent.ConcurrentLinkedQueue<String>()
@@ -537,9 +547,10 @@ class JarvisUiSmokeTest {
                 if(mime.startsWith("audio/"))audioTracks++
             }
         }finally{extractor.release()}
-        check(videoTracks==1&&audioTracks>=1){"Expected video plus SFX audio tracks; got video=$videoTracks audio=$audioTracks"}
+        check(videoTracks==1&&audioTracks>=1){"Expected one composited video output plus SFX audio; got video=$videoTracks audio=$audioTracks"}
+        check(progress.any{it.contains("2 composited video tracks")}){"Export progress did not confirm two composited video tracks: ${progress.joinToString(" | ")}"}
         File(proofDir,"video-edit-export-1080p.mp4").writeBytes(output.readBytes())
-        File(proofDir,"video-edit-report.txt").writeText("output=${output.name}\nbytes=${output.length()}\nencoded_width=$width\nencoded_height=$height\nrotation=$rotation\ndisplay_width=$displayWidth\ndisplay_height=$displayHeight\nduration_ms=$duration\nvideo_tracks=$videoTracks\naudio_tracks=$audioTracks\nmedia_store_uri=${exported.mediaStoreUri}\nprogress=${progress.joinToString(" | ")}\n")
+        File(proofDir,"video-edit-report.txt").writeText("output=${output.name}\nbytes=${output.length()}\nencoded_width=$width\nencoded_height=$height\nrotation=$rotation\ndisplay_width=$displayWidth\ndisplay_height=$displayHeight\nduration_ms=$duration\nvideo_tracks=$videoTracks\naudio_tracks=$audioTracks\nsource_video_tracks=2\ntimed_captions=1\nfade_transition_ms=250\nmedia_store_uri=${exported.mediaStoreUri}\nprogress=${progress.joinToString(" | ")}\n")
         android.util.Log.i("JarvisVideoEditTest","Media3 export verified: encoded=${width}x${height}, rotation=$rotation, display=${displayWidth}x${displayHeight}, ${duration}ms, videoTracks=$videoTracks, audioTracks=$audioTracks")
     }
 

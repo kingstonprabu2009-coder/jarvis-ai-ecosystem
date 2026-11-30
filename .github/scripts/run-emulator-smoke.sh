@@ -9,10 +9,10 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
   sudo apt-get install -y -qq ffmpeg
 fi
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=320x180:rate=24" -t 2 -an -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$RUNNER_TEMP/jarvis-ci-video.mp4"
-ffmpeg -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=880:sample_rate=44100" -t 1 -c:a aac -b:a 64k "$RUNNER_TEMP/jarvis-ci-sfx.m4a"
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=880:sample_rate=44100" -t 1 -c:a pcm_s16le "$RUNNER_TEMP/jarvis-ci-sfx.wav"
 adb shell mkdir -p /sdcard/Android/data/com.kingston.jarvis/files/ci-proof
 adb push "$RUNNER_TEMP/jarvis-ci-video.mp4" /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/jarvis-ci-video.mp4
-adb push "$RUNNER_TEMP/jarvis-ci-sfx.m4a" /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/jarvis-ci-sfx.m4a
+adb push "$RUNNER_TEMP/jarvis-ci-sfx.wav" /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/jarvis-ci-sfx.wav
 adb push "$RUNNER_TEMP/jarvis-ci-auth/credentials.json" /sdcard/Android/data/com.kingston.jarvis/files/jarvis-ci-auth.json
 
 # Stream every Android log buffer during instrumentation so short-lived crash-buffer
