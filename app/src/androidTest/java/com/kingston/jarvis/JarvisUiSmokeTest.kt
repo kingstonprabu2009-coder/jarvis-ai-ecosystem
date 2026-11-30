@@ -442,7 +442,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("SEND").performClick()
         compose.waitUntil(5_000) {
             val node=compose.onNodeWithTag("chat-draft-input").fetchSemanticsNode()
-            node.config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty().isEmpty()
+            node.config[SemanticsProperties.EditableText].text.isEmpty()
         }
         compose.onNodeWithText(prompt).assertIsDisplayed()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Thinking…").fetchSemanticsNodes().isNotEmpty() || compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().any { node -> node.config[SemanticsProperties.Text].any { it.text.isNotBlank() } } }
