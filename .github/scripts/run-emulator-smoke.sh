@@ -60,7 +60,8 @@ if [ "$TEST_STATUS" -eq 0 ]; then
   test -s emulator-chat-screenshots/asr-benchmark.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/voice-samples-report.csv || TEST_STATUS=1
   test -s emulator-chat-screenshots/voice-long-reply.wav || TEST_STATUS=1
-  for language in tamil english tanglish; do
+  # test05 writes the mixed-language samples under the stable "mixed" prefix.
+  for language in tamil english mixed; do
     for index in $(seq -w 1 10); do
       test -s "emulator-chat-screenshots/voice-${language}-${index}.wav" || TEST_STATUS=1
     done
