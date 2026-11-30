@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.graphics.Bitmap
 import android.graphics.Matrix
@@ -63,6 +64,8 @@ class VideoEditor(private val context:Context){
         val exportDir=File(context.getExternalFilesDir(null)?:context.filesDir,"exports")
         if(!exportDir.exists()&&!exportDir.mkdirs()){onFinished(Result.failure(IllegalStateException("Could not create the export folder")));return}
         val output=File(exportDir,"JARVIS-REEL-1080P-${System.currentTimeMillis()}.mp4")
+        val exportStartedAtMs=SystemClock.elapsedRealtime()
+        val audioTracks=AudioTrackPlanner.effectiveTracks(project)
         val overlays=mutableListOf<Pair<BitmapOverlay,Bitmap>>()
         try{
             val width=if(project.aspectRatio=="16:9")1920 else 1080
@@ -75,14 +78,16 @@ class VideoEditor(private val context:Context){
                 }.build()
                 val effects=mutableListOf<Effect>()
                 effects+=Presentation.createForWidthAndHeight(width,height,Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
-                if(segment.motionPreset!="NONE") {
+                if(segment.motionKeyframes.isNotEmpty()) {
+                    effects+=MatrixTransformation { presentationTimeUs ->
+                        val frame=MotionKeyframePlanner.frame(segment.motionKeyframes,presentationTimeUs)
+                        Matrix().apply { setScale(frame.scale,frame.scale,0.5f,0.5f);postTranslate(frame.translateX,frame.translateY) }
+                    }
+                } else if(segment.motionPreset!="NONE") {
                     val motionDurationMs=(segment.endMs?.minus(segment.startMs)?:5_000L).coerceAtLeast(1_000L)
                     effects+=MatrixTransformation { presentationTimeUs ->
                         val frame=ClipMotionPlanner.frame(segment.motionPreset,presentationTimeUs,motionDurationMs)
-                        Matrix().apply {
-                            setScale(frame.scale,frame.scale,0.5f,0.5f)
-                            postTranslate(frame.translateX,frame.translateY)
-                        }
+                        Matrix().apply { setScale(frame.scale,frame.scale,0.5f,0.5f);postTranslate(frame.translateX,frame.translateY) }
                     }
                 }
                 if(project.hue!=0f||project.saturation!=0f||project.lightness!=0f){
@@ -113,21 +118,22 @@ class VideoEditor(private val context:Context){
             }
             val videoSequence=EditedMediaItemSequence.Builder().addItems(videoItems).build()
             val sequences=mutableListOf(videoSequence)
-            if(project.sfxUris.isNotEmpty()){
-                val sfxItems=project.sfxUris.map{uri->EditedMediaItem.Builder(MediaItem.fromUri(uri)).setRemoveVideo(true).build()}
-                sequences+=EditedMediaItemSequence.Builder().addItems(sfxItems).build()
+            audioTracks.forEachIndexed{trackIndex,track->
+                val sfxItems=track.clips.map{uri->EditedMediaItem.Builder(MediaItem.fromUri(uri)).setRemoveVideo(true).build()}
+                if(sfxItems.isNotEmpty())sequences+=EditedMediaItemSequence.Builder().addItems(sfxItems).build()
             }
             val composition=Composition.Builder(sequences).build()
             val transformer=Transformer.Builder(context).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC).addListener(object:Transformer.Listener{
                 override fun onCompleted(composition:Composition,exportResult:ExportResult){
                     releaseOverlays(overlays)
                     val published=publishToMediaStore(output)
-                    onProgress(if(published!=null)"1080p export saved to Movies/JARVIS · ${output.length()} bytes" else "1080p export saved in app exports · ${output.length()} bytes")
+                    val renderMs=SystemClock.elapsedRealtime()-exportStartedAtMs
+                    onProgress(if(published!=null)"1080p export saved to Movies/JARVIS · ${output.length()} bytes · render ${renderMs} ms" else "1080p export saved in app exports · ${output.length()} bytes · render ${renderMs} ms")
                     onFinished(Result.success(VideoExportResult(output,published)))
                 }
-                override fun onError(composition:Composition,exportResult:ExportResult,exportException:ExportException){releaseOverlays(overlays);onProgress("Export failed: ${exportException.errorCodeName}");onFinished(Result.failure(exportException))}
+                override fun onError(composition:Composition,exportResult:ExportResult,exportException:ExportException){releaseOverlays(overlays);val renderMs=SystemClock.elapsedRealtime()-exportStartedAtMs;onProgress("Export failed: ${exportException.errorCodeName} · elapsed ${renderMs} ms");onFinished(Result.failure(exportException))}
             }).build()
-            onProgress("Rendering ${project.segments.size} video clips · ${project.sfxUris.size} SFX clips · $width×$height · H.264/AAC · MediaCodec…")
+            onProgress("Rendering ${project.segments.size} video clips · ${audioTracks.size} parallel SFX tracks · $width×$height · H.264/AAC · MediaCodec…")
             transformer.start(composition,output.absolutePath)
         }catch(e:Exception){releaseOverlays(overlays);onFinished(Result.failure(e))}
     }

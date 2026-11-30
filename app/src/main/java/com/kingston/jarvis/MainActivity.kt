@@ -1,6 +1,7 @@
 package com.kingston.jarvis
 
 import android.net.Uri
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -46,6 +47,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.PlayerView
 import com.kingston.jarvis.brain.CloudBrainClient
 import com.kingston.jarvis.brain.KnowledgeItem
 import com.kingston.jarvis.brain.KnowledgeSource
@@ -56,6 +60,11 @@ import com.kingston.jarvis.brain.PromptLibraryStore
 import com.kingston.jarvis.control.DeviceActionExecutor
 import com.kingston.jarvis.brain.LocalModelManager
 import com.kingston.jarvis.media.VideoEditor
+import com.kingston.jarvis.media.VideoExportResult
+import com.kingston.jarvis.media.AudioTrack
+import com.kingston.jarvis.media.AudioTrackPlanner
+import com.kingston.jarvis.media.MotionKeyframe
+import com.kingston.jarvis.media.BeatCutPlanner
 import com.kingston.jarvis.media.ClipMotionPlanner
 import com.kingston.jarvis.media.ChatAttachmentProcessor
 import com.kingston.jarvis.media.VideoSegment
@@ -148,10 +157,10 @@ class MainActivity:ComponentActivity(){
         selectedSfxUris=uris
         renderStatus=if(uris.isEmpty())"No SFX selected" else "${uris.size} SFX audio clip(s) selected"
     }
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},selectedVideoUris=selectedVideoUris,selectedSfxUris=selectedSfxUris,onExportProject={project->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes"}else "Render error: ${result.exceptionOrNull()?.message}"}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it},onTtsCreated={debugPiperTts=it})}}
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},selectedVideoUris=selectedVideoUris,selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it},onTtsCreated={debugPiperTts=it})}}
 }
 
-@Composable private fun JarvisApp(onPickVideo:()->Unit,onPickSfx:()->Unit,selectedVideoUris:List<Uri>,selectedSfxUris:List<Uri>,onExportProject:(VideoEditProject)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit,onTtsCreated:(PiperRasaTamilTts)->Unit){
+@Composable private fun JarvisApp(onPickVideo:()->Unit,onPickSfx:()->Unit,selectedVideoUris:List<Uri>,selectedSfxUris:List<Uri>,onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit,onTtsCreated:(PiperRasaTamilTts)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
     val voicePrefs=remember{context.getSharedPreferences("jarvis_voice_prefs_v1",android.content.Context.MODE_PRIVATE)}
@@ -216,6 +225,7 @@ class MainActivity:ComponentActivity(){
 
     val editProjectStore=remember{EditProjectStore(context)}
     var editProject by remember{mutableStateOf(editProjectStore.load()?:VideoEditProject())}
+    var lastExportUri by remember{mutableStateOf<Uri?>(null)}
     val editUndoStack=remember{mutableStateListOf<VideoEditProject>()}
     var meeshoPrompt by remember{mutableStateOf("")}
     fun updateEditProject(next:VideoEditProject){
@@ -228,7 +238,14 @@ class MainActivity:ComponentActivity(){
             updateEditProject(editProject.copy(segments=selectedVideoUris.map{uri->previous[uri]?:VideoSegment(uri)}))
         }
     }
-    LaunchedEffect(selectedSfxUris){if(selectedSfxUris.isNotEmpty())updateEditProject(editProject.copy(sfxUris=selectedSfxUris))}
+    LaunchedEffect(selectedSfxUris){
+        if(selectedSfxUris.isNotEmpty()){
+            val existing=AudioTrackPlanner.effectiveTracks(editProject)
+            val nextTrack=AudioTrack("SFX Track ${existing.size+1}",selectedSfxUris)
+            val tracks=existing+nextTrack
+            updateEditProject(editProject.copy(sfxUris=tracks.flatMap{it.clips}.distinct(),audioTracks=tracks))
+        }
+    }
     var liveTranscript by remember{mutableStateOf(loadLiveHistory(context))}
     val permissionPrefs=remember{context.getSharedPreferences("jarvis_permission_prompts",android.content.Context.MODE_PRIVATE)}
     var micPermissionGranted by remember{mutableStateOf(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)}
@@ -925,12 +942,22 @@ class MainActivity:ComponentActivity(){
                     }
                     "EDIT"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Text("VIDEO WORKBENCH · 1080P",color=cyan,fontSize=18.sp)
-                        Text("Media3 Transformer · H.264/AAC · local autosave + undo",color=muted,fontSize=10.sp)
+                        Text("Media3 GPU decode preview · hardware export · local autosave + undo",color=muted,fontSize=10.sp)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             Button(onClick=onPickVideo,modifier=Modifier.weight(1f)){Text("SELECT CLIPS")}
                             OutlinedButton(onClick=onPickSfx,modifier=Modifier.weight(1f)){Text("ADD SFX TRACK")}
                         }
-                        Text("${editProject.segments.size} video clip(s) · ${editProject.sfxUris.size} SFX clip(s) · original video audio ${if(editProject.muteSourceAudio)"muted" else "kept"}",color=Color.White,fontSize=11.sp)
+                        Text("${editProject.segments.size} video clip(s) · ${AudioTrackPlanner.effectiveTracks(editProject).size} parallel SFX audio track(s) · source audio ${if(editProject.muteSourceAudio||editProject.meeshoMode)"muted" else "kept"}",color=Color.White,fontSize=11.sp)
+                        editProject.segments.firstOrNull()?.let{segment->
+                            Text("GPU-DECODE PREVIEW · first selected clip",color=cyan,fontSize=9.sp)
+                            HardwareVideoPreview(segment.uri,editProject.meeshoMode||editProject.muteSourceAudio)
+                        }
+                        AudioTrackPlanner.effectiveTracks(editProject).forEachIndexed{trackIndex,track->
+                            Row(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(8.dp),verticalAlignment=Alignment.CenterVertically){
+                                Text("${track.name} · ${track.clips.size} clip(s) · parallel from start",color=Color.White,fontSize=10.sp,modifier=Modifier.weight(1f))
+                                TextButton(onClick={val remaining=AudioTrackPlanner.effectiveTracks(editProject).filterIndexed{index,_->index!=trackIndex};updateEditProject(editProject.copy(audioTracks=remaining,sfxUris=remaining.flatMap{it.clips}))}){Text("REMOVE",color=cyan,fontSize=9.sp)}
+                            }
+                        }
                         editProject.segments.forEachIndexed{index,segment->
                             Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                                 Text("VIDEO CLIP ${index+1} · ${segment.uri.lastPathSegment?.takeLast(32)?:"Selected clip"}",color=cyan,fontSize=10.sp)
@@ -942,12 +969,33 @@ class MainActivity:ComponentActivity(){
                                 OutlinedTextField(value=segment.priceBadge,onValueChange={value->val updated=editProject.segments.toMutableList();updated[index]=segment.copy(priceBadge=value);updateEditProject(editProject.copy(segments=updated))},modifier=Modifier.fillMaxWidth(),label={Text("Individual price badge")},singleLine=true)
                                 OutlinedTextField(value=segment.suppliedDetails,onValueChange={value->val updated=editProject.segments.toMutableList();updated[index]=segment.copy(suppliedDetails=value);updateEditProject(editProject.copy(segments=updated))},modifier=Modifier.fillMaxWidth(),label={Text("Supplied product details · no invented claims")},singleLine=true)
                                 TextButton(onClick={val current=ClipMotionPlanner.presets.indexOf(segment.motionPreset).coerceAtLeast(0);val next=ClipMotionPlanner.presets[(current+1)%ClipMotionPlanner.presets.size];val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionPreset=next);updateEditProject(editProject.copy(segments=updated))}){Text("CAMERA MOTION · ${segment.motionPreset}  ↻",color=cyan,fontSize=10.sp)}
+                                TextButton(onClick={
+                                    val frames=if(segment.motionKeyframes.isEmpty())listOf(MotionKeyframe(0L,1f),MotionKeyframe(1000L,1.12f)) else segment.motionKeyframes+MotionKeyframe((segment.motionKeyframes.last().timeMs+1000L),segment.motionKeyframes.last().scale,segment.motionKeyframes.last().translateX,segment.motionKeyframes.last().translateY)
+                                    val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionKeyframes=frames);updateEditProject(editProject.copy(segments=updated))
+                                }){Text("ADD TRANSFORM KEYFRAME · ${segment.motionKeyframes.size}",color=cyan,fontSize=10.sp)}
+                                segment.motionKeyframes.forEachIndexed{keyIndex,keyframe->
+                                    Row(horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically){
+                                        OutlinedTextField(value=keyframe.timeMs.toString(),onValueChange={v->v.toLongOrNull()?.let{time->val frames=segment.motionKeyframes.toMutableList();frames[keyIndex]=keyframe.copy(timeMs=time.coerceAtLeast(0L));val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionKeyframes=frames);updateEditProject(editProject.copy(segments=updated))}},modifier=Modifier.weight(1f),label={Text("KF ms")},singleLine=true)
+                                        OutlinedTextField(value="%.2f".format(keyframe.scale),onValueChange={v->v.toFloatOrNull()?.let{scale->val frames=segment.motionKeyframes.toMutableList();frames[keyIndex]=keyframe.copy(scale=scale.coerceIn(0.5f,2f));val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionKeyframes=frames);updateEditProject(editProject.copy(segments=updated))}},modifier=Modifier.weight(1f),label={Text("Scale")},singleLine=true)
+                                        TextButton(onClick={val frames=segment.motionKeyframes.toMutableList().apply{removeAt(keyIndex)};val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionKeyframes=frames);updateEditProject(editProject.copy(segments=updated))}){Text("×",color=cyan)}
+                                    }
+                                    Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                                        OutlinedTextField(value="%.2f".format(keyframe.translateX),onValueChange={v->v.toFloatOrNull()?.let{x->val frames=segment.motionKeyframes.toMutableList();frames[keyIndex]=keyframe.copy(translateX=x.coerceIn(-0.5f,0.5f));val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionKeyframes=frames);updateEditProject(editProject.copy(segments=updated))}},modifier=Modifier.weight(1f),label={Text("X offset")},singleLine=true)
+                                        OutlinedTextField(value="%.2f".format(keyframe.translateY),onValueChange={v->v.toFloatOrNull()?.let{y->val frames=segment.motionKeyframes.toMutableList();frames[keyIndex]=keyframe.copy(translateY=y.coerceIn(-0.5f,0.5f));val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionKeyframes=frames);updateEditProject(editProject.copy(segments=updated))}},modifier=Modifier.weight(1f),label={Text("Y offset")},singleLine=true)
+                                    }
+                                }
                             }
                         }
                         SettingChoice("Export aspect ratio",editProject.aspectRatio){updateEditProject(editProject.copy(aspectRatio=if(editProject.aspectRatio=="9:16")"16:9" else "9:16"))}
                         Text("Speed · ${"%.2f".format(editProject.speed)}×",color=Color.White,fontSize=11.sp)
                         Slider(value=editProject.speed,valueRange=0.5f..2f,onValueChange={updateEditProject(editProject.copy(speed=it))})
                         SettingToggle("Speed ramp keyframes","Built-in 1× → fast → slow → base-speed ramp per clip.",editProject.speedRamp){updateEditProject(editProject.copy(speedRamp=it))}
+                        Text("Manual beat grid · ${editProject.beatBpm.toInt()} BPM · no automatic audio beat detection",color=Color.White,fontSize=10.sp)
+                        Slider(value=editProject.beatBpm.coerceIn(40f,240f),onValueChange={updateEditProject(editProject.copy(beatBpm=it))},valueRange=40f..240f)
+                        OutlinedButton(onClick={
+                            val updated=editProject.segments.map{segment->val start=BeatCutPlanner.snapToBeat(segment.startMs,editProject.beatBpm);val end=segment.endMs?.let{BeatCutPlanner.snapToBeat(it,editProject.beatBpm)}?.takeIf{it>start};segment.copy(startMs=start,endMs=end)}
+                            updateEditProject(editProject.copy(segments=updated));taskStatus="Trim points snapped to ${editProject.beatBpm.toInt()} BPM grid"
+                        },modifier=Modifier.fillMaxWidth()){Text("SNAP TRIM CUTS TO BEATS")}
                         Text("Color grade · hue ${editProject.hue.toInt()} · saturation ${editProject.saturation.toInt()} · lightness ${editProject.lightness.toInt()}",color=Color.White,fontSize=11.sp)
                         Slider(value=editProject.hue,valueRange=-180f..180f,onValueChange={updateEditProject(editProject.copy(hue=it))})
                         Slider(value=editProject.saturation,valueRange=-100f..100f,onValueChange={updateEditProject(editProject.copy(saturation=it))})
@@ -971,10 +1019,14 @@ class MainActivity:ComponentActivity(){
                             OutlinedButton(onClick={val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS Meesho reel prompt",meeshoPrompt));taskStatus="Meesho prompt copied"},modifier=Modifier.fillMaxWidth()){Text("COPY PROMPT")}
                         }
                         if(editProject.meeshoMode&&editProject.segments.any{it.productName.isBlank()||it.priceBadge.isBlank()})Text("Enter a supplied product name and price for every clip before exporting a Meesho reel.",color=cyan,fontSize=10.sp)
-                        Button(onClick={onExportProject(editProject)},modifier=Modifier.fillMaxWidth(),enabled=editProject.segments.isNotEmpty()&&(!editProject.meeshoMode||editProject.segments.all{it.productName.isNotBlank()&&it.priceBadge.isNotBlank()}) ){Text("EXPORT 1080P REEL")}
+                        Button(onClick={onExportProject(editProject){result->lastExportUri=if(result.isSuccess)result.getOrNull()?.mediaStoreUri else null}},modifier=Modifier.fillMaxWidth(),enabled=editProject.segments.isNotEmpty()&&(!editProject.meeshoMode||editProject.segments.all{it.productName.isNotBlank()&&it.priceBadge.isNotBlank()}) ){Text("EXPORT 1080P REEL")}
+                        if(lastExportUri!=null)OutlinedButton(onClick={
+                            val share=Intent(Intent.ACTION_SEND).apply{type="video/mp4";putExtra(Intent.EXTRA_STREAM,lastExportUri);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)}
+                            context.startActivity(Intent.createChooser(share,"Share JARVIS video"))
+                        },modifier=Modifier.fillMaxWidth()){Text("SHARE EXPORTED VIDEO · MANUAL TAP")}
                         Text("Render: $renderStatus",color=Color.White,fontSize=10.sp)
-                        Text("Implemented: sequential video timeline + separate SFX audio sequence, trim start/end (ms), speed-ramp keyframes, 9:16/16:9 1080p, HSL color grade, static title/caption/product/price overlays, local autosave and undo.",color=muted,fontSize=10.sp)
-                        Text("Not implemented yet: beat-sync cuts, transitions, masks/chroma key, background removal, tracking, stabilization, audio noise cleanup, animated text/keyframe editor, voice corrections, live preview, multi-video compositing, Google Flow or CapCut control.",color=muted,fontSize=10.sp)
+                        Text("Implemented: sequential single video track; multiple parallel SFX audio tracks; GPU-decoded first-clip preview; trim controls and manual BPM-grid snapping; speed and transform keyframes; HSL grade; product/price/title/caption overlays; autosave, undo and measured 1080p export time. Share opens only when you tap it.",color=muted,fontSize=10.sp)
+                        Text("Not implemented yet: video-track compositing, automatic beat detection, transitions, masks/chroma key, background removal, tracking, stabilization, noise cleanup, animated text, timed captions, voice corrections and Google Flow/CapCut control. Screen recording is not included in the FPS sample recorder.",color=muted,fontSize=10.sp)
                         Text("POCO M3: 1080p output and a 30fps maximum are configured; Android selects an available encoder. Multi-effect rendering and 4K source files may be slow or memory-limited. Real-device export speed, heat and quality are NEEDS-USER-TEST.",color=cyan,fontSize=10.sp)
                     }
                     "MEMORY"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -1234,4 +1286,15 @@ class MainActivity:ComponentActivity(){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){Image(painterResource(R.drawable.kingston_logo),contentDescription="Kingston creator logo",modifier=Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Made by Kingston",color=muted,fontSize=10.sp)}
         }
     }
+}
+
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun HardwareVideoPreview(uri:Uri,muted:Boolean){
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val player=remember(uri){ExoPlayer.Builder(context).build().apply{setMediaItem(androidx.media3.common.MediaItem.fromUri(uri));playWhenReady=false;prepare()}}
+    SideEffect{player.volume=if(muted)0f else 1f}
+    DisposableEffect(player){onDispose{player.release()}}
+    AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true}},update={it.player=player},modifier=Modifier.fillMaxWidth().height(190.dp))
 }

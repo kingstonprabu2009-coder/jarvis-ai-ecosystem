@@ -42,6 +42,30 @@ class VideoEditProjectTest {
         assertEquals(1f,ClipMotionPlanner.frame("UNKNOWN",2_000_000L,4_000L).scale,0.001f)
     }
 
+    @Test fun explicitMotionKeyframesInterpolateAndStayBounded() {
+        val frames=listOf(MotionKeyframe(0,1f,0f,0f),MotionKeyframe(1000,1.5f,0.2f,-0.1f))
+        val middle=MotionKeyframePlanner.frame(frames,500_000L)
+        assertEquals(1.25f,middle.scale,0.001f)
+        assertEquals(0.1f,middle.translateX,0.001f)
+        assertEquals(-0.05f,middle.translateY,0.001f)
+        val bounded=MotionKeyframePlanner.frame(listOf(MotionKeyframe(0,9f,4f,-4f)),0)
+        assertEquals(2f,bounded.scale,0.001f)
+        assertEquals(0.5f,bounded.translateX,0.001f)
+        assertEquals(-0.5f,bounded.translateY,0.001f)
+    }
+
+    @Test fun manualBeatGridSnapsTrimPointsToNearestBeat() {
+        assertEquals(500L,BeatCutPlanner.snapToBeat(620L,120f))
+        assertEquals(1000L,BeatCutPlanner.snapToBeat(880L,120f))
+        assertEquals(0L,BeatCutPlanner.snapToBeat(-50L,120f))
+    }
+
+    @Test fun multipleSfxTracksRemainSeparateParallelTracks() {
+        val project=VideoEditProject(sfxUris=listOf(android.net.Uri.parse("content://one")),audioTracks=listOf(AudioTrack("SFX 1",listOf(android.net.Uri.parse("content://one"))),AudioTrack("SFX 2",listOf(android.net.Uri.parse("content://two")))))
+        assertEquals(2,AudioTrackPlanner.effectiveTracks(project).size)
+        assertEquals(1,AudioTrackPlanner.effectiveTracks(VideoEditProject(sfxUris=project.sfxUris)).size)
+    }
+
     @Test fun promptRequiresProductDetails() {
         assertTrue(runCatching{MeeshoReelPromptBuilder.build(emptyList())}.isFailure)
         assertTrue(runCatching{MeeshoReelPromptBuilder.build(listOf(MeeshoProduct("Shirt","")))}.isFailure)

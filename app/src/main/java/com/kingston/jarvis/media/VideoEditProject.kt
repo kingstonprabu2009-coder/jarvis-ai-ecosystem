@@ -11,7 +11,8 @@ data class VideoSegment(
     val productName:String="",
     val priceBadge:String="",
     val suppliedDetails:String="",
-    val motionPreset:String="NONE"
+    val motionPreset:String="NONE",
+    val motionKeyframes:List<MotionKeyframe> = emptyList()
 )
 
 data class VideoEditProject(
@@ -26,8 +27,13 @@ data class VideoEditProject(
     val title:String = "",
     val caption:String = "",
     val meeshoMode:Boolean = true,
-    val muteSourceAudio:Boolean = true
+    val muteSourceAudio:Boolean = true,
+    val audioTracks:List<AudioTrack> = emptyList(),
+    val beatBpm:Float = 120f
 )
+
+data class AudioTrack(val name:String,val clips:List<Uri>)
+data class MotionKeyframe(val timeMs:Long,val scale:Float,val translateX:Float=0f,val translateY:Float=0f)
 
 data class MeeshoProduct(val name:String,val price:String,val suppliedDetails:String="")
 
@@ -39,10 +45,11 @@ object MeeshoReelPromptBuilder {
         require(products.isNotEmpty()&&products.all{it.name.isNotBlank()&&it.price.isNotBlank()}) { "Add a supplied product name and price for every scene." }
         return buildString {
             appendLine("VIDEO CONFIGURATION")
-            appendLine("Format: vertical 9:16 · 1080×1920 · 30 fps")
+            appendLine("Framing: portrait composition; keep the product centered and fully visible.")
             appendLine("Audience: Tamil Nadu · natural Thunglish wording for on-screen dialogue; text only, not spoken")
             appendLine("Audio: NO music and NO voiceover. Use original sound effects (SFX) only.")
             appendLine("Editing: fast clean cuts, product close-ups, clear individual price badge for every product.")
+            appendLine("Graphics: medium-size product labels, price badges and captions; keep them readable and do not cover the garment.")
             appendLine("Accuracy: use only product names, prices and details supplied below. Do not invent fabric, quality, discount, delivery, ratings or benefits.")
             appendLine("Use the category label T-SHIRTS consistently; do not use alternate category wording.")
             products.forEachIndexed { index,product ->
@@ -83,4 +90,35 @@ object ClipMotionPlanner {
             else -> ClipMotionFrame(1f,0f,0f)
         }
     }
+}
+
+
+/** Linear interpolation between explicit transform keyframes for one clip. */
+object MotionKeyframePlanner {
+    fun frame(keyframes:List<MotionKeyframe>,timeUs:Long):ClipMotionFrame {
+        val points=keyframes.sortedBy{it.timeMs}.distinctBy{it.timeMs}.ifEmpty{return ClipMotionFrame(1f,0f,0f)}
+        val timeMs=timeUs.coerceAtLeast(0L)/1000L
+        val before=points.lastOrNull{it.timeMs<=timeMs}?:points.first()
+        val after=points.firstOrNull{it.timeMs>timeMs}?:before
+        if(before===after||after.timeMs<=before.timeMs)return ClipMotionFrame(before.scale.coerceIn(0.5f,2f),before.translateX.coerceIn(-0.5f,0.5f),before.translateY.coerceIn(-0.5f,0.5f))
+        val t=((timeMs-before.timeMs).toFloat()/(after.timeMs-before.timeMs).toFloat()).coerceIn(0f,1f)
+        fun mix(a:Float,b:Float)=a+(b-a)*t
+        return ClipMotionFrame(mix(before.scale,after.scale).coerceIn(0.5f,2f),mix(before.translateX,after.translateX).coerceIn(-0.5f,0.5f),mix(before.translateY,after.translateY).coerceIn(-0.5f,0.5f))
+    }
+}
+
+/** Manual BPM grid; this snaps trim points, it does not claim automatic beat detection. */
+object BeatCutPlanner {
+    fun snapToBeat(timeMs:Long,bpm:Float):Long {
+        val safeBpm=bpm.coerceIn(40f,240f)
+        val beatMs=60_000.0/safeBpm.toDouble()
+        return (kotlin.math.round(timeMs.coerceAtLeast(0L)/beatMs)*beatMs).toLong().coerceAtLeast(0L)
+    }
+}
+
+object AudioTrackPlanner {
+    fun effectiveTracks(project:VideoEditProject):List<AudioTrack> =
+        project.audioTracks.filter{it.clips.isNotEmpty()}.ifEmpty {
+            if(project.sfxUris.isNotEmpty())listOf(AudioTrack("SFX Track 1",project.sfxUris)) else emptyList()
+        }
 }
