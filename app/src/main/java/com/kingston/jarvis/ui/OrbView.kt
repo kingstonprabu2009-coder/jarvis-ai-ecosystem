@@ -80,7 +80,9 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
                         while(angleDelta>Math.PI.toFloat())angleDelta-=2f*Math.PI.toFloat()
                         while(angleDelta< -Math.PI.toFloat())angleDelta+=2f*Math.PI.toFloat()
                         renderer.dragX+=angleDelta*0.75f
-                        val spreadDelta=(span-lastSpan)/width.toFloat().coerceAtLeast(1f)*1.5f
+                        // Relative pinch distance gives predictable 1→2→4→8 cluster steps
+                        // across different screen densities and orb sizes.
+                        val spreadDelta=(span/lastSpan-1f)*0.5f
                         renderer.spread=(renderer.spread+spreadDelta).coerceIn(0f,1f)
                         renderer.split=renderer.spread
                     }
@@ -128,6 +130,9 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
         return atan2(event.getY(1)-event.getY(0),event.getX(1)-event.getX(0))
     }
     fun debugGestureState():FloatArray=renderer.gestureState()
+    fun debugClusterCount():Int=renderer.clusterCount()
+    fun debugFrameSamples():FloatArray=renderer.frameSamplesSnapshot()
+    fun resetFrameSamples()=renderer.resetFrameSamples()
     fun resetGestures(){renderer.zoom=1f;renderer.split=0f;renderer.spread=0f;renderer.gather=0f;renderer.burst=0f;renderer.dragX=0f;renderer.dragY=0f}
 }
 
@@ -166,13 +171,23 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     private lateinit var wireframe: FloatBuffer
     private var wireVertices=0
     private var sphereVertices=0
+    private val uniformLocations=HashMap<Int,Map<String,Int>>()
+    private val attributeLocations=HashMap<Int,Map<String,Int>>()
+    private val frameSampleLock=Any()
+    private val frameIntervalSamples=FloatArray(512)
+    private var frameSampleCount=0
+    private var frameSampleIndex=0
+    private val ringRadii=floatArrayOf(1.05f,1.2f,1.35f,1.5f,1.65f)
+    private val ringTilts=floatArrayOf(.18f,.66f,1.14f,1.72f,2.2f)
+    private val ringSpeeds=floatArrayOf(.5f,-.38f,.28f,-.22f,.16f)
     private val maxParticles=5600
-    private var activeParticles=maxParticles
-    private var adaptiveParticleCap=maxParticles
+    // Start at balanced quality; sustained fast devices ramp toward the full 5,600 particles.
+    private var activeParticles=3200
+    private var adaptiveParticleCap=3200
     private var lowFpsWindows=0
     private var highFpsWindows=0
     private var angle=0f
-    private var lastFrameNs=0L
+    @Volatile private var lastFrameNs=0L
     private var fpsFrames=0
     private var fpsStartNs=0L
     private val vertexParticles = """
@@ -340,6 +355,20 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     private val fragmentLine = """precision mediump float;uniform vec4 uColor;void main(){gl_FragColor=vec4(uColor.rgb,0.42);}"""
 
     fun gestureState()=floatArrayOf(zoom,split,spread,gather,burst,dragX,dragY)
+    fun clusterCount()=when{split<0.22f->1;split<0.48f->2;split<0.76f->4;else->8}
+    fun resetFrameSamples(){synchronized(frameSampleLock){frameSampleCount=0;frameSampleIndex=0};lastFrameNs=System.nanoTime()}
+    fun frameSamplesSnapshot():FloatArray=synchronized(frameSampleLock){
+        val size=frameSampleCount.coerceAtMost(frameIntervalSamples.size)
+        val start=if(frameSampleCount<frameIntervalSamples.size)0 else frameSampleIndex
+        FloatArray(size){index->frameIntervalSamples[(start+index)%frameIntervalSamples.size]}
+    }
+    private fun cacheLocations(program:Int,uniforms:List<String>,attributes:List<String>){
+        if(program==0)return
+        uniformLocations[program]=uniforms.associateWith{name->GLES20.glGetUniformLocation(program,name)}
+        attributeLocations[program]=attributes.associateWith{name->GLES20.glGetAttribLocation(program,name)}
+    }
+    private fun uniform(program:Int,name:String)=uniformLocations[program]?.get(name)?:-1
+    private fun attribute(program:Int,name:String)=attributeLocations[program]?.get(name)?:-1
     fun setTilt(x:Float,y:Float){targetTiltX=(y/9.8f).coerceIn(-0.18f,0.18f);targetTiltY=(x/9.8f).coerceIn(-0.18f,0.18f)}
     override fun onSurfaceCreated(gl:GL10?,config:EGLConfig?){
         GLES20.glClearColor(0f,0f,0f,0f)
@@ -348,10 +377,16 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         ringProgram=make("rings",vertexRing,fragmentRing,"aPos")
         sphereProgram=make("sphere",vertexSphere,fragmentSphere,"aPos")
         lineProgram=make("lines",vertexLine,fragmentLine,"aPos")
+        uniformLocations.clear();attributeLocations.clear()
+        cacheLocations(particleProgram,listOf("uTime","uShape","uPulse","uZoom","uSplit","uSpread","uGather","uBurst","uSize","uDragX","uDragY","uTiltX","uTiltY","uAmp","uColor"),listOf("aPos","aPhase"))
+        cacheLocations(ringProgram,listOf("uColor","uSplit","uZoom","uTime","uDragX","uDragY","uTiltX","uTiltY","uRadius","uSpeed","uPerspective","uAlpha"),listOf("aPos"))
+        cacheLocations(sphereProgram,listOf("uTime","uShape","uPulse","uAmp","uDragX","uDragY","uTiltX","uTiltY","uZoom","uSplit","uColor"),listOf("aPos"))
+        cacheLocations(lineProgram,listOf("uTime","uShape","uDragX","uDragY","uZoom","uColor"),listOf("aPos"))
         useFallbackOrb = listOf(particleProgram,ringProgram,sphereProgram,lineProgram).any { it == 0 }
         if (useFallbackOrb) {
             android.util.Log.e("JarvisOrb", "Orb shader pipeline failed validation; switching to safe fallback orb")
             fallbackProgram=makeFallbackProgram()
+            cacheLocations(fallbackProgram,emptyList(),listOf("aPosition"))
         }
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE)
@@ -415,6 +450,11 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         val now=System.nanoTime()
         if(lastFrameNs!=0L){
             val ms=(now-lastFrameNs)/1_000_000f
+            synchronized(frameSampleLock){
+                frameIntervalSamples[frameSampleIndex]=ms
+                frameSampleIndex=(frameSampleIndex+1)%frameIntervalSamples.size
+                frameSampleCount++
+            }
             fpsFrames++
             if(now-fpsStartNs>1_000_000_000L){
                 val fps=fpsFrames*1_000_000_000f/(now-fpsStartNs).coerceAtLeast(1L)
@@ -466,80 +506,77 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         }
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE)
         GLES20.glUseProgram(sphereProgram)
-        val sa=GLES20.glGetAttribLocation(sphereProgram,"aPos")
+        val sa=attribute(sphereProgram,"aPos")
         GLES20.glEnableVertexAttribArray(sa);GLES20.glVertexAttribPointer(sa,3,GLES20.GL_FLOAT,false,0,sphere)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uTime"),angle)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uShape"),shape)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uPulse"),pulse)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uAmp"),amp)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uDragX"),dragX)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uDragY"),dragY)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uTiltX"),tiltX)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uTiltY"),tiltY)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uZoom"),zoom)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(sphereProgram,"uSplit"),split)
-        GLES20.glUniform4fv(GLES20.glGetUniformLocation(sphereProgram,"uColor"),1,color,0)
+        GLES20.glUniform1f(uniform(sphereProgram,"uTime"),angle)
+        GLES20.glUniform1f(uniform(sphereProgram,"uShape"),shape)
+        GLES20.glUniform1f(uniform(sphereProgram,"uPulse"),pulse)
+        GLES20.glUniform1f(uniform(sphereProgram,"uAmp"),amp)
+        GLES20.glUniform1f(uniform(sphereProgram,"uDragX"),dragX)
+        GLES20.glUniform1f(uniform(sphereProgram,"uDragY"),dragY)
+        GLES20.glUniform1f(uniform(sphereProgram,"uTiltX"),tiltX)
+        GLES20.glUniform1f(uniform(sphereProgram,"uTiltY"),tiltY)
+        GLES20.glUniform1f(uniform(sphereProgram,"uZoom"),zoom)
+        GLES20.glUniform1f(uniform(sphereProgram,"uSplit"),split)
+        GLES20.glUniform4fv(uniform(sphereProgram,"uColor"),1,color,0)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,sphereVertices);GLES20.glDisableVertexAttribArray(sa)
         GLES20.glUseProgram(lineProgram)
-        val la=GLES20.glGetAttribLocation(lineProgram,"aPos")
+        val la=attribute(lineProgram,"aPos")
         GLES20.glEnableVertexAttribArray(la)
         GLES20.glVertexAttribPointer(la,3,GLES20.GL_FLOAT,false,0,wireframe)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(lineProgram,"uTime"),angle)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(lineProgram,"uShape"),shape)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(lineProgram,"uDragX"),dragX+tiltY)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(lineProgram,"uDragY"),dragY+tiltX)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(lineProgram,"uZoom"),zoom)
-        GLES20.glUniform4fv(GLES20.glGetUniformLocation(lineProgram,"uColor"),1,color,0)
+        GLES20.glUniform1f(uniform(lineProgram,"uTime"),angle)
+        GLES20.glUniform1f(uniform(lineProgram,"uShape"),shape)
+        GLES20.glUniform1f(uniform(lineProgram,"uDragX"),dragX+tiltY)
+        GLES20.glUniform1f(uniform(lineProgram,"uDragY"),dragY+tiltX)
+        GLES20.glUniform1f(uniform(lineProgram,"uZoom"),zoom)
+        GLES20.glUniform4fv(uniform(lineProgram,"uColor"),1,color,0)
         GLES20.glLineWidth(1f)
         GLES20.glDrawArrays(GLES20.GL_LINES,0,wireVertices)
         GLES20.glVertexAttribPointer(la,3,GLES20.GL_FLOAT,false,0,filaments)
         GLES20.glDrawArrays(GLES20.GL_LINES,0,240)
         GLES20.glDisableVertexAttribArray(la)
         GLES20.glUseProgram(ringProgram)
-        val ra=GLES20.glGetAttribLocation(ringProgram,"aPos");GLES20.glEnableVertexAttribArray(ra)
-        GLES20.glUniform4fv(GLES20.glGetUniformLocation(ringProgram,"uColor"),1,color,0)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uSplit"),split)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uZoom"),zoom)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTime"),angle)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uDragX"),dragX)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uDragY"),dragY)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltX"),tiltX)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltY"),tiltY)
+        val ra=attribute(ringProgram,"aPos");GLES20.glEnableVertexAttribArray(ra)
+        GLES20.glUniform4fv(uniform(ringProgram,"uColor"),1,color,0)
+        GLES20.glUniform1f(uniform(ringProgram,"uSplit"),split)
+        GLES20.glUniform1f(uniform(ringProgram,"uZoom"),zoom)
+        GLES20.glUniform1f(uniform(ringProgram,"uTime"),angle)
+        GLES20.glUniform1f(uniform(ringProgram,"uDragX"),dragX)
+        GLES20.glUniform1f(uniform(ringProgram,"uDragY"),dragY)
+        GLES20.glUniform1f(uniform(ringProgram,"uTiltX"),tiltX)
+        GLES20.glUniform1f(uniform(ringProgram,"uTiltY"),tiltY)
         GLES20.glLineWidth(1.5f)
-        val radii=floatArrayOf(1.05f,1.2f,1.35f,1.5f,1.65f)
-        val tilts=floatArrayOf(.18f,.66f,1.14f,1.72f,2.2f)
-        val speeds=floatArrayOf(.5f,-.38f,.28f,-.22f,.16f)
         for(i in rings.indices){
             GLES20.glVertexAttribPointer(ra,3,GLES20.GL_FLOAT,false,0,rings[i])
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uRadius"),radii[i])
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltX"),tilts[i])
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uTiltY"),tilts[(i+2)%5]*.65f)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uSpeed"),speeds[i])
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uPerspective"),.16f)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(ringProgram,"uAlpha"),.55f+(i%2)*.18f)
+            GLES20.glUniform1f(uniform(ringProgram,"uRadius"),ringRadii[i])
+            GLES20.glUniform1f(uniform(ringProgram,"uTiltX"),ringTilts[i])
+            GLES20.glUniform1f(uniform(ringProgram,"uTiltY"),ringTilts[(i+2)%5]*.65f)
+            GLES20.glUniform1f(uniform(ringProgram,"uSpeed"),ringSpeeds[i])
+            GLES20.glUniform1f(uniform(ringProgram,"uPerspective"),.16f)
+            GLES20.glUniform1f(uniform(ringProgram,"uAlpha"),.55f+(i%2)*.18f)
             GLES20.glDrawArrays(GLES20.GL_LINE_LOOP,0,241)
         }
         GLES20.glDisableVertexAttribArray(ra)
         GLES20.glUseProgram(particleProgram)
-        val pa=GLES20.glGetAttribLocation(particleProgram,"aPos")
-        val phase=GLES20.glGetAttribLocation(particleProgram,"aPhase")
+        val pa=attribute(particleProgram,"aPos")
+        val phase=attribute(particleProgram,"aPhase")
         GLES20.glEnableVertexAttribArray(pa);GLES20.glVertexAttribPointer(pa,3,GLES20.GL_FLOAT,false,16,particles)
         GLES20.glEnableVertexAttribArray(phase);GLES20.glVertexAttribPointer(phase,1,GLES20.GL_FLOAT,false,16,particles.position(3));particles.position(0)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uTime"),angle*(if(mode==2)2.8f else 1f))
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uShape"),shape)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uPulse"),pulse)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uZoom"),zoom)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uSplit"),split)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uSpread"),spread)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uGather"),gather)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uBurst"),burst)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uSize"),if(mode==1)7.0f else 6.0f)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uDragX"),dragX)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uDragY"),dragY)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uTiltX"),tiltX)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uTiltY"),tiltY)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProgram,"uAmp"),amp)
-        GLES20.glUniform4fv(GLES20.glGetUniformLocation(particleProgram,"uColor"),1,color,0)
+        GLES20.glUniform1f(uniform(particleProgram,"uTime"),angle*(if(mode==2)2.8f else 1f))
+        GLES20.glUniform1f(uniform(particleProgram,"uShape"),shape)
+        GLES20.glUniform1f(uniform(particleProgram,"uPulse"),pulse)
+        GLES20.glUniform1f(uniform(particleProgram,"uZoom"),zoom)
+        GLES20.glUniform1f(uniform(particleProgram,"uSplit"),split)
+        GLES20.glUniform1f(uniform(particleProgram,"uSpread"),spread)
+        GLES20.glUniform1f(uniform(particleProgram,"uGather"),gather)
+        GLES20.glUniform1f(uniform(particleProgram,"uBurst"),burst)
+        GLES20.glUniform1f(uniform(particleProgram,"uSize"),if(mode==1)7.0f else 6.0f)
+        GLES20.glUniform1f(uniform(particleProgram,"uDragX"),dragX)
+        GLES20.glUniform1f(uniform(particleProgram,"uDragY"),dragY)
+        GLES20.glUniform1f(uniform(particleProgram,"uTiltX"),tiltX)
+        GLES20.glUniform1f(uniform(particleProgram,"uTiltY"),tiltY)
+        GLES20.glUniform1f(uniform(particleProgram,"uAmp"),amp)
+        GLES20.glUniform4fv(uniform(particleProgram,"uColor"),1,color,0)
         GLES20.glDrawArrays(GLES20.GL_POINTS,0,activeParticles)
         GLES20.glDisableVertexAttribArray(pa);GLES20.glDisableVertexAttribArray(phase)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -608,7 +645,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     private fun drawFallbackOrb(color:FloatArray) {
         if (fallbackProgram == 0) return // clear transparent frame is the final safe fallback
         GLES20.glUseProgram(fallbackProgram)
-        val location=GLES20.glGetAttribLocation(fallbackProgram,"aPosition")
+        val location=attribute(fallbackProgram,"aPosition")
         if (location < 0) return
         GLES20.glEnableVertexAttribArray(location)
         GLES20.glVertexAttribPointer(location,2,GLES20.GL_FLOAT,false,0,fallbackOrb)

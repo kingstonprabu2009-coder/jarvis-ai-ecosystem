@@ -9,6 +9,18 @@ This section supersedes older delivery-order statements below. Current required 
 - Fixed `final-release-proof` dependencies so free-tier runs can verify the signed APK and local Piper proof even when optional Cloudflare deployment/remote latency jobs are skipped. The remote cloud latency benchmark remains optional and cloud deployment remains off.
 - Commit `13e4850` (Chat history restore + attachment safety tests) has been pushed; its CI result is being checked. Voice correction is in the working tree and awaits its own commit/run.
 
+## Item 2 — LIVE latency correction (implementation prepared; CI pending)
+- Measured cause in source: the local streaming ASR already consumes 320-sample (20 ms) chunks and updates partial transcript text, but the app's external end-of-speech detector waited 3,000 ms after speech. This caused avoidable turn delay before the cloud request.
+- Reduced trailing-silence endpoint from 3,000 ms to 700 ms; pauses shorter than 700 ms reset the timer, preserving natural mid-sentence pauses. sherpa-onnx endpoint rules are aligned to 700 ms. Finalization now appends 100 ms rather than 660 ms of synthetic silence before `inputFinished()`.
+- Added measured fields for STT first partial, capture/end-of-speech, ASR finalization, cloud RTT, Worker model time, Piper first audio and total turn-to-first-audio. Values are shown in the diagnostics UI; they are measurements, not claimed targets.
+- Added a unit test proving a 600 ms pause is tolerated, resumed speech resets the timer, 699 ms does not close the utterance, and 700 ms does. CI/emulator validation is pending.
+- Still UNFINISHED: Worker model response is currently buffered JSON (not token-streamed), so the app cannot yet speak the first sentence while later tokens arrive. A real continuous-turn/interrupt/background-service test and physical microphone latency test are also pending.
+
+## Item 3 — ORB CI prerequisite (implementation committed separately; emulator proof pending)
+- The existing emulator smoke test had begun calling orb frame-sample and 1/2/4/8 cluster debug hooks, but the matching `OrbView.kt` implementation was still uncommitted. This caused the first voice CI run to fail at `compileDebugAndroidTestKotlin` with unresolved `resetFrameSamples`, `debugFrameSamples` and `debugClusterCount` references; it was not a voice-source compile failure.
+- Committing the matching implementation adds bounded frame-interval sampling, cached GLES shader locations, adaptive particle starting quality, relative pinch scaling and deterministic cluster-count/frame-sample hooks used by the emulator test.
+- This is a CI/test prerequisite and ORB implementation increment, not proof of the complete requested orb. Full emulator re-test is pending; physical clipping/FPS and POCO M3 performance remain `NEEDS-USER-TEST`.
+
 ## Current truthful status
 - VOICE: implementation prepared, **CI pending**; POCO M3 listening `NEEDS-USER-TEST`.
 - LIVE: PARTIAL; streaming/latency optimization and continuous-turn proof still needed.
