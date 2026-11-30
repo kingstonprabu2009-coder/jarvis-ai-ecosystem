@@ -44,7 +44,9 @@ class SherpaTamilAsr(context: Context) {
                         tokens = "$modelDir/tokens.txt",
                         numThreads = 1,
                         provider = "cpu",
-                        modelType = "zipformer",
+                        // The pinned encoder metadata declares zipformer2r and exposes query_head_dims/value_head_dims.
+                        // sherpa-onnx 2.0.3 routes this through its Zipformer2 transducer loader.
+                        modelType = "zipformer2",
                     ),
                     endpointConfig = EndpointConfig(
                         rule1 = EndpointRule(false, 0.35f, 0.0f),
@@ -55,7 +57,9 @@ class SherpaTamilAsr(context: Context) {
                     decodingMethod = "greedy_search",
                     maxActivePaths = 4,
                 )
+                android.util.Log.i("JarvisSherpaAsr", "Loading Tiny Malaysian streaming encoder as zipformer2 with sherpa-onnx 2.0.3")
                 val loaded = OnlineRecognizer(assetManager = appContext.assets, config = config)
+                android.util.Log.i("JarvisSherpaAsr", "Tiny Malaysian streaming ASR model loaded successfully")
                 if (disposed) {
                     loaded.release()
                     callback(Result.failure(IllegalStateException("Tamil ASR was released while loading")))

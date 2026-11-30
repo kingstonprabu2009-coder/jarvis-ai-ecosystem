@@ -189,6 +189,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         void main(){gl_FragColor=vec4(uColor.rgb,uColor.a*uAlpha);}
     """.trimIndent()
     private val vertexSphere = """
+        precision mediump float;
         attribute vec3 aPos; uniform float uTime; uniform float uPulse; uniform float uShape;
         uniform float uDragX; uniform float uDragY; uniform float uTiltX; uniform float uTiltY;
         varying vec3 vN; varying vec3 vP;
