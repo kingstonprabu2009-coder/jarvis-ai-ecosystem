@@ -863,8 +863,11 @@ class MainActivity:ComponentActivity(){
                         )
                     }
                     "CHAT"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                        Text("CHAT · TEXT + MEDIA",color=cyan,fontSize=18.sp)
-                        Text("Local history · photo, video-frame and text-file attachments · shared cloud brain",color=muted,fontSize=10.sp)
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+                            Text("CHAT · TEXT + MEDIA",color=cyan,fontSize=18.sp)
+                            TextButton(onClick={tab="SET"}){Text("API KEY VAULT",color=cyan,fontSize=9.sp)}
+                        }
+                        Text("Local history · photo, video, PDF and text-file attachments · shared cloud brain",color=muted,fontSize=10.sp)
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             if(chatMessages.isEmpty())Text("Start a conversation with JARVIS. Add photos, videos or supported text files with +.",color=muted,fontSize=12.sp)
                             chatMessages.forEach{pair->
@@ -878,7 +881,7 @@ class MainActivity:ComponentActivity(){
                                 }
                             }
                             if(chatSources.isNotEmpty())Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                                Text("SOURCES · RETRIEVED FROM YOUR PUBLIC KNOWLEDGE LIBRARY",color=cyan,fontSize=9.sp)
+                                Text("REFERENCES USED · NO SOURCE SELECTION REQUIRED",color=cyan,fontSize=9.sp)
                                 chatSources.forEach{source->
                                     Text(source.title,color=Color.White,fontSize=10.sp)
                                     Text("${source.source} · ${source.license}",color=muted,fontSize=9.sp)
@@ -895,7 +898,7 @@ class MainActivity:ComponentActivity(){
                                         TextButton(onClick={chatAttachments=chatAttachments.filterNot{it==uri};chatAttachmentConsent=false;chatAttachmentStatus="${chatAttachments.size} file(s) selected locally"}){Text("REMOVE",fontSize=9.sp)}
                                     }
                                 }
-                                Text("On SEND, selected content is sent to Cloudflare Workers AI. Videos are analyzed as up to 3 still frames (no audio). TXT, MD, CSV and JSON are supported; PDF is not yet supported. Do not attach passwords, OTPs, banking or other private data.",color=muted,fontSize=9.sp)
+                                Text("On SEND, selected content is sent to Cloudflare Workers AI. Videos are analyzed as up to 3 still frames (no audio); PDFs are rendered as up to 3 page previews. TXT, MD, CSV and JSON are supported. Do not attach passwords, OTPs, banking or other private data.",color=muted,fontSize=9.sp)
                                 Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=chatAttachmentConsent,onCheckedChange={chatAttachmentConsent=it});Text("I understand these selected files will be sent to cloud for analysis.",color=Color.White,fontSize=9.sp)}
                             }
                         }
@@ -941,10 +944,10 @@ class MainActivity:ComponentActivity(){
                                                         taskPlan=if(steps!=null)buildList{for(i in 0 until steps.length()){val step=steps.optJSONObject(i)?:continue;add(step.optString("description").ifBlank{"Step ${i+1}"})}}else listOf("Understand request","Send to shared Cloud Brain","Check the real response")
                                                         reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";taskStatus="Completed · real cloud response received";mode=3
                                                         cloud.loadMemory{saved,items->if(saved)main.post{memoryItems=items}}
-                                                    }else{reply=answer;taskStatus="Failed · $answer";modelLabel="CLOUD ERROR";cloudStatus="CLOUD ERROR";mode=5}
+                                                    }else{chatDraft=prompt;chatAttachmentStatus="Cloud request failed. Your message and selected files remain here; tap SEND to retry.";reply=answer;taskStatus="Failed · $answer";modelLabel="CLOUD ERROR";cloudStatus="CLOUD ERROR";mode=5}
                                                 }}
                                             }catch(e:Exception){main.post{
-                                                chatBusy=false;chatAttachmentStatus="Attachment error: ${e.message?:"unsupported file"}"
+                                                chatBusy=false;chatDraft=prompt;chatAttachmentStatus="Attachment/request error: ${e.message?:"unsupported file"} · correct the message or tap SEND to retry"
                                                 val updated=chatMessages.toMutableList();if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to "Attachment error: ${e.message?:"unsupported file"}"
                                                 chatMessages=updated;if(!privateMode)saveChatHistory(context,chatMessages);taskStatus="Attachment processing failed";mode=5
                                             }}

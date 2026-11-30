@@ -3,6 +3,8 @@ package com.kingston.jarvis.media
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -43,6 +45,11 @@ object ChatAttachmentProcessor {
                     imageCount+=frames.size;totalImageChars+=frames.sumOf{it.length}
                     output+=ChatAttachmentPayload(name,mime,frames)
                 }
+                mime=="application/pdf"||name.substringAfterLast('.',"").equals("pdf",true)-> {
+                    val pages=extractPdfPages(context,uri)
+                    imageCount+=pages.size;totalImageChars+=pages.sumOf{it.length}
+                    output+=ChatAttachmentPayload(name,"application/pdf",pages)
+                }
                 mime.startsWith("text/")||mime in setOf("application/json","application/xml","application/csv")||isTextExtension(name)-> {
                     val bytes=context.contentResolver.openInputStream(uri)?.use{input->
                         val out=ByteArrayOutputStream();val buffer=ByteArray(4096);var total=0
@@ -56,7 +63,7 @@ object ChatAttachmentProcessor {
                     totalTextChars+=limited.length
                     output+=ChatAttachmentPayload(name,mime,textContent=limited)
                 }
-                else->throw IllegalArgumentException("$name is not supported yet. Choose an image, video, TXT, MD, CSV or JSON file. PDF and other binary documents are not supported yet.")
+                else->throw IllegalArgumentException("$name is not supported yet. Choose an image, video, PDF, TXT, MD, CSV or JSON file.")
             }
             require(imageCount<=MAX_IMAGES){"Choose up to $MAX_IMAGES images/video frames in total."}
             require(totalImageChars<=1_800_000){"Combined image/video previews are too large. Choose fewer or smaller files."}
@@ -99,6 +106,27 @@ object ChatAttachmentProcessor {
             require(bytes.size<=MAX_IMAGE_BYTES){"Image is too large after compression. Choose a smaller image."}
             return "data:image/jpeg;base64,"+Base64.encodeToString(bytes,Base64.NO_WRAP)
         }finally{if(bitmap!==source)bitmap.recycle()}
+    }
+
+
+    /** Render at most the first three PDF pages as compact images; no PDF is stored or uploaded as a raw file. */
+    private fun extractPdfPages(context:Context,uri:Uri):List<String>{
+        val descriptor=context.contentResolver.openFileDescriptor(uri,"r")?:throw IllegalArgumentException("Could not open selected PDF.")
+        val renderer=try{PdfRenderer(descriptor)}catch(error:Exception){descriptor.close();throw IllegalArgumentException("This PDF is invalid, encrypted or unsupported.",error)}
+        try{
+            require(renderer.pageCount>0){"This PDF has no readable pages."}
+            return (0 until minOf(renderer.pageCount,3)).map{index->
+                val page=renderer.openPage(index)
+                try{
+                    val scale=minOf(1f,768f/maxOf(page.width,page.height).toFloat())
+                    val width=(page.width*scale).toInt().coerceAtLeast(1)
+                    val height=(page.height*scale).toInt().coerceAtLeast(1)
+                    val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+                    bitmap.eraseColor(Color.WHITE)
+                    try{page.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);encodeBitmap(bitmap)}finally{bitmap.recycle()}
+                }finally{page.close()}
+            }
+        }finally{renderer.close()}
     }
 
     private fun extractVideoFrames(context:Context,uri:Uri):List<String>{

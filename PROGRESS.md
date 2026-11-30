@@ -43,6 +43,10 @@ This section supersedes older delivery-order statements below. Current required 
 - Screen-interacting actions now require the Accessibility service so the current window can be checked before app launch, navigation, search, playback or taps; without it, JARVIS asks the user to enable it instead of proceeding blindly. STOP and manual session shutdown cancel delayed media-key callbacks. Financial/restricted apps and credential/payment screens remain blocked; calls/sends/posts/deletes/purchases remain confirmation-required and are not auto-executed.
 - Android CI and emulator proof pending. The app does not yet implement a user-confirmed external call/message/post/purchase executor; those actions remain safely unexecuted rather than pretending they were completed.
 
+## Item 7 — CHAT reliability increment (implementation prepared; CI pending)
+- Existing Chat already persists the last 100 local message pairs, has a `+` picker for photos/videos/files, requires explicit consent before selected content is sent, processes media locally (up to three silent video frames), and uses the AES-256-GCM Android Keystore API-key vault. Added PDF support by rendering at most three pages to compact previews; no raw PDF is stored or uploaded. Failed cloud/attachment requests now restore the prompt to the composer so the user can tap SEND to retry. The Chat header links to the encrypted key vault; references are labelled as references, not source choices.
+- API provider keys remain local-only and are not connected to provider APIs; no secret is printed or transmitted. PDFs/visual attachments cannot be fully scanned for sensitive text, so the explicit consent warning remains. CI validation pending.
+
 ## Current truthful status
 - VOICE: single-engine implementation committed; uppercase-name lexicon fix prepared, **CI pending**; POCO M3 listening `NEEDS-USER-TEST`.
 - LIVE: implementation prepared locally; Android CI/emulator and updated Worker deployment/end-to-end proof pending. Physical microphone latency remains `NEEDS-USER-TEST`.
