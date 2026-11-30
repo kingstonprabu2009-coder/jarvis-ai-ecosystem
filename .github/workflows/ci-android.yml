@@ -357,6 +357,9 @@ jobs:
           path: |
             emulator-instrumentation.log
             emulator-logcat.txt
+            emulator-crash-buffer.txt
+            emulator-exit-info.txt
+            emulator-app-meminfo.txt
             emulator-screenshot.png
             emulator-chat-screenshots/*.png
             emulator-chat-screenshots/*.wav

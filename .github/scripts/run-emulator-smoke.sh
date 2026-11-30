@@ -7,12 +7,28 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest-sig
 adb shell mkdir -p /sdcard/Android/data/com.kingston.jarvis/files/ci-proof
 adb push "$RUNNER_TEMP/jarvis-ci-auth/credentials.json" /sdcard/Android/data/com.kingston.jarvis/files/jarvis-ci-auth.json
 
+# Stream every Android log buffer during instrumentation so short-lived crash-buffer
+# entries and native tombstone diagnostics cannot disappear before the test ends.
+adb logcat -c || true
+adb logcat -b all -v threadtime > emulator-logcat.txt &
+LOGCAT_PID=$!
+cleanup_logcat() {
+  kill "$LOGCAT_PID" 2>/dev/null || true
+  wait "$LOGCAT_PID" 2>/dev/null || true
+}
+trap cleanup_logcat EXIT
+
 set +e
 timeout --signal=TERM --kill-after=20s 12m adb shell am instrument -w -r com.kingston.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee emulator-instrumentation.log
 TEST_STATUS=${PIPESTATUS[0]}
 set -e
-# Preserve emulator diagnostics even when AndroidJUnitRunner or the app process crashes.
-adb logcat -d -v threadtime > emulator-logcat.txt || true
+# Stop the live capture, then explicitly snapshot the crash buffer and process exit
+# history (Android 11+) before the emulator action tears the device down.
+cleanup_logcat
+trap - EXIT
+adb logcat -d -b crash -v threadtime > emulator-crash-buffer.txt || true
+adb shell dumpsys activity exit-info com.kingston.jarvis > emulator-exit-info.txt 2>&1 || true
+adb shell dumpsys meminfo com.kingston.jarvis > emulator-app-meminfo.txt 2>&1 || true
 
 if grep -Fq 'Cloud error:' emulator-instrumentation.log; then
   echo "Cloud error detected in instrumentation output." >&2
