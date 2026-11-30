@@ -327,3 +327,9 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Rewrote both button handlers into explicit multiline Compose lambdas to remove the ambiguous brace nesting. This is a compile repair only; no app launch, phone UI interaction, APK install or new keystore operation was performed.
 - Preserved the existing uncommitted `cloud/worker/src/index.ts` knowledge-search allowlist changes and all private/debug/untracked artifact directories; they are not included in this repair commit.
 - Next: push the targeted `MainActivity.kt` + `PROGRESS.md` fix, inspect the resulting CI run, and address any newly exposed failure without repeating already-green jobs unnecessarily.
+
+## Part 5 — public knowledge search safety filter checkpoint — 30 Nov 2026
+- Tightened public GitHub/Hugging Face knowledge discovery to software-development and JARVIS-relevant topics only; unrelated or safety-blocked query strings are rejected before external requests.
+- Hugging Face results are now additionally restricted to an explicit supported ML/software pipeline allowlist (speech, text, vision and feature extraction). Existing SPDX allowlist, HTTPS host restrictions and blocked-topic checks remain in force.
+- No private repository/model access, model-weight downloads, commercial AI output collection, or paid API tier was introduced.
+- Worker TypeScript typecheck is being run locally against the existing installed dependencies before committing this policy-only change. The Android repair CI run `46388368826` is concurrently validating the memory UI compile fix.
