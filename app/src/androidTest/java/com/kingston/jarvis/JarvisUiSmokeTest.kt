@@ -132,6 +132,19 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Live device performance · NEEDS-USER-TEST").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Orb FPS:", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Piper first audio:", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("MANAGE ALL APP PERMISSIONS").performScrollTo().performClick()
+        compose.onNodeWithText("APP PERMISSIONS").assertIsDisplayed()
+        check(compose.onAllNodesWithText("MICROPHONE · ALLOWED").fetchSemanticsNodes().isNotEmpty()) { "Permission screen did not show the actual granted microphone state" }
+        check(compose.onAllNodesWithText("NOTIFICATIONS · ALLOWED").fetchSemanticsNodes().isNotEmpty()) { "Permission screen did not show the actual granted notification state" }
+        compose.onNodeWithText("← SETTINGS").performClick()
+        compose.onNodeWithText("OPEN WORKSPACE · MEMORY / TASKS / FILES").performScrollTo().performClick()
+        compose.onNodeWithText("OPEN MEMORY").assertExists()
+        compose.onNodeWithText("OPEN TASKS").assertExists()
+        compose.onNodeWithText("OPEN FILES").assertExists()
+        compose.onNodeWithText("LIBRARY").assertDoesNotExist()
+        compose.onNodeWithText("CHAT").performClick()
+        compose.onNodeWithText("CHAT · TEXT + MEDIA").assertIsDisplayed()
+        compose.onNodeWithText("Official docs").assertDoesNotExist()
     }
 
     @Test fun test03BackgroundServicePersistsAndNotificationCanStopIt() {

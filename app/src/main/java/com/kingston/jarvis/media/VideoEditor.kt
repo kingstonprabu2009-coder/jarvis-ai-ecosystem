@@ -102,7 +102,7 @@ class VideoEditor(private val context:Context){
                     if(project.hue!=0f||project.saturation!=0f||project.lightness!=0f){
                         effects+=HslAdjustment.Builder().adjustHue(project.hue.coerceIn(-180f,180f)).adjustSaturation(project.saturation.coerceIn(-100f,100f)).adjustLightness(project.lightness.coerceIn(-100f,100f)).build()
                     }
-                    val segmentOverlays=mutableListOf<BitmapOverlay>()
+                    val segmentOverlays=mutableListOf<androidx.media3.effect.TextureOverlay>()
                     if(trackIndex==0){
                         val overlayBitmap=createOverlay(project,segment,width,height)
                         if(overlayBitmap!=null){val overlay=BitmapOverlay.createStaticBitmapOverlay(overlayBitmap);overlays+=overlay to overlayBitmap;segmentOverlays+=overlay}
