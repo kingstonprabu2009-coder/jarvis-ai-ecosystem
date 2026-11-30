@@ -714,7 +714,16 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   await env.DB.prepare("INSERT INTO app_update_manifest(version_code,version_name,min_supported_version,apk_url,apk_sha256,signer_sha256,release_notes,published_at,revoked) VALUES(?,?,?,?,?,?,?,?,0)").bind(versionCode,String(x.version_name).slice(0,40),minVersion,url.toString(),apkHash,signer,String(x.release_notes||"").slice(0,3000),now()).run();
   await recordAdminAudit(env,uid,"publish_update",String(versionCode),"ok");return json({published:true,version_code:versionCode});
  }
- if(path==="/v1/admin/invites"&&method==="POST"){const uid=await userId(req,env);await requireAdmin(uid,env);const x=await body<{role:"user"|"admin",uses:number}>(req);if(!["user","admin"].includes(x.role))return json({error:"Invalid invite role"},400);const code=token();await env.DB.prepare("INSERT INTO invites(code_hash,role,uses_left,expires_at) VALUES(?,?,?,?)").bind(await sha(code),x.role,Math.min(10,Math.max(1,x.uses||1)),now()+604800).run();await recordAdminAudit(env,uid,"create_invite",x.role,"ok");return json({invite_code:code,role:x.role});}
+ if(path==="/v1/admin/invites"&&method==="POST"){
+  const uid=await userId(req,env);await requireAdmin(uid,env);
+  let x:{role:"user"|"admin";uses:number};
+  try{x=await bodyLimited(req,2000);}catch{return json({error:"Invite request must be valid JSON and no larger than 2 KB."},400);}
+  if(!x||!["user","admin"].includes(x.role)||!Number.isInteger(x.uses)||x.uses<1||x.uses>10)return json({error:"Invite role or use count is invalid. Uses must be 1–10."},400);
+  const uses=x.uses,code=token();
+  await env.DB.prepare("INSERT INTO invites(code_hash,role,uses_left,expires_at) VALUES(?,?,?,?)").bind(await sha(code),x.role,uses,now()+604800).run();
+  await recordAdminAudit(env,uid,"create_invite",x.role,"ok");
+  return json({invite_code:code,role:x.role,uses_left:uses,expires_in_seconds:604800});
+ }
  if(path==="/v1/ingest/knowledge"&&method==="POST"){
   const supplied=req.headers.get("x-jarvis-ingest-token")||"";
   if(!env.JARVIS_INGEST_TOKEN||await sha(supplied)!==await sha(env.JARVIS_INGEST_TOKEN))return json({error:"Ingest authorization failed"},401);

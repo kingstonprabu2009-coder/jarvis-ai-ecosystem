@@ -79,6 +79,8 @@ import com.kingston.jarvis.workspace.WorkspaceFileStore
 import com.kingston.jarvis.security.SecureApiKeyStore
 import com.kingston.jarvis.security.CrashReportManager
 import com.kingston.jarvis.ui.OrbView
+import com.kingston.jarvis.ui.AdminInvitePanel
+import com.kingston.jarvis.ui.AdminCrashReportsPanel
 import com.kingston.jarvis.voice.VoiceAvailability
 import com.kingston.jarvis.voice.PiperRasaTamilTts
 import com.kingston.jarvis.voice.LiveVoiceForegroundService
@@ -1218,7 +1220,8 @@ class MainActivity:ComponentActivity(){
                             Text(auditStatus,color=muted,fontSize=9.sp)
                             Button(onClick={backupBusy=true;backupStatus="Exporting redacted cloud backup…";cloud.exportCloudBackup{ok,result->main.post{backupBusy=false;if(ok){runCatching{val dir=context.getExternalFilesDir("backups")?:File(context.filesDir,"backups");dir.mkdirs();val file=File(dir,"jarvis-cloud-backup-${System.currentTimeMillis()}.json");file.writeText(result);backupStatus="Backup saved to ${file.absolutePath}"}.onFailure{backupStatus="Backup received but local save failed: ${it.message}"}}else backupStatus="Backup failed · $result"}}},enabled=!backupBusy,modifier=Modifier.fillMaxWidth()){if(backupBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("EXPORT CLOUD BACKUP")}
                             Text(backupStatus,color=muted,fontSize=9.sp)
-                            Text("Invite API is available to admins; no real invite was generated in this run.",color=muted,fontSize=9.sp)
+                            AdminInvitePanel(cloud=cloud)
+                            AdminCrashReportsPanel(cloud=cloud)
                         }
                         Text("Privacy",color=cyan,fontSize=14.sp)
                         SettingToggle("Private mode","Stops local chat-history persistence on future sends only; cloud memory policy remains server-controlled.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply()}

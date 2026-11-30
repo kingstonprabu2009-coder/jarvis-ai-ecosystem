@@ -124,6 +124,16 @@ def test_crash_reports_are_bounded_rate_limited_and_redacted():
     assert 'stack_redacted' in SOURCE
 
 
+def test_admin_invite_creation_is_authorized_bounded_and_audited():
+    assert 'if(path==="/v1/admin/invites"&&method==="POST")' in SOURCE
+    assert 'await requireAdmin(uid,env)' in SOURCE
+    assert 'bodyLimited(req,2000)' in SOURCE
+    assert '!Number.isInteger(x.uses)||x.uses<1||x.uses>10' in SOURCE
+    assert 'INSERT INTO invites(code_hash,role,uses_left,expires_at)' in SOURCE
+    assert 'bind(await sha(code),x.role,uses,now()+604800)' in SOURCE
+    assert 'recordAdminAudit(env,uid,"create_invite",x.role,"ok")' in SOURCE
+
+
 def test_security_audit_and_crash_review_are_admin_only():
     assert 'if(path==="/v1/admin/security-audit"&&method==="GET")' in SOURCE
     assert 'if(path==="/v1/admin/crash-reports"&&method==="GET")' in SOURCE

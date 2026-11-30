@@ -1,6 +1,8 @@
 package com.kingston.jarvis
 
 import android.graphics.Bitmap
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -589,9 +591,21 @@ class JarvisUiSmokeTest {
         val textFile=File(context.cacheDir,"jarvis-chat-attachment-ci.txt").apply{writeText("JARVIS attachment text extraction passed.")}
         val textPayload=ChatAttachmentProcessor.prepare(context,listOf(Uri.fromFile(textFile))).single()
         check(textPayload.textContent=="JARVIS attachment text extraction passed."){"Text attachment content was not extracted exactly"}
+        val pdfFile=File(context.cacheDir,"jarvis-chat-attachment-ci.pdf")
+        val pdf=PdfDocument()
+        try{
+            for(pageNumber in 1..4){
+                val page=pdf.startPage(PdfDocument.PageInfo.Builder(320,420,pageNumber).create())
+                page.canvas.drawText("JARVIS PDF attachment page $pageNumber",20f,40f,Paint().apply{textSize=18f;color=android.graphics.Color.BLACK})
+                pdf.finishPage(page)
+            }
+            pdfFile.outputStream().use{pdf.writeTo(it)}
+        }finally{pdf.close()}
+        val pdfPayload=ChatAttachmentProcessor.prepare(context,listOf(Uri.fromFile(pdfFile))).single()
+        check(pdfPayload.mimeType=="application/pdf"&&pdfPayload.imageDataUris.size==3&&pdfPayload.imageDataUris.all{it.startsWith("data:image/jpeg;base64,")}){"PDF did not render only its first three pages as compact visual attachments"}
         val credentialFile=File(context.cacheDir,"jarvis-chat-credential-ci.txt").apply{writeText("password: dummy-ci-only-value")}
         check(runCatching{ChatAttachmentProcessor.prepare(context,listOf(Uri.fromFile(credentialFile)))}.isFailure){"Credential-bearing text attachment was not blocked before cloud upload"}
-        attachmentImage.delete();textFile.delete();credentialFile.delete()
+        attachmentImage.delete();textFile.delete();pdfFile.delete();credentialFile.delete()
         val cloud=CloudBrainClient(context)
         val memoryValue="CI memory ${System.currentTimeMillis()}"
         val addMemoryLatch=CountDownLatch(1)

@@ -288,6 +288,37 @@ class CloudBrainClient(context: Context) {
         }catch(error:Exception){callback(false,error.message?:"Update check failed.","","")}}
     }
 
+    fun createInvite(role:String,uses:Int,callback:(Boolean,String)->Unit){
+        executor.execute{try{
+            if(!isAdmin())throw IllegalStateException("Admin authorization required")
+            if(role !in setOf("user","admin"))throw IllegalArgumentException("Invite role is invalid")
+            val result=request("/v1/admin/invites","POST",JSONObject().put("role",role).put("uses",uses.coerceIn(1,10)),true)
+            val code=result.optString("invite_code")
+            if(code.isBlank())throw IllegalStateException("Cloud did not return an invite code")
+            callback(true,code)
+        }catch(error:Exception){callback(false,error.message?:"Invite creation failed")}}
+    }
+
+    fun loadAdminCrashReports(callback:(Boolean,List<String>,String)->Unit){
+        executor.execute{try{
+            if(!isAdmin())throw IllegalStateException("Admin authorization required")
+            val result=request("/v1/admin/crash-reports","GET",null,true)
+            val rows=result.optJSONArray("items")?:JSONArray()
+            val reports=buildList{
+                for(i in 0 until minOf(rows.length(),20)){
+                    val row=rows.optJSONObject(i)?:continue
+                    val version=row.optString("app_version","unknown")
+                    val status=row.optString("status","new")
+                    val created=row.optLong("created_at",0L)
+                    val summary=row.optString("summary_redacted","No summary")
+                    val stack=row.optString("stack_redacted","").take(1400)
+                    add("#${row.optInt("id")} · JARVIS $version · $status · $created\n$summary\n$stack")
+                }
+            }
+            callback(true,reports,if(reports.isEmpty())"No redacted crash reports are waiting." else "Loaded ${reports.size} redacted crash report(s).")
+        }catch(error:Exception){callback(false,emptyList(),error.message?:"Crash report review failed.")}}
+    }
+
     fun exportCloudBackup(callback:(Boolean,String)->Unit){
         executor.execute{try{val result=request("/v1/admin/backup","GET",null,true);callback(true,result.toString(2))}catch(error:Exception){callback(false,error.message?:"Backup export failed.")}}
     }
