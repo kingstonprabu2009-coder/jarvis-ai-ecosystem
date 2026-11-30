@@ -18,7 +18,7 @@ object DeviceCommandParser {
         }
         val clean = raw.replace(Regex("(?i)^jarvis[, ]+"), "").trim()
         if (clean.isEmpty()) return null
-        if (com.kingston.jarvis.security.SafetyPolicy.isFinancialIntent(clean)) return listOf(DeviceCommand(DeviceCommandType.BLOCKED))
+        if (com.kingston.jarvis.security.SafetyPolicy.isFinancialIntent(clean) || com.kingston.jarvis.security.SafetyPolicy.isRestrictedIntent(clean)) return listOf(DeviceCommand(DeviceCommandType.BLOCKED))
         if (com.kingston.jarvis.security.SafetyPolicy.requiresConfirmation(clean)) return listOf(DeviceCommand(DeviceCommandType.CONFIRM_REQUIRED))
 
         if (clean.equals("open something and play",true) || clean.equals("open something play",true)) return listOf(DeviceCommand(DeviceCommandType.OPEN_AND_PLAY))

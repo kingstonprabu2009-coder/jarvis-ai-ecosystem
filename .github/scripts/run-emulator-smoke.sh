@@ -4,7 +4,15 @@ set -euo pipefail
 mkdir -p emulator-chat-screenshots
 adb install -r release-apk/jarvis-release.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest-signed.apk
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  sudo apt-get update -qq
+  sudo apt-get install -y -qq ffmpeg
+fi
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=320x180:rate=24" -t 2 -an -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$RUNNER_TEMP/jarvis-ci-video.mp4"
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=880:sample_rate=44100" -t 1 -c:a aac -b:a 64k "$RUNNER_TEMP/jarvis-ci-sfx.m4a"
 adb shell mkdir -p /sdcard/Android/data/com.kingston.jarvis/files/ci-proof
+adb push "$RUNNER_TEMP/jarvis-ci-video.mp4" /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/jarvis-ci-video.mp4
+adb push "$RUNNER_TEMP/jarvis-ci-sfx.m4a" /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/jarvis-ci-sfx.m4a
 adb push "$RUNNER_TEMP/jarvis-ci-auth/credentials.json" /sdcard/Android/data/com.kingston.jarvis/files/jarvis-ci-auth.json
 
 # Stream every Android log buffer during instrumentation so short-lived crash-buffer
@@ -34,7 +42,7 @@ if grep -Fq 'Cloud error:' emulator-instrumentation.log; then
   echo "Cloud error detected in instrumentation output." >&2
   TEST_STATUS=1
 fi
-if ! grep -Fq 'OK (6 tests)' emulator-instrumentation.log; then
+if ! grep -Fq 'OK (7 tests)' emulator-instrumentation.log; then
   echo "Instrumentation did not report a successful test run." >&2
   TEST_STATUS=1
 fi
@@ -58,6 +66,8 @@ if [ "$TEST_STATUS" -eq 0 ]; then
   done
   test -s emulator-chat-screenshots/orb-frame-benchmark.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/orb-interaction-split.png || TEST_STATUS=1
+  test -s emulator-chat-screenshots/video-edit-export-1080p.mp4 || TEST_STATUS=1
+  test -s emulator-chat-screenshots/video-edit-report.txt || TEST_STATUS=1
   for proof in orb-shape-sphere orb-shape-cube orb-shape-wave orb-shape-double-helix orb-shape-torus orb-state-idle orb-state-listening orb-state-thinking orb-state-speaking orb-state-working orb-state-error; do
     test -s "emulator-chat-screenshots/${proof}.png" || TEST_STATUS=1
   done

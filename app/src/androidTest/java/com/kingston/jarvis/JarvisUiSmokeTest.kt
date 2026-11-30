@@ -2,6 +2,8 @@ package com.kingston.jarvis
 
 import android.graphics.Bitmap
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.io.FileOutputStream
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -14,6 +16,10 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import android.Manifest
+import android.media.MediaMetadataRetriever
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
 import android.view.MotionEvent
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Before
@@ -26,6 +32,11 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import com.kingston.jarvis.voice.PiperRasaTamilTts
 import com.kingston.jarvis.security.SecureApiKeyStore
+import com.kingston.jarvis.media.EditProjectStore
+import com.kingston.jarvis.media.VideoEditProject
+import com.kingston.jarvis.media.VideoSegment
+import com.kingston.jarvis.media.VideoEditor
+import com.kingston.jarvis.media.MeeshoReelPromptBuilder
 
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -85,7 +96,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("SETTINGS").assertIsDisplayed()
         compose.onNodeWithText("Account").assertIsDisplayed()
-        compose.onNodeWithText("API Options").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Encrypted API Key Vault").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("About").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("versionCode 2", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("⚙").performClick()
@@ -175,6 +186,11 @@ class JarvisUiSmokeTest {
         check(encryptedRecord.isNotBlank()&&!encryptedRecord.contains(dummyKey)){"API key was not encrypted at rest"}
         keyVault.delete("ci-test")
         check(!keyVault.isConfigured("ci-test")){"API-key deletion did not clear the vault entry"}
+        val editStore=EditProjectStore(context)
+        val sampleProject=VideoEditProject(segments=listOf(VideoSegment(Uri.parse("content://ci-test/clip"),100L,900L,1.25f,true,"Sample shirt","₹299","Blue cotton")),sfxUris=listOf(Uri.parse("content://ci-test/sfx")),aspectRatio="9:16",speed=1.25f,speedRamp=true,saturation=12f,lightness=-4f,title="Sample",caption=MeeshoReelPromptBuilder.REQUIRED_CAPTION)
+        editStore.save(sampleProject)
+        check(editStore.load()==sampleProject){"Video edit project autosave/restore did not preserve timeline settings"}
+        editStore.clear()
         val voice = requireNotNull(compose.activity.debugPiperTts) { "App Piper Rasa TTS instance unavailable" }
         run {
             val phrase = "வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை."
@@ -327,5 +343,55 @@ class JarvisUiSmokeTest {
         val verifiedReplyCount = compose.onAllNodesWithText(expected, substring = true).fetchSemanticsNodes().size
         check(verifiedReplyCount >= 2) { "Expected exact cloud reply was not rendered; found $verifiedReplyCount matching semantics nodes" }
         saveChatScreenshot("chat-cloud-ai-reply.png")
+    }
+
+    @Test fun test07VideoEditorExports1080pWithSfxAndOverlays() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val proofDir=requireNotNull(context.getExternalFilesDir("ci-proof"))
+        val sampleVideo=File(proofDir,"jarvis-ci-video.mp4")
+        val sampleSfx=File(proofDir,"jarvis-ci-sfx.m4a")
+        check(sampleVideo.isFile&&sampleVideo.length()>2_000L){"CI synthetic video input missing"}
+        check(sampleSfx.isFile&&sampleSfx.length()>500L){"CI synthetic SFX input missing"}
+        val project=VideoEditProject(
+            segments=listOf(VideoSegment(Uri.fromFile(sampleVideo),0L,1_800L,1f,true,"Sample T-shirt","₹299","Supplied sample detail")),
+            sfxUris=listOf(Uri.fromFile(sampleSfx)),aspectRatio="9:16",speed=1f,speedRamp=true,
+            saturation=8f,lightness=2f,hue=4f,title="CI export",caption=MeeshoReelPromptBuilder.REQUIRED_CAPTION,
+            meeshoMode=true,muteSourceAudio=true
+        )
+        val latch=CountDownLatch(1)
+        val result=java.util.concurrent.atomic.AtomicReference<Result<com.kingston.jarvis.media.VideoExportResult>?>(null)
+        val progress=java.util.concurrent.ConcurrentLinkedQueue<String>()
+        VideoEditor(context).exportProject(project,{progress.add(it)},{result.set(it);latch.countDown()})
+        check(latch.await(180,TimeUnit.SECONDS)){"Media3 1080p export timed out"}
+        val exported=result.get()?.getOrThrow()?:error("Media3 export returned no output")
+        val output=exported.file
+        check(output.isFile&&output.length()>10_000L){"1080p MP4 output missing or too small"}
+        check(exported.mediaStoreUri!=null){"Export was not published to the user-visible Movies/JARVIS library"}
+        val retriever=MediaMetadataRetriever()
+        val width:Int
+        val height:Int
+        val duration:Long
+        try{
+            retriever.setDataSource(output.absolutePath)
+            width=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()?:0
+            height=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?:0
+            duration=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:0L
+        }finally{retriever.release()}
+        check(width==1080&&height==1920){"Expected 1080x1920 export, got ${width}x${height}"}
+        check(duration>=1_000L){"Export duration is unexpectedly short: ${duration}ms"}
+        val extractor=MediaExtractor()
+        var videoTracks=0;var audioTracks=0
+        try{
+            extractor.setDataSource(output.absolutePath)
+            for(i in 0 until extractor.trackCount){
+                val mime=extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
+                if(mime.startsWith("video/"))videoTracks++
+                if(mime.startsWith("audio/"))audioTracks++
+            }
+        }finally{extractor.release()}
+        check(videoTracks==1&&audioTracks>=1){"Expected video plus SFX audio tracks; got video=$videoTracks audio=$audioTracks"}
+        File(proofDir,"video-edit-export-1080p.mp4").writeBytes(output.readBytes())
+        File(proofDir,"video-edit-report.txt").writeText("output=${output.name}\nbytes=${output.length()}\nwidth=$width\nheight=$height\nduration_ms=$duration\nvideo_tracks=$videoTracks\naudio_tracks=$audioTracks\nmedia_store_uri=${exported.mediaStoreUri}\nprogress=${progress.joinToString(" | ")}\n")
+        android.util.Log.i("JarvisVideoEditTest","Media3 export verified: ${width}x${height}, ${duration}ms, videoTracks=$videoTracks, audioTracks=$audioTracks")
     }
 }

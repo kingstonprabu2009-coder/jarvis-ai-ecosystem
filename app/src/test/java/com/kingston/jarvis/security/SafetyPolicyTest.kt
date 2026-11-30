@@ -17,6 +17,12 @@ class SafetyPolicyTest {
         listOf("UPI payment", "transfer money", "withdraw money", "deposit money", "banking transfer")
             .forEach { assertFalse("must block $it", SafetyPolicy.authorize(it)) }
     }
+    @Test fun blocksRestrictedAppAndSearchRequests() {
+        listOf("com.example.casino", "com.example.betting.client", "com.example.vape.store", "com.example.weaponshop")
+            .forEach { assertTrue("must block restricted package", SafetyPolicy.isBlockedPackage(it)) }
+        listOf("open a gambling app", "search for vape products", "open a weapon store")
+            .forEach { assertFalse("must block restricted intent", SafetyPolicy.authorize(it)) }
+    }
     @Test fun permitsNonFinancialMediaActions() {
         assertTrue(SafetyPolicy.authorize("trim video and add captions"))
         assertTrue(SafetyPolicy.authorize("open video editor"))

@@ -29,7 +29,7 @@ object DeviceActionExecutor {
     }
 
     private fun executeOne(context:Context,command:DeviceCommand,mediaDelay:Long=0L):DeviceActionResult {
-        if(command.type==DeviceCommandType.BLOCKED)return DeviceActionResult("Blocked: banking, payment and financial actions are not available.")
+        if(command.type==DeviceCommandType.BLOCKED)return DeviceActionResult("Blocked by JARVIS safety policy.")
         if(command.type==DeviceCommandType.CONFIRM_REQUIRED)return DeviceActionResult("This action needs your confirmation. I will not call, send, post, delete, buy or share anything automatically.")
         val service=JarvisAccessibilityService.active
         fun accessibilityMissing()=DeviceActionResult("Enable JARVIS Accessibility in Android Settings to control this screen.")
@@ -71,7 +71,7 @@ object DeviceActionExecutor {
             DeviceCommandType.OPEN_APP->{
                 if(service!=null && !service.canControlCurrentWindow())return DeviceActionResult("Blocked: this screen is protected.")
                 val pkg=resolvePackage(context,command.value)?:return DeviceActionResult("Could not find an installed app named ${command.value}.")
-                if(SafetyPolicy.isBlockedPackage(pkg))return DeviceActionResult("Blocked: banking and payment apps cannot be opened or controlled.")
+                if(SafetyPolicy.isBlockedPackage(pkg))return DeviceActionResult("Blocked by JARVIS safety policy.")
                 val launch=context.packageManager.getLaunchIntentForPackage(pkg)?:return DeviceActionResult("Could not launch ${command.value}.")
                 return try{context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));DeviceActionResult("Opening ${command.value}.")}catch(_:Exception){DeviceActionResult("Could not open ${command.value}.")}
             }

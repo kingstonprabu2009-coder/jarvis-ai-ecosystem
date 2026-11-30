@@ -94,3 +94,17 @@ The Android VOICE screen identifies the model and its license. No Android system
 | [Cloudflare Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/) | Workers AI is available on Workers Free with a shared 10,000 Neurons/day free allocation; requests above the free allocation fail on Free instead of requiring a paid upgrade. | Attachment inference is included in the existing shared per-user/account Neuron budget. Vision input is conservatively budgeted at 8,192 estimated tokens per image/frame plus up to 320 output tokens; these are estimates marked `estimated_tokens`, not provider-reported usage. No paid plan or prepaid credits are configured. |
 
 Attachment policy: files are processed only after the user selects them and confirms the SEND consent checkbox. Images are downscaled/compressed in memory; videos are reduced to up to three still frames; TXT, MD, CSV and JSON text are supported. PDF and other binary documents are not supported. JARVIS does not persist attachment bytes in D1/R2 or cloud memory; all attachment requests are excluded from automatic memory saving. The chat UI warns against sending private, financial, password or OTP data. The Android API-key vault uses non-exportable Android Keystore AES-256-GCM keys; stored provider keys are not sent to the Worker and are not connected to provider APIs yet.
+
+
+## 2026-11-30 — Video editing pipeline
+
+| Source | License | Use in JARVIS |
+|---|---|---|
+| [AndroidX Media3 Transformer guide](https://developer.android.com/media/media3/transformer) | AndroidX Media3 libraries are Apache-2.0. | Local clip sequencing, H.264/AAC export, speed providers and composition. |
+| [Media3 BitmapOverlay API](https://developer.android.com/reference/androidx/media3/effect/BitmapOverlay) | AndroidX Media3 / Apache-2.0. | Static title, product-name, category and per-product price overlays. |
+| [Media3 HslAdjustment API](https://developer.android.com/reference/androidx/media3/effect/HslAdjustment.Builder) | AndroidX Media3 / Apache-2.0. | Local hue, saturation and lightness adjustments. |
+| [Media3 Presentation API](https://developer.android.com/reference/androidx/media3/effect/Presentation) and [SpeedProvider API](https://developer.android.com/reference/androidx/media3/common/audio/SpeedProvider) | AndroidX Media3 / Apache-2.0. | 1080p aspect-ratio output and timestamp-based speed-ramp keyframes. |
+
+No paid/commercial editing SDK, paid API, Flow automation, CapCut automation, music library or voice library was added. CI creates a short synthetic video and tone with the runner-installed FFmpeg package solely to verify the export pipeline; no third-party footage or audio is packaged.
+
+| [Android shared media storage / MediaStore](https://developer.android.com/training/data-storage/shared/media) | Android platform API | Completed MP4 exports are published to the user-visible `Movies/JARVIS` collection on Android 10+; app-private working files remain in the app export directory. |
