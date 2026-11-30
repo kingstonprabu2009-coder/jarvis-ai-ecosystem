@@ -358,3 +358,8 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Added D1-backed per-source-IP-hash auth throttling: login is capped at 10 attempts per 15-minute window; registration at 5 per hour. The Worker stores only a keyed SHA-256 hash derived with the existing Worker secret, never the raw client IP. Expired windows are pruned during requests and rate-limited responses include `Retry-After`.
 - Added migration `0005_auth_rate_limits.sql` and static security regression checks for exact-origin CORS, no hardcoded owner-email fallback, auth throttling and preservation of the existing safety gate. CI brain-tests now runs these checks.
 - This is an initial security-hardening slice; comprehensive penetration testing, abuse simulation and full role/tenant isolation review remain UNFINISHED.
+
+## Part 4 — device action safety enforcement — 30 Nov 2026
+- Commit `799722d` adds a shared pre-execution check over parsed device-action targets. Protected financial/restricted targets are blocked before app launch, media search or screen taps; sensitive actions return a confirmation-required response. STOP remains immediate.
+- Existing `SafetyPolicyTest` already covers blocked app packages, restricted intent strings, financial actions and password/OTP screen detection; no new category names or search instructions were added.
+- The first commit contains the executor guard only; no test-file changes were made because the existing safety tests already cover the policy predicates. Full Android CI verification is pending.
