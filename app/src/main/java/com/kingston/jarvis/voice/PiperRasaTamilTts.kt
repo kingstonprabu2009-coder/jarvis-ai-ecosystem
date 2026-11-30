@@ -42,9 +42,10 @@ class PiperRasaTamilTts(context: Context) {
     /** Measures time until complete synthesized audio is ready (the bundled JNI callback API is intentionally avoided). */
     fun benchmarkFirstAudioMs(text: String): Long {
         require(text.isNotBlank()) { "No Tamil text to benchmark" }
+        val firstSentence = splitSentences(text).first()
         val started = System.nanoTime()
-        val generated = synthesize(text)
-        check(generated.samples.isNotEmpty()) { "sherpa-onnx produced no audio samples" }
+        val generated = synthesize(firstSentence)
+        check(generated.samples.isNotEmpty()) { "sherpa-onnx produced no first-sentence audio samples" }
         return (System.nanoTime() - started) / 1_000_000L
     }
 
@@ -59,49 +60,62 @@ class PiperRasaTamilTts(context: Context) {
 
     private fun streamSpeech(text: String, onAmplitude: (Float) -> Unit): String {
         require(text.isNotBlank()) { "No Tamil text to speak" }
-        val generated = synthesize(text)
-        val samples = generated.samples
-        check(samples.isNotEmpty()) { "Piper Rasa generated no audio samples" }
-        val sampleRate = generated.sampleRate
-        val minBuffer = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        check(minBuffer > 0) { "Android audio output is unavailable ($minBuffer)" }
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(max(minBuffer, 8192))
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
-        audioTrack = track
-        track.play()
+        val sentences = splitSentences(text)
+        var track: AudioTrack? = null
         try {
-            var offset = 0
-            val chunkSize = 2048
-            while (offset < samples.size && !cancelled.get()) {
-                val count = minOf(chunkSize, samples.size - offset)
-                var energy = 0f
-                val pcm = ShortArray(count) { i ->
-                    val sample = samples[offset + i]
-                    energy += sample * sample
-                    (sample.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+            sentences.forEach { sentence ->
+                if (cancelled.get()) return@forEach
+                // Synthesize only the next sentence, then immediately enqueue it for playback.
+                // This avoids waiting for an entire paragraph before the user hears anything.
+                val generated = synthesize(sentence)
+                val samples = generated.samples
+                check(samples.isNotEmpty()) { "Piper Rasa generated no audio samples" }
+                val sampleRate = generated.sampleRate
+                val outputTrack = track ?: run {
+                    val minBuffer = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                    check(minBuffer > 0) { "Android audio output is unavailable ($minBuffer)" }
+                    AudioTrack.Builder()
+                        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                        .setAudioFormat(AudioFormat.Builder().setSampleRate(sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                        .setBufferSizeInBytes(max(minBuffer, 16384))
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build()
+                        .also { created -> track = created; audioTrack = created; created.play() }
                 }
-                val level = (sqrt(energy / count) * 3.2f).coerceIn(0f, 1f)
-                main.post { if (!cancelled.get()) onAmplitude(level) }
-                var writtenOffset = 0
-                while (writtenOffset < pcm.size && !cancelled.get()) {
-                    val written = track.write(pcm, writtenOffset, pcm.size - writtenOffset, AudioTrack.WRITE_BLOCKING)
-                    if (written <= 0) break
-                    writtenOffset += written
+                var offset = 0
+                val chunkSize = 2048
+                while (offset < samples.size && !cancelled.get()) {
+                    val count = minOf(chunkSize, samples.size - offset)
+                    var energy = 0f
+                    val pcm = ShortArray(count) { i ->
+                        val sample = samples[offset + i]
+                        energy += sample * sample
+                        (sample.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                    }
+                    val level = (sqrt(energy / count) * 3.2f).coerceIn(0f, 1f)
+                    main.post { if (!cancelled.get()) onAmplitude(level) }
+                    var writtenOffset = 0
+                    while (writtenOffset < pcm.size && !cancelled.get()) {
+                        val written = outputTrack.write(pcm, writtenOffset, pcm.size - writtenOffset, AudioTrack.WRITE_BLOCKING)
+                        if (written <= 0) break
+                        writtenOffset += written
+                    }
+                    if (writtenOffset != pcm.size) break
+                    offset += count
                 }
-                if (writtenOffset != pcm.size) break
-                offset += count
             }
         } finally {
-            runCatching { track.stop() }
-            track.release()
-            if (audioTrack === track) audioTrack = null
+            track?.let {
+                runCatching { it.stop() }
+                it.release()
+                if (audioTrack === it) audioTrack = null
+            }
         }
         return if (cancelled.get()) "Piper Rasa Male speech stopped." else "Speaking with Piper Rasa Male · offline Tamil · sherpa-onnx."
     }
+
+    private fun splitSentences(text: String): List<String> =
+        text.trim().split(Regex("(?<=[.!?।])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
 
     private fun synthesize(text: String): com.k2fsa.sherpa.onnx.GeneratedAudio {
         require(text.isNotBlank()) { "No Tamil text to synthesize" }
