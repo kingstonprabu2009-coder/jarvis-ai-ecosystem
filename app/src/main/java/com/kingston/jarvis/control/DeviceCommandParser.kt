@@ -16,28 +16,41 @@ object DeviceCommandParser {
         if (raw.equals("stop", true) || raw.equals("jarvis stop", true) || raw.equals("jarvis, stop", true)) {
             return listOf(DeviceCommand(DeviceCommandType.STOP))
         }
-        val clean = raw.replace(Regex("(?i)^jarvis[, ]+"), "").trim()
+        val clean = applyCorrection(raw.replace(Regex("(?i)^jarvis[, ]+"), "").trim())
         if (clean.isEmpty()) return null
         if (com.kingston.jarvis.security.SafetyPolicy.isFinancialIntent(clean) || com.kingston.jarvis.security.SafetyPolicy.isRestrictedIntent(clean)) return listOf(DeviceCommand(DeviceCommandType.BLOCKED))
         if (com.kingston.jarvis.security.SafetyPolicy.requiresConfirmation(clean)) return listOf(DeviceCommand(DeviceCommandType.CONFIRM_REQUIRED))
 
         if (clean.equals("open something and play",true) || clean.equals("open something play",true)) return listOf(DeviceCommand(DeviceCommandType.OPEN_AND_PLAY))
         Regex("(?i)^search and play video(?: for)?\\s+(.+)$").find(clean)?.let { return listOf(DeviceCommand(DeviceCommandType.SEARCH_VIDEO,it.groupValues[1].trim())) }
-        val parts = clean.split(Regex("(?i)\\s*(?:\\band then\\b|\\bthen\\b|\\band\\b|\\bpanni\\b|பிறகு|அப்புறம்|[,;])\\s*"))
-            .map { it.trim() }.filter { it.isNotEmpty() }
+        val parts = splitCommands(clean)
         if (parts.isEmpty()) return null
         val parsed = parts.map { parseOne(it) ?: return null }
         return parsed
     }
 
+    /** A spoken correction replaces the immediately preceding command; the resulting full chain is safety-checked again. */
+    private fun applyCorrection(input:String):String {
+        val marker=Regex("(?i)\\b(?:actually|i mean|i meant|no(?:,?\\s+instead)?|rather|correction|make that)\\b").findAll(input).lastOrNull()?:return input
+        val correction=input.substring(marker.range.last+1).trim().trimStart(',',':','-')
+        val prefix=splitCommands(input.substring(0,marker.range.first)).filterNot{it.equals("no",true)}
+        val correctedParts=splitCommands(correction)
+        if(correctedParts.isEmpty()||correctedParts.any{parseOne(it)==null})return input
+        val kept=if(prefix.isEmpty())emptyList() else prefix.dropLast(1)
+        return (kept+correctedParts).joinToString(" then ")
+    }
+
+    private fun splitCommands(input:String):List<String> = input.split(Regex("(?i)\\s*(?:\\band then\\b|\\bthen\\b|\\band\\b|\\bpanni\\b|பிறகு|அப்புறம்|[,;])\\s*"))
+        .map{it.trim()}.filter{it.isNotEmpty()}
+
     private fun parseOne(input: String): DeviceCommand? {
         val s = input.lowercase().trim().trimEnd('.', '!', '?')
         if (s in setOf("stop", "cancel", "niruthu", "நிறுத்து")) return DeviceCommand(DeviceCommandType.STOP)
         if (s in setOf("back", "go back", "back po", "pinnaadi po", "திரும்பு")) return DeviceCommand(DeviceCommandType.BACK)
-        if (s in setOf("home", "go home", "home ku po", "வீடு")) return DeviceCommand(DeviceCommandType.HOME)
+        if (s in setOf("home", "go home", "home ku po", "வீடு", "leave jarvis app", "close jarvis app", "close jarvis", "exit jarvis", "leave this app", "leave app", "exit app", "minimize app", "veliya po", "app vittu veliya po")) return DeviceCommand(DeviceCommandType.HOME)
         if (s in setOf("recents", "recent apps", "show recents", "recent")) return DeviceCommand(DeviceCommandType.RECENTS)
-        if (s in setOf("scroll down", "scroll more", "more down", "innum keezha", "konjam keezha", "கீழே")) return DeviceCommand(DeviceCommandType.SCROLL_DOWN)
-        if (s in setOf("scroll up", "more up", "konjam mela", "மேலே")) return DeviceCommand(DeviceCommandType.SCROLL_UP)
+        if (s in setOf("scroll down", "scroll more", "more down", "down", "innum keezha", "konjam keezha", "கீழே")) return DeviceCommand(DeviceCommandType.SCROLL_DOWN)
+        if (s in setOf("scroll up", "more up", "up", "konjam mela", "மேலே")) return DeviceCommand(DeviceCommandType.SCROLL_UP)
         if (s in setOf("move left", "swipe left", "left")) return DeviceCommand(DeviceCommandType.MOVE_LEFT)
         if (s in setOf("move right", "swipe right", "right")) return DeviceCommand(DeviceCommandType.MOVE_RIGHT)
         if (s in setOf("move up", "swipe up")) return DeviceCommand(DeviceCommandType.MOVE_UP)
@@ -46,7 +59,7 @@ object DeviceCommandParser {
         if (s in setOf("volume up", "increase volume", "sound up", "saththam athigama")) return DeviceCommand(DeviceCommandType.VOLUME_UP)
         if (s in setOf("volume down", "decrease volume", "sound down", "saththam kammi")) return DeviceCommand(DeviceCommandType.VOLUME_DOWN)
         if (s in setOf("mute", "mute volume", "silent")) return DeviceCommand(DeviceCommandType.MUTE)
-        if (s in setOf("stop music", "pause music", "pause", "music pause")) return DeviceCommand(DeviceCommandType.PAUSE_MEDIA)
+        if (s in setOf("stop music", "pause music", "pause", "pause it", "stop it", "music pause")) return DeviceCommand(DeviceCommandType.PAUSE_MEDIA)
         if (s in setOf("play", "play that", "play it", "adha play pannu", "and play", "play last") || Regex("(?i)^(?:indha|andha|this|that).*?(?:song|paattu).*play.*$").matches(s)) return DeviceCommand(DeviceCommandType.PLAY_LAST)
         if (s in setOf("open something and play", "open something play", "play something", "play music")) return DeviceCommand(DeviceCommandType.OPEN_AND_PLAY)
         if (s == "tap that" || s == "tap it") return DeviceCommand(DeviceCommandType.TAP, "")

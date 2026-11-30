@@ -375,6 +375,7 @@ class MainActivity:ComponentActivity(){
     }}
     val keyboard=LocalSoftwareKeyboardController.current
     val stopVoiceSession:()->Unit = {
+        DeviceActionExecutor.cancelPendingActions()
         voiceSessionGate.stop()
         liveSessionId += 1
         liveSessionActive=false

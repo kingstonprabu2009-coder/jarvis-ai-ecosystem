@@ -13,14 +13,25 @@ import com.kingston.jarvis.security.SafetyPolicy
  data class DeviceActionResult(val message:String,val sensitive:Boolean=false,val stopSession:Boolean=false)
 
 object DeviceActionExecutor {
+    private val pendingLock=Any()
+    private val mediaHandler=Handler(Looper.getMainLooper())
+    private val pendingMediaCallbacks=mutableSetOf<Runnable>()
+
+    /** Cancels delayed media actions when STOP is spoken or the Live session ends. */
+    fun cancelPendingActions(){
+        synchronized(pendingLock){pendingMediaCallbacks.forEach{mediaHandler.removeCallbacks(it)};pendingMediaCallbacks.clear()}
+    }
+
     fun execute(context:Context,input:String):DeviceActionResult? {
         val commands=DeviceCommandParser.parse(input)?:return null
         when(DeviceActionSafetyGate.evaluate(commands)) {
-            DeviceActionGateDecision.STOP -> return DeviceActionResult("Stopping the Live session.",stopSession=true)
+            DeviceActionGateDecision.STOP -> {cancelPendingActions();return DeviceActionResult("Stopping the Live session.",stopSession=true)}
             DeviceActionGateDecision.BLOCKED -> return DeviceActionResult("Blocked by JARVIS safety policy.")
             DeviceActionGateDecision.CONFIRM_REQUIRED -> return DeviceActionResult("This action needs your confirmation. I will not call, send, post, delete, buy or share anything automatically.")
             DeviceActionGateDecision.ALLOW -> Unit
         }
+        val screenActions=setOf(DeviceCommandType.BACK,DeviceCommandType.HOME,DeviceCommandType.RECENTS,DeviceCommandType.SCROLL_UP,DeviceCommandType.SCROLL_DOWN,DeviceCommandType.MOVE_LEFT,DeviceCommandType.MOVE_RIGHT,DeviceCommandType.MOVE_UP,DeviceCommandType.MOVE_DOWN,DeviceCommandType.TAP,DeviceCommandType.READ_SCREEN,DeviceCommandType.OPEN_APP,DeviceCommandType.OPEN_AND_PLAY,DeviceCommandType.PLAY_LAST,DeviceCommandType.PAUSE_MEDIA,DeviceCommandType.SEARCH_MUSIC,DeviceCommandType.SEARCH_VIDEO)
+        if(commands.any{it.type in screenActions}&&JarvisAccessibilityService.active==null)return DeviceActionResult("Enable JARVIS Accessibility in Android Settings to verify the active screen before controlling it.")
         val messages=mutableListOf<String>()
         var sensitive=false
         commands.forEachIndexed { index,command ->
@@ -37,10 +48,10 @@ object DeviceActionExecutor {
         if(command.type==DeviceCommandType.BLOCKED)return DeviceActionResult("Blocked by JARVIS safety policy.")
         if(command.type==DeviceCommandType.CONFIRM_REQUIRED)return DeviceActionResult("This action needs your confirmation. I will not call, send, post, delete, buy or share anything automatically.")
         val service=JarvisAccessibilityService.active
-        // One shared preflight protects every action type, including system settings actions
-        // that do not themselves go through AccessibilityNodeInfo.
+        fun accessibilityMissing()=DeviceActionResult("Enable JARVIS Accessibility in Android Settings to verify the active screen before controlling it.")
+        // One shared preflight protects every action type, including settings actions that
+        // do not themselves go through AccessibilityNodeInfo.
         if(service!=null && !service.canControlCurrentWindow())return DeviceActionResult("Blocked: this screen is protected.")
-        fun accessibilityMissing()=DeviceActionResult("Enable JARVIS Accessibility in Android Settings to control this screen.")
         return when(command.type){
             DeviceCommandType.BACK->if(service?.safeBack()==true)DeviceActionResult("Going back.") else accessibilityMissing()
             DeviceCommandType.HOME->if(service?.safeHome()==true)DeviceActionResult("Going to Home.") else accessibilityMissing()
@@ -126,10 +137,14 @@ object DeviceActionExecutor {
     }
 
     private fun dispatchMedia(context:Context,keyCode:Int,delay:Long){
-        Handler(Looper.getMainLooper()).postDelayed({
+        lateinit var task:Runnable
+        task=Runnable{
+            synchronized(pendingLock){pendingMediaCallbacks.remove(task)}
+            if(JarvisAccessibilityService.active?.canControlCurrentWindow()!=true)return@Runnable
             val audio=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,keyCode))
             audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP,keyCode))
-        },delay)
+        }
+        synchronized(pendingLock){pendingMediaCallbacks.add(task);mediaHandler.postDelayed(task,delay.coerceIn(0L,5000L))}
     }
 }

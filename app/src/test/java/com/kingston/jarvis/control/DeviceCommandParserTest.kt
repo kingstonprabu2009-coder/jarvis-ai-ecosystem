@@ -56,6 +56,14 @@ class DeviceCommandParserTest {
         assertEquals(DeviceActionGateDecision.CONFIRM_REQUIRED, DeviceActionSafetyGate.evaluate(listOf(DeviceCommand(DeviceCommandType.TAP, "Send"))))
     }
 
+    @Test fun canLeaveJarvisAndApplySpokenCorrectionsToTheLastStep() {
+        assertEquals(DeviceCommandType.HOME, DeviceCommandParser.parse("leave JARVIS app")?.single()?.type)
+        assertEquals(DeviceCommandType.HOME, DeviceCommandParser.parse("close Jarvis")?.single()?.type)
+        assertEquals(listOf(DeviceCommandType.SCROLL_DOWN),DeviceCommandParser.parse("scroll up, no down")?.map{it.type})
+        assertEquals(listOf(DeviceCommandType.OPEN_APP,DeviceCommandType.PAUSE_MEDIA),DeviceCommandParser.parse("open Spotify then play that, actually pause it")?.map{it.type})
+        assertEquals(DeviceActionGateDecision.CONFIRM_REQUIRED,DeviceActionSafetyGate.evaluate(requireNotNull(DeviceCommandParser.parse("scroll up, no send a message"))))
+    }
+
     @Test fun multiStepCommandsPreserveOrder() {
         val actions = DeviceCommandParser.parse("move left then scroll down then go back")
         assertEquals(listOf(DeviceCommandType.MOVE_LEFT, DeviceCommandType.SCROLL_DOWN, DeviceCommandType.BACK), actions?.map { it.type })
