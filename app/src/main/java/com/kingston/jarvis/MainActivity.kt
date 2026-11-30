@@ -53,6 +53,7 @@ import com.kingston.jarvis.brain.PromptLibraryStore
 import com.kingston.jarvis.control.DeviceActionExecutor
 import com.kingston.jarvis.brain.LocalModelManager
 import com.kingston.jarvis.media.VideoEditor
+import com.kingston.jarvis.media.ClipMotionPlanner
 import com.kingston.jarvis.media.ChatAttachmentProcessor
 import com.kingston.jarvis.media.VideoSegment
 import com.kingston.jarvis.media.VideoEditProject
@@ -830,7 +831,7 @@ class MainActivity:ComponentActivity(){
                                 OutlinedTextField(value=segment.productName,onValueChange={value->val updated=editProject.segments.toMutableList();updated[index]=segment.copy(productName=value);updateEditProject(editProject.copy(segments=updated))},modifier=Modifier.fillMaxWidth(),label={Text("Product name (supplied only)")},singleLine=true)
                                 OutlinedTextField(value=segment.priceBadge,onValueChange={value->val updated=editProject.segments.toMutableList();updated[index]=segment.copy(priceBadge=value);updateEditProject(editProject.copy(segments=updated))},modifier=Modifier.fillMaxWidth(),label={Text("Individual price badge")},singleLine=true)
                                 OutlinedTextField(value=segment.suppliedDetails,onValueChange={value->val updated=editProject.segments.toMutableList();updated[index]=segment.copy(suppliedDetails=value);updateEditProject(editProject.copy(segments=updated))},modifier=Modifier.fillMaxWidth(),label={Text("Supplied product details · no invented claims")},singleLine=true)
-                                TextButton(onClick={val current=ClipMotionPlanner.presets.indexOf(segment.motionPreset).coerceAtLeast(0);val next=ClipMotionPlanner.presets[(current+1)%ClipMotionPlanner.presets.size];val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionPreset=next);updateEditProject(editProject.copy(segments=updated))}){Text("CAMERA MOTION · ${segment.motionPreset.replace('_',' ')}  ↻",color=cyan,fontSize=10.sp)}
+                                TextButton(onClick={val current=ClipMotionPlanner.presets.indexOf(segment.motionPreset).coerceAtLeast(0);val next=ClipMotionPlanner.presets[(current+1)%ClipMotionPlanner.presets.size];val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionPreset=next);updateEditProject(editProject.copy(segments=updated))}){Text("CAMERA MOTION · ${segment.motionPreset}  ↻",color=cyan,fontSize=10.sp)}
                             }
                         }
                         SettingChoice("Export aspect ratio",editProject.aspectRatio){updateEditProject(editProject.copy(aspectRatio=if(editProject.aspectRatio=="9:16")"16:9" else "9:16"))}

@@ -347,3 +347,8 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Audit found permissive wildcard CORS fallback. Replaced it with exact-origin matching against optional `JARVIS_ALLOWED_ORIGIN`; unmatched browser preflights receive 403, and native Android requests (no Origin header) continue without CORS headers.
 - Audit also found an owner-email literal in the tracked Worker config and a source fallback. Removed the tracked value and fallback; owner bootstrap now requires an explicitly configured `JARVIS_OWNER_EMAIL` and otherwise stays disabled. Existing owner sessions are role-based and are not changed by this edit. The email value is intentionally not reproduced in this report.
 - Worker TypeScript typecheck and full CI deployment/emulator verification are pending. This is an initial audit pass, not a claim that the complete security audit is finished.
+
+
+## Part 7 camera-motion compile repair — 30 Nov 2026
+- CI run `46389392460` exposed two compile issues in the new per-clip motion UI: `MainActivity` lacked the `ClipMotionPlanner` import, and the display-only character replacement expression caused a Kotlin overload/type mismatch. Added the explicit import and display the stable preset identifier directly.
+- Backend tests, Worker typecheck/deployment and Tanglish cleanup passed in `46389392460`; Android compilation failed before emulator/release proof. The fix is committed separately and requires a new full CI run.
