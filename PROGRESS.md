@@ -469,3 +469,10 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Added one shared preflight before every device action, including system-setting actions. TAP, SCROLL and TYPE now re-check that the resulting window remains safe before reporting success.
 - Added a whole-chain safety gate: if any step needs confirmation, the complete chain is rejected before a preceding safe-looking step can execute; blocked steps reject the chain, while STOP immediately stops the Live session.
 - Added JVM tests for browser-rendered payment/credential screens and whole-chain ALLOW/BLOCKED/CONFIRM_REQUIRED/STOP decisions. Local changes are not pushed until the active VOICE CI run completes.
+
+### CI 46428584163 — VOICE speed slider and orb smoke verification — 30 Nov 2026
+- Run completed SUCCESS on commit `57432ef18464b24ced87955a3159b5b2c7ecebaf`; brain tests, Cloud Worker typecheck, Android build/unit tests, Tanglish cleanup and emulator tests all passed. All 8 instrumentation tests passed (`OK (8 tests)`).
+- `test04OrbRendersEveryShapeAndVoiceState` now opens VOICE and asserts the persistent `Speech speed` label and `speech-speed-slider` control are displayed before continuing the orb shape/state/gesture checks. This verifies the UI is present; the underlying Piper Rasa Tamil and Kitten English engines both consume the persisted 0.75×–1.25× setting.
+- `test03BackgroundServicePersistsAndNotificationCanStopIt` also passed again. No physical-phone microphone or speaker test is claimed. Cloud deployment remained disabled.
+- Run proof artifacts: `JARVIS-emulator-proof` ID `15384503530`, `JARVIS-release-APK` ID `15382717691`, `JARVIS-test-reports` ID `15382652861`.
+- A6 item 3 — VOICE — is CI verified. A6 item 4 device-action safety hardening is committed locally as `aadca16` and remains unpushed until this run completed; it is now eligible for the next CI run.
