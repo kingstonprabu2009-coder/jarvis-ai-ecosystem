@@ -352,3 +352,9 @@ The current APK is a functional prototype, not the full commercial-grade assista
 ## Part 7 camera-motion compile repair — 30 Nov 2026
 - CI run `46389392460` exposed two compile issues in the new per-clip motion UI: `MainActivity` lacked the `ClipMotionPlanner` import, and the display-only character replacement expression caused a Kotlin overload/type mismatch. Added the explicit import and display the stable preset identifier directly.
 - Backend tests, Worker typecheck/deployment and Tanglish cleanup passed in `46389392460`; Android compilation failed before emulator/release proof. The fix is committed separately and requires a new full CI run.
+
+
+## Part 8 — auth rate limiting and security regression tests — 30 Nov 2026
+- Added D1-backed per-source-IP-hash auth throttling: login is capped at 10 attempts per 15-minute window; registration at 5 per hour. The Worker stores only a keyed SHA-256 hash derived with the existing Worker secret, never the raw client IP. Expired windows are pruned during requests and rate-limited responses include `Retry-After`.
+- Added migration `0005_auth_rate_limits.sql` and static security regression checks for exact-origin CORS, no hardcoded owner-email fallback, auth throttling and preservation of the existing safety gate. CI brain-tests now runs these checks.
+- This is an initial security-hardening slice; comprehensive penetration testing, abuse simulation and full role/tenant isolation review remain UNFINISHED.

@@ -73,6 +73,14 @@ function token(){const b=new Uint8Array(32);crypto.getRandomValues(b);return b64
 async function body<T>(r:Request):Promise<T>{return await r.json() as T;}
 async function userId(req:Request,env:Env){const t=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");if(!t)throw new Error("AUTH_REQUIRED");const row=await env.DB.prepare("SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?").bind(await sha(t),now()).first<{user_id:string}>();if(!row)throw new Error("SESSION_EXPIRED");return row.user_id;}
 async function requireAdmin(uid:string,env:Env){const row=await env.DB.prepare("SELECT role FROM users WHERE id=?").bind(uid).first<{role:string}>();if(!row||!["owner","admin"].includes(row.role))throw new Error("ADMIN_REQUIRED");return row.role;}
+async function authAttemptAllowed(req:Request,env:Env,action:string,windowSeconds:number,maxAttempts:number){
+ const sourceIp=req.headers.get("CF-Connecting-IP")||"unknown";
+ const ipHash=await sha(`${env.JARVIS_INGEST_TOKEN||"jarvis-auth-rate-limit"}:${sourceIp}`);
+ const current=now(),windowStart=Math.floor(current/windowSeconds)*windowSeconds;
+ await env.DB.prepare("DELETE FROM auth_rate_limits WHERE window_start<?").bind(current-Math.max(windowSeconds*2,3600)).run();
+ const row=await env.DB.prepare("INSERT INTO auth_rate_limits(ip_hash,action,window_start,attempts) VALUES(?,?,?,1) ON CONFLICT(ip_hash,action) DO UPDATE SET window_start=excluded.window_start,attempts=CASE WHEN auth_rate_limits.window_start=excluded.window_start THEN auth_rate_limits.attempts+1 ELSE 1 END RETURNING attempts").bind(ipHash,action,windowStart).first<{attempts:number}>();
+ return {allowed:Number(row?.attempts||0)<=maxAttempts,retryAfter:Math.max(1,windowStart+windowSeconds-current)};
+}
 function isBlocked(s:string){return /\b(pay|payment|gpay|phonepe|paytm|upi|bank|banking|wallet|bank account|transfer money|send money|withdraw|deposit money|trade stocks|buy stocks|sell stocks|wire transfer|casino|gambl\w*|betting|sportsbook|poker|lottery|vape|tobacco|alcohol|beer|wine|liquor|cannabis|marijuana|weed|drugs?|porn|adult|firearms?|weapons?|knives?|self.defense)\b/i.test(s);}
 const SAFE_KNOWLEDGE_LICENSES=new Set(["mit","apache-2.0","bsd-2-clause","bsd-3-clause","isc","mpl-2.0","cc0-1.0","cc-by-4.0","unlicense"]);
 const SAFE_KNOWLEDGE_TOPICS=["android","kotlin","jetpack","compose","media3","cloudflare","workers","d1","python","github","hugging face","huggingface","gradle","git","sqlite","sql","termux","piper","sherpa","onnx","speech recognition","text to speech","image processing","video editing","accessibility service","rest api","api design","open source","machine learning","software development","mobile app","android app","java","typescript","javascript","ci/cd","github actions","room database","local model","gguf","prompt engineering","image prompt","video prompt"];
@@ -244,6 +252,8 @@ async function route(req:Request,env:Env):Promise<Response>{
   }
  }
  if(path==="/v1/auth/register"&&method==="POST"){
+  const rate=await authAttemptAllowed(req,env,"register",3600,5);
+  if(!rate.allowed)return json({error:"Too many registration attempts. Try again later."},429,{"retry-after":String(rate.retryAfter)});
   const x=await body<{email:string,name:string,password:string,invite_code:string}>(req);
   const email=(x.email||"").trim().toLowerCase(),name=(x.name||"").trim(),password=x.password||"",inviteCode=x.invite_code||"";
   if(!email||!name||!password||password.length<10||!inviteCode)return json({error:"Email, name, invite code and password (10+ characters) required"},400);
@@ -282,6 +292,8 @@ async function route(req:Request,env:Env):Promise<Response>{
   return json({user_id:id,access_token:session,token_type:"Bearer",expires_in:2592000,role});
  }
  if(path==="/v1/auth/login"&&method==="POST"){
+  const rate=await authAttemptAllowed(req,env,"login",900,10);
+  if(!rate.allowed)return json({error:"Too many login attempts. Try again later."},429,{"retry-after":String(rate.retryAfter)});
   const x=await body<{email:string,password:string}>(req),row=await env.DB.prepare("SELECT id,password_salt,password_hash,role FROM users WHERE email=?").bind((x.email||"").toLowerCase()).first<any>();
   if(!row||await passwordHash(x.password||"",row.password_salt)!==row.password_hash)return json({error:"Invalid credentials"},401);
   const session=token();await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)").bind(await sha(session),row.id,now()+2592000,now()).run();

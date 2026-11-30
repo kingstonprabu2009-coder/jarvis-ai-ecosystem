@@ -30,7 +30,7 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: pip install -r backend/requirements.txt
-      - run: PYTHONPATH=backend:data_pipeline pytest -q backend/tests data_pipeline/test_pipeline.py data_pipeline/test_edit_plan_validator.py
+      - run: PYTHONPATH=backend:data_pipeline pytest -q backend/tests data_pipeline/test_pipeline.py data_pipeline/test_edit_plan_validator.py cloud/worker/test_security_policy.py
   cloud-worker-check:
     runs-on: ubuntu-latest
     defaults:
