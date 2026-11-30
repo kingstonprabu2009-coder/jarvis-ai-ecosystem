@@ -20,5 +20,7 @@ object SafetyPolicy {
             t.contains("enter password") || t.contains("passcode") || t.contains("cvv") || t.contains("one-time password") ||
             t.contains("one time password") || t.contains("verification code") || t.contains("enter otp") || t.contains("enter pin") || t.contains("security code")
     }
+    // Chat text is informational and does not execute device actions. Keep financial and restricted-content blocks, but do not apply external-action confirmation keywords (e.g. “send a message”) to ordinary conversation.
+    fun authorizeChat(prompt:String)=!isFinancialIntent(prompt) && !isRestrictedIntent(prompt)
     fun authorize(action:String,packageName:String?=null)=!isBlockedPackage(packageName) && !isFinancialIntent(action) && !isRestrictedIntent(action) && !requiresConfirmation(action)
 }

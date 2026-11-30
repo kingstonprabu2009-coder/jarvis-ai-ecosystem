@@ -816,14 +816,14 @@ class MainActivity:ComponentActivity(){
                                     DropdownMenuItem(text={Text("File")},onClick={chatAttachmentMenu=false;chatAttachmentPicker.launch(arrayOf("*/*"))})
                                 }
                             }
-                            OutlinedTextField(value=chatDraft,onValueChange={chatDraft=it},modifier=Modifier.weight(1f),placeholder={Text("Message JARVIS…")},singleLine=false,maxLines=3)
+                            OutlinedTextField(value=chatDraft,onValueChange={chatDraft=it},modifier=Modifier.weight(1f).testTag("chat-draft-input"),placeholder={Text("Message JARVIS…")},singleLine=false,maxLines=3)
                             Button(onClick={
                                 val typedPrompt=chatDraft.trim()
                                 val selectedUris=chatAttachments.toList()
                                 val prompt=typedPrompt.ifBlank{"Please inspect and summarize the attached media or file."}
                                 val displayPrompt=prompt+(if(selectedUris.isNotEmpty())"\nAttachments: "+selectedUris.joinToString{ChatAttachmentProcessor.displayName(context,it)} else "")
                                 if((typedPrompt.isNotEmpty()||selectedUris.isNotEmpty())&&!chatBusy){
-                                    if(!SafetyPolicy.authorize(prompt)){taskStatus="Blocked by safety policy";taskSource="Chat";mode=5}
+                                    if(!SafetyPolicy.authorizeChat(prompt)){taskStatus="Blocked by safety policy";taskSource="Chat";mode=5}
                                     else{
                                         chatBusy=true;chatSources=emptyList();taskSource="Chat";taskStatus="Preparing user-selected attachments";task=prompt;taskPlan=listOf("Process selected files locally","Send explicit user-selected content to Cloudflare Workers AI","Check and display the real response");mode=2
                                         chatMessages=chatMessages+(displayPrompt to "Thinking…")

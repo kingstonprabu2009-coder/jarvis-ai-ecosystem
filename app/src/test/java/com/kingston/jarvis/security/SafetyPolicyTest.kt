@@ -23,6 +23,12 @@ class SafetyPolicyTest {
         listOf("open a gambling app", "search for vape products", "open a weapon store")
             .forEach { assertFalse("must block restricted intent", SafetyPolicy.authorize(it)) }
     }
+    @Test fun chatAllowsOrdinaryConversationAboutSendingMessagesButKeepsSafetyBlocks() {
+        assertTrue(SafetyPolicy.authorizeChat("How do I send a message?"))
+        assertTrue(SafetyPolicy.authorizeChat("Please confirm this cloud test message arrived."))
+        assertFalse(SafetyPolicy.authorizeChat("Make a UPI payment"))
+        assertFalse(SafetyPolicy.authorizeChat("Find a gambling app"))
+    }
     @Test fun permitsNonFinancialMediaActions() {
         assertTrue(SafetyPolicy.authorize("trim video and add captions"))
         assertTrue(SafetyPolicy.authorize("open video editor"))
