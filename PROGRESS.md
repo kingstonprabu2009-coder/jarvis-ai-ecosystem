@@ -319,3 +319,11 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - ADB install, updated-app chat reply, screenshots and recording remain unverified because the new debug APK signer cannot update the currently installed package. No real email, bootstrap invite or user credentials were used.
 - Device TTS inventory: Google TTS package is installed; Tamil voice availability was not confirmed. Kuyil male/female models are not integrated or installed in JARVIS and remain Unavailable. Shruti Tamil runtime is not integrated; real microphone STT test remains unfinished. No Google/alternate voice substitution occurred.
 - Remaining: permanent release keystore + release CI signing; install signed APK and re-login; real ADB chat screenshot/recording; Shruti Android integration and real mic test; Kuyil runtime/voice availability and speech tests; wire Settings controls to actual app features; verify orb animation/performance and full Settings UI on-device.
+
+
+## Part 5 / Part 7 CI repair checkpoint — 30 Nov 2026
+- Rechecked branch state before continuing: `ui-auth-cloud-smoke`, HEAD `8b64bf5`; latest completed workflow was `46383983439` for `4ae2fa9`.
+- Run `46383983439`: backend tests, Worker typecheck/deploy and Tanglish RAG cleanup passed. Android compile failed in `MainActivity.kt` around the cloud-memory SAVE EDIT / DELETE button lambdas (missing Compose content argument and cascading parser errors). Emulator and release-proof jobs were skipped.
+- Rewrote both button handlers into explicit multiline Compose lambdas to remove the ambiguous brace nesting. This is a compile repair only; no app launch, phone UI interaction, APK install or new keystore operation was performed.
+- Preserved the existing uncommitted `cloud/worker/src/index.ts` knowledge-search allowlist changes and all private/debug/untracked artifact directories; they are not included in this repair commit.
+- Next: push the targeted `MainActivity.kt` + `PROGRESS.md` fix, inspect the resulting CI run, and address any newly exposed failure without repeating already-green jobs unnecessarily.

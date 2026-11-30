@@ -882,8 +882,34 @@ class MainActivity:ComponentActivity(){
                                 Text("MEMORY ${memoryItems.size-index} · ID ${item.first}",color=cyan,fontSize=9.sp)
                                 OutlinedTextField(value=memoryDrafts[item.first]?:item.second,onValueChange={memoryDrafts=memoryDrafts+(item.first to it)},modifier=Modifier.fillMaxWidth(),label={Text("Edit memory")},maxLines=4)
                                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                    OutlinedButton(onClick={val value=(memoryDrafts[item.first]?:item.second).trim();cloud.updateMemory(item.first,value){ok,status->main.post{memoryStatus=status;if(ok){memoryItems=memoryItems.map{if(it.first==item.first)item.first to value else it}}}},modifier=Modifier.weight(1f)){Text("SAVE EDIT")}
-                                    TextButton(onClick={cloud.deleteMemory(item.first){ok->main.post{if(ok){memoryItems=memoryItems.filterNot{it.first==item.first};memoryDrafts=memoryDrafts-item.first;memoryStatus="Memory entry deleted."}else memoryStatus="Delete failed. Cloud did not confirm deletion."}}},modifier=Modifier.weight(1f)){Text("DELETE",color=Color(0xFFFF9B9B),fontSize=10.sp)}
+                                    OutlinedButton(
+                                        onClick = {
+                                            val value = (memoryDrafts[item.first] ?: item.second).trim()
+                                            cloud.updateMemory(item.first, value) { ok, status ->
+                                                main.post {
+                                                    memoryStatus = status
+                                                    if (ok) memoryItems = memoryItems.map { itemRow -> if (itemRow.first == item.first) item.first to value else itemRow }
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("SAVE EDIT") }
+                                    TextButton(
+                                        onClick = {
+                                            cloud.deleteMemory(item.first) { ok ->
+                                                main.post {
+                                                    if (ok) {
+                                                        memoryItems = memoryItems.filterNot { itemRow -> itemRow.first == item.first }
+                                                        memoryDrafts = memoryDrafts - item.first
+                                                        memoryStatus = "Memory entry deleted."
+                                                    } else {
+                                                        memoryStatus = "Delete failed. Cloud did not confirm deletion."
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("DELETE", color = Color(0xFFFF9B9B), fontSize = 10.sp) }
                                 }
                             }
                         }
