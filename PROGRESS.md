@@ -5,7 +5,7 @@
 - Cloud answers now return retrieved source citations; Chat displays source title, source type, licence and a user-tapped reference link.
 - Added a local prompt/correction library for image and video prompts, with editable saved entries.
 - Offline basics now include local tasks, saved prompts, deterministic commands and planner checklists. Local generative inference and autonomous multi-agent execution remain unimplemented and are not claimed.
-- Added emulator coverage for task/prompt persistence, cloud memory add/edit/delete, and an authenticated knowledge search → save → reload → cited-answer flow. Worker TypeScript typecheck passes locally; Android compile/emulator verification is pending. These Part 5 changes are currently uncommitted.
+- Added emulator coverage for task/prompt persistence, cloud memory add/edit/delete, and an authenticated knowledge search → save → reload → cited-answer flow. Worker TypeScript typecheck passes locally; Android compile/emulator verification is pending. Part 5 code is committed and pushed in `4ae2fa9` (`add public knowledge library and offline brain tools`); CI run `46383983439` is validating the Android build, cloud migration and eight emulator tests.
 
 ---
 
@@ -16,7 +16,7 @@
 - Exports are copied into the user-visible `Movies/JARVIS` media library on Android 10+; the CI export test verifies the MediaStore publish result as well as the MP4 tracks and dimensions.
 - Part 7 remains PARTIAL: no beat-sync, transitions, masks/chroma key, background removal, motion tracking, stabilization, audio denoise, animated text/keyframe UI, multi-video compositing, voice corrections, live preview, or automatic app control. External creative-app integrations are not connected; no external credits are accessed or consumed.
 - POCO M3 output target is 1080p with a 30fps maximum; encoder acceleration is device-selected. Export time, thermal load and visual quality remain `NEEDS-USER-TEST`.
-- Part 7 base editor and related UI/safety fixes are committed and pushed as `3c75830` (`build 1080p reel editor and guard device actions`). CI run `46382142662` failed Android compilation on the unsupported 1.9-era speed builder method; the version-compatible correction is in the current working tree. The next run will contain eight emulator tests, including synthetic 1080p export, MediaStore publication and knowledge-library integration. No Part 7 feature is marked DONE until green.
+- Part 7 base editor and related UI/safety fixes are committed and pushed as `3c75830` (`build 1080p reel editor and guard device actions`). CI run `46382142662` failed Android compilation on the unsupported 1.9-era speed builder method; the version-compatible correction is in the current working tree. CI run `46383983439` for commit `4ae2fa9` contains eight emulator tests, including synthetic 1080p export, MediaStore publication, cloud memory CRUD and knowledge-library integration. No Part 7 feature is marked DONE until green.
 
 ---
 
@@ -67,7 +67,7 @@
 
 ## Current repository state
 - Repo: `kingstonprabu2009-coder/jarvis-ai-ecosystem`, branch `ui-auth-cloud-smoke`.
-- Latest pushed code HEAD is `3c75830` (`build 1080p reel editor and guard device actions`), following Part 6 code commit `e32d997`; the only subsequent changes should be explicit progress checkpoints.
+- Latest pushed code HEAD is `4ae2fa9` (`add public knowledge library and offline brain tools`), following Part 7 base commit `3c75830`; the only subsequent changes should be explicit progress checkpoints.
 - Previous proven baseline remains run `46350760356` / commit `a7db8a9`; subsequent branch commits include continuous voice/Tamil text changes and release signer setup.
 - Current untracked private/debug directories and `cloud/worker/node_modules` are preserved. Do not stage them or use `git add .`.
 - Release signer required: `2c4916a820317c8612198239970d2fc8a7c20eb80d6cdb4bef3f905bda3575cf`. Never create a new keystore.
@@ -75,7 +75,7 @@
 ## Latest CI checkpoint
 - Most recent completed run `46379742911`, commit `e32d997`: Android build, unit/backend tests, Worker typecheck and Worker deployment passed. Emulator smoke failed four UI tests due the exact transcript-label mismatch described above; `final-release-proof` was skipped.
 - Earlier run `46371831057` proved the 6-test emulator suite and signed APK build, but final release proof failed because the job expected a flattened benchmark path while the uploaded artifact retained a nested directory. The path lookup was corrected in commit `42481db`; run `46375799204` later passed all jobs including the permanent signer proof.
-- Run `46382142662`, commit `3c75830`, failed in `:app:compileDebugKotlin`: `EditedMediaItem.Builder.setSpeed` is unavailable in the bundled Media3 1.5.1; the compiler also reported a closing-parenthesis error on that line. Worker typecheck, backend tests and deployment passed; emulator tests and release proof were skipped. The speed ramp now uses the older version-compatible API, and Part 5 adds knowledge/memory tests. The next CI run must verify the full eight-test suite.
+- Run `46382142662`, commit `3c75830`, failed in `:app:compileDebugKotlin`: `EditedMediaItem.Builder.setSpeed` is unavailable in the bundled Media3 1.5.1; the compiler also reported a closing-parenthesis error on that line. Worker typecheck, backend tests and deployment passed; emulator tests and release proof were skipped. The speed ramp now uses the older version-compatible API, and Part 5 adds knowledge/memory tests. CI `46383983439` is verifying the full eight-test suite.
 - Termux has no `gradlew` wrapper in this repository, so Android compilation is verified by GitHub Actions. Do not install until the latest commit has a green full workflow and exact APK/signer hashes are published.
 
 ## Delivery order and item status
