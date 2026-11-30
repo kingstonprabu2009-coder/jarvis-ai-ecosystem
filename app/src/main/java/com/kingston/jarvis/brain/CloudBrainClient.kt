@@ -240,7 +240,7 @@ class CloudBrainClient(context: Context) {
                 attachment.textContent?.let{content->rows.put(JSONObject().put("name",attachment.name).put("mime_type",attachment.mimeType).put("text",content))}
             }
             if(rows.length()>0)payload.put("attachments",rows)
-            val r=request("/v1/brain/ask","POST",payload,true,readTimeoutMs=120000)
+            val r=requestChatWithTransientRetry(payload)
             val status=r.optString("status")
             if(status!="ok")throw IllegalStateException(r.optString("limit_message").ifBlank{r.optString("answer",r.optString("error","Cloud did not generate a reply"))})
             val answer=r.optString("answer")
@@ -255,6 +255,19 @@ class CloudBrainClient(context: Context) {
             callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"),sources)
         }catch(e:Exception){callback(false,e.message?:"Cloud error","",null,emptyList())} }
     }
+    private fun requestChatWithTransientRetry(payload:JSONObject):JSONObject{
+        var attempt=0
+        while(true){
+            try{return request("/v1/brain/ask","POST",payload,true,readTimeoutMs=120000)}
+            catch(error:Exception){
+                val transient=error.message?.contains("temporarily unavailable",ignoreCase=true)==true
+                if(!transient||attempt>=1)throw error
+                attempt++
+                Thread.sleep(750L)
+            }
+        }
+    }
+
     fun changePassword(currentPassword:String,newPassword:String,callback:(Boolean,String)->Unit){
         executor.execute{try{
             val result=request("/v1/auth/change-password","POST",JSONObject().put("current_password",currentPassword).put("new_password",newPassword),true)
