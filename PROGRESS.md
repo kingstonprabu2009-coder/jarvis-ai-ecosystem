@@ -5,7 +5,7 @@
 - Exports are copied into the user-visible `Movies/JARVIS` media library on Android 10+; the CI export test verifies the MediaStore publish result as well as the MP4 tracks and dimensions.
 - Part 7 remains PARTIAL: no beat-sync, transitions, masks/chroma key, background removal, motion tracking, stabilization, audio denoise, animated text/keyframe UI, multi-video compositing, voice corrections, live preview, or automatic app control. External creative-app integrations are not connected; no external credits are accessed or consumed.
 - POCO M3 output target is 1080p with a 30fps maximum; encoder acceleration is device-selected. Export time, thermal load and visual quality remain `NEEDS-USER-TEST`.
-- These Part 7 edits are currently uncommitted and need CI build/type/test plus the new actual emulator export test before any feature is marked DONE.
+- Part 7 and the related UI/safety fixes are committed and pushed as `3c75830` (`build 1080p reel editor and guard device actions`). CI run `46382142662` is validating the seven-test emulator suite, including synthetic 1080p export and MediaStore publication. No Part 7 feature is marked DONE until that run is green.
 
 ---
 
@@ -20,14 +20,14 @@
 - Extended the authenticated Worker request to analyze images/video frames with Cloudflare Workers AI `@cf/moondream/moondream3.1-9B-A2B`, then use the existing text model for the final answer. The Worker does not store attachment bytes in D1/R2 and attachment requests are excluded from automatic memory saving. The shared Neuron budget reserves/settles estimated vision tokens and reports `estimated_tokens` when any vision input is used. Official model and pricing references are in `SOURCES.md`; Workers Free includes 10,000 Neurons/day, no paid tier or unofficial endpoint is configured.
 - Added a local Android Keystore AES-256-GCM API-key vault with save/read/delete and masked UI. Keys are not logged, sent to the Worker or used by a provider API yet. Emulator instrumentation now verifies a dummy test-only key round-trip, ciphertext-at-rest and deletion; no real key is included.
 - Chat history remains local and can be disabled with Private mode. File bytes/URIs are not stored in chat history. Chat response streaming and PDF extraction remain unfinished.
-- Part 6 code and source updates are committed and pushed as `e32d997` (`add consent-based chat attachments and encrypted key vault`). CI run `46379742911` completed FAILURE: Android build, unit/backend tests, Worker typecheck and deployment passed; emulator tests failed because the Live header changed from the exact `SESSION TRANSCRIPT` semantics label to `SESSION TRANSCRIPT · LOCAL HISTORY`, while four UI tests still waited for the exact old label. This single label mismatch caused the registration wait timeout and three immediate display assertions. The Live header is now split into exact `SESSION TRANSCRIPT` and separate `LOCAL HISTORY` labels; the API-vault selector was also updated to the new UI label. These fixes are in the current working tree and require a fresh CI run.
+- Part 6 code and source updates are committed and pushed as `e32d997` (`add consent-based chat attachments and encrypted key vault`). CI run `46379742911` completed FAILURE: Android build, unit/backend tests, Worker typecheck and deployment passed; emulator tests failed because the Live header changed from the exact `SESSION TRANSCRIPT` semantics label to `SESSION TRANSCRIPT · LOCAL HISTORY`, while four UI tests still waited for the exact old label. This single label mismatch caused the registration wait timeout and three immediate display assertions. The Live header is now split into exact `SESSION TRANSCRIPT` and separate `LOCAL HISTORY` labels; the API-vault selector was also updated to the new UI label. These fixes are committed in `3c75830`; CI `46382142662` is verifying them.
 
 ---
 
 ## Part 1 — orb interaction implementation checkpoint (30 Nov 2026)
 - Added pinch zoom (bounded 0.62×–1.55×), two-finger twist rotation, drag-to-spread, long-hold gathering, and release burst. Particle field transitions through 1/2/4/8 moving clusters; cluster centers orbit/wobble so they separate, float, and merge as the spread decays. Sphere and rings fade while split; all orb layers honor zoom. Existing morph shapes, rings, filaments, voice amplitude reaction, transparency and measured adaptive particle quality remain.
 - Added an emulator instrumentation assertion for pinch/twist/cluster split/hold/release and a new `orb-interaction-split.png` proof artifact. This is not yet CI-verified. The physical POCO M3 frame rate remains `NEEDS-USER-TEST`.
-- Part 1 remains PARTIAL: no separately-rendered collision physics or individual sphere meshes for each cluster, no independent multi-orb drag handles, and no device performance measurement yet. CI runs `46378375001` and `46378438446` failed on the same exact Live transcript-label mismatch; the UI selector fix is in the current working tree.
+- Part 1 remains PARTIAL: no separately-rendered collision physics or individual sphere meshes for each cluster, no independent multi-orb drag handles, and no device performance measurement yet. CI runs `46378375001` and `46378438446` failed on the same exact Live transcript-label mismatch; the fix is committed in `3c75830` and is being re-tested in run `46382142662`.
 - Current Part 2/4 commits `12b8292` and `b9fafab` are pushed. Part 1 gesture code is committed as `ec57d94` and pushed; CI verification is pending.
 
 ---
@@ -38,8 +38,8 @@
 - Safety expanded: financial/banking/wallet/UPI app packages and intents are blocked; password, CVV, OTP, PIN and verification-code screens are blocked; call/send/message/post/delete/purchase/order/share commands are refused for manual confirmation. The app does not automatically perform those external actions.
 - Settings now reports actual microphone/accessibility/modify-settings permission states and links to Android permission pages. Accessibility service still needs the user to enable it in Android Settings.
 - Added unit tests for offline command parsing, multi-step order, STOP, wake-word absence, app/media patterns, finance blocks and confirmation-required actions. These source edits are NOT YET CI-verified or committed.
-- Part 4 remains PARTIAL: the initial action engine is committed as `b9fafab` (included in `ec57d94` CI runs); new safety-policy checks for restricted app/intent categories are in the current working tree. No robust context target for `tap that`, no verified action-result loop for gestures, no general semantic planner/corrections across arbitrary tasks, no guarantee of playback in third-party apps, and no automated confirmation dialog.
-- Part 2 incremental audio-focus resume and local Live history are in commit `12b8292` (pushed); CI runs `46378375001` and `46378438446` for the subsequent `ec57d94` branch state failed on the exact transcript-label selector mismatch, now fixed in the working tree. Dedicated microphone foreground service/STOP notification is still unimplemented. If a phone call causes Activity `ON_STOP`, the existing background-stop rule may end the session before audio focus can resume; physical call/mic testing remains `NEEDS-USER-TEST`.
+- Part 4 remains PARTIAL: the initial action engine is committed as `b9fafab` (included in `ec57d94` CI runs); the additional app/intent safety-policy checks are committed in `3c75830`, pending CI verification. No robust context target for `tap that`, no verified action-result loop for gestures, no general semantic planner/corrections across arbitrary tasks, no guarantee of playback in third-party apps, and no automated confirmation dialog.
+- Part 2 incremental audio-focus resume and local Live history are in commit `12b8292` (pushed); CI runs `46378375001` and `46378438446` for the subsequent `ec57d94` branch state failed on the exact transcript-label selector mismatch, fixed in commit `3c75830` and being re-tested in run `46382142662`. Dedicated microphone foreground service/STOP notification is still unimplemented. If a phone call causes Activity `ON_STOP`, the existing background-stop rule may end the session before audio focus can resume; physical call/mic testing remains `NEEDS-USER-TEST`.
 - Run `46375799204` for commit `42481db` was still in the Android emulator runner at last check; its earlier jobs passed. The current working tree includes newer Part 2 and Part 4 edits, so they need a fresh Actions run after this commit.
 
 ---
@@ -56,7 +56,7 @@
 
 ## Current repository state
 - Repo: `kingstonprabu2009-coder/jarvis-ai-ecosystem`, branch `ui-auth-cloud-smoke`.
-- Latest pushed HEAD is `db237f4` (`checkpoint chat attachment and key vault progress`), following Part 6 code commit `e32d997`; current Part 7 and safety-boundary edits are uncommitted in the working tree.
+- Latest pushed code HEAD is `3c75830` (`build 1080p reel editor and guard device actions`), following Part 6 code commit `e32d997`; the only subsequent changes should be explicit progress checkpoints.
 - Previous proven baseline remains run `46350760356` / commit `a7db8a9`; subsequent branch commits include continuous voice/Tamil text changes and release signer setup.
 - Current untracked private/debug directories and `cloud/worker/node_modules` are preserved. Do not stage them or use `git add .`.
 - Release signer required: `2c4916a820317c8612198239970d2fc8a7c20eb80d6cdb4bef3f905bda3575cf`. Never create a new keystore.
@@ -64,7 +64,7 @@
 ## Latest CI checkpoint
 - Most recent completed run `46379742911`, commit `e32d997`: Android build, unit/backend tests, Worker typecheck and Worker deployment passed. Emulator smoke failed four UI tests due the exact transcript-label mismatch described above; `final-release-proof` was skipped.
 - Earlier run `46371831057` proved the 6-test emulator suite and signed APK build, but final release proof failed because the job expected a flattened benchmark path while the uploaded artifact retained a nested directory. The path lookup was corrected in commit `42481db`; run `46375799204` later passed all jobs including the permanent signer proof.
-- The current branch adds Part 7 editing/export and the additional test coverage; its next CI run will have seven emulator tests, including a synthetic 1080p export + SFX + MediaStore publish.
+- Current run `46382142662` tests commit `3c75830`: seven emulator tests, including a synthetic 1080p export + SFX + MediaStore publish, plus the exact Live transcript-label and API-vault selector fixes.
 - Do not install until the latest commit has a green full workflow and exact APK/signer hashes are published.
 
 ## Delivery order and item status
