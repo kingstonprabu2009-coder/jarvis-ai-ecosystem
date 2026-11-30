@@ -1,6 +1,9 @@
 package com.kingston.jarvis
 
 import android.net.Uri
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -71,6 +74,17 @@ private fun saveChatHistory(context:android.content.Context,items:List<Pair<Stri
     context.getSharedPreferences("jarvis_chat_history_v1",android.content.Context.MODE_PRIVATE).edit().putString("messages",a.toString()).apply()
 }
 
+private fun loadLiveHistory(context:android.content.Context):List<Pair<String,String>> = try {
+    val raw=context.getSharedPreferences("jarvis_live_history_v1",android.content.Context.MODE_PRIVATE).getString("messages","[]")?:"[]"
+    val a=JSONArray(raw)
+    buildList { for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue;add(o.optString("user") to o.optString("jarvis"))} }
+} catch(_:Exception){emptyList()}
+
+private fun saveLiveHistory(context:android.content.Context,items:List<Pair<String,String>>){
+    val a=JSONArray();items.takeLast(100).forEach{(user,jarvis)->a.put(JSONObject().put("user",user).put("jarvis",jarvis))}
+    context.getSharedPreferences("jarvis_live_history_v1",android.content.Context.MODE_PRIVATE).edit().putString("messages",a.toString()).apply()
+}
+
 @Composable private fun SettingToggle(label:String,detail:String,checked:Boolean,onChecked:(Boolean)->Unit){
     Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
         Column(Modifier.weight(1f)){Text(label,color=Color.White,fontSize=12.sp);Text(detail,color=muted,fontSize=9.sp)}
@@ -129,7 +143,7 @@ class MainActivity:ComponentActivity(){
     var chatMessages by remember{mutableStateOf(loadChatHistory(context))}
     var chatDraft by remember{mutableStateOf("")}
     var chatBusy by remember{mutableStateOf(false)}
-    var liveTranscript by remember{mutableStateOf(emptyList<Pair<String,String>>())}
+    var liveTranscript by remember{mutableStateOf(loadLiveHistory(context))}
     var micPermissionGranted by remember{mutableStateOf(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)}
     var showMicExplanation by remember{mutableStateOf(false)}
     var micStepStatus by remember{mutableStateOf(if(micPermissionGranted)"MIC: Permission granted · waiting for capture" else "MIC: Permission not granted")}
@@ -169,6 +183,37 @@ class MainActivity:ComponentActivity(){
     var localModelStatus by remember{mutableStateOf(localModel.status())}
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
+    val audioManager=remember{context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager}
+    var audioInterrupted by remember{mutableStateOf(false)}
+    var activeSpeechText by remember{mutableStateOf<String?>(null)}
+    var interruptedStage by remember{mutableStateOf<VoiceStage?>(null)}
+    var resumeAfterAudioFocus by remember{mutableStateOf<()->Unit>({})}
+    val audioFocusRequest=remember(audioManager,main){
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAcceptsDelayedFocusGain(true)
+            .setOnAudioFocusChangeListener{change->main.post{
+                when(change){
+                    AudioManager.AUDIOFOCUS_LOSS,AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK->{
+                        if(liveSessionActive){
+                            audioInterrupted=true
+                            interruptedStage=voiceSessionGate.currentStage()
+                            micCapture.cancel()
+                            if(interruptedStage==VoiceStage.SPEAKING)ttsController.stopSpeaking()
+                            micStepStatus="MIC PAUSED · phone call or another audio interruption"
+                        }
+                    }
+                    AudioManager.AUDIOFOCUS_GAIN->{
+                        if(audioInterrupted && liveSessionActive){
+                            audioInterrupted=false
+                            micStepStatus="MIC RESUMING · audio focus restored"
+                            resumeAfterAudioFocus()
+                        }
+                    }
+                }
+            }}
+            .build()
+    }
     LaunchedEffect(sherpaAsr){
         sherpaAsr.prepare{result->main.post{
             sherpaAsrReady=result.isSuccess
@@ -191,7 +236,7 @@ class MainActivity:ComponentActivity(){
             ttsWarmStatus="Ready · warm local voice engine"
         }
     }
-    DisposableEffect(ttsController,micCapture,sherpaAsr){onDispose{ttsController.release();micCapture.shutdown();sherpaAsr.release()}}
+    DisposableEffect(ttsController,micCapture,sherpaAsr,audioManager,audioFocusRequest){onDispose{audioManager.abandonAudioFocusRequest(audioFocusRequest);ttsController.release();micCapture.shutdown();sherpaAsr.release()}}
     val keyboard=LocalSoftwareKeyboardController.current
     val stopVoiceSession:()->Unit = {
         voiceSessionGate.stop()
@@ -200,6 +245,10 @@ class MainActivity:ComponentActivity(){
         micCapture.cancel()
         cloud.cancelVoiceRequests()
         ttsController.stopSpeaking()
+        activeSpeechText=null
+        audioInterrupted=false
+        interruptedStage=null
+        audioManager.abandonAudioFocusRequest(audioFocusRequest)
         orbView?.setVoiceAmplitude(0f)
         mode=0
         micStepStatus="MIC: Session stopped"
@@ -225,7 +274,37 @@ class MainActivity:ComponentActivity(){
     lateinit var startVoiceCapture: () -> Unit
     fun retryListening(sessionId: Int, delayMs: Long = 900L) {
         voiceSessionGate.transition(sessionId, VoiceStage.RECOVERING)
-        main.postDelayed({ if (liveSessionActive && liveSessionId == sessionId && voiceSessionGate.isActive(sessionId)) startVoiceCapture() }, delayMs)
+        if(audioInterrupted)interruptedStage=VoiceStage.RECOVERING
+        main.postDelayed({ if (liveSessionActive && liveSessionId == sessionId && voiceSessionGate.isActive(sessionId) && !audioInterrupted) startVoiceCapture() }, delayMs)
+    }
+    fun speakLive(sessionId:Int,speechText:String){
+        activeSpeechText=speechText
+        if(audioInterrupted){ttsStepStatus="TTS PAUSED · waiting for audio focus";return}
+        voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+        ttsStepStatus="TTS: Piper Rasa Male · synthesizing offline speech"
+        ttsController.speakTamil(speechText,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{
+            if(liveSessionActive && liveSessionId==sessionId && !audioInterrupted){
+                activeSpeechText=null
+                ttsStepStatus=status
+                audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa Male · 22.05 kHz" else "AUDIO OUTPUT: $status"
+                mode=if(status.startsWith("Speaking"))0 else 5
+                retryListening(sessionId,if(status.startsWith("Speaking"))350L else 1200L)
+            }
+        }}
+    }
+    resumeAfterAudioFocus={
+        if(liveSessionActive){
+            val sessionId=liveSessionId
+            val pending=activeSpeechText
+            val previous=interruptedStage
+            interruptedStage=null
+            when(previous){
+                VoiceStage.THINKING->{if(!pending.isNullOrBlank())speakLive(sessionId,pending)} // let the in-flight cloud request finish
+                VoiceStage.SPEAKING->{if(!pending.isNullOrBlank())speakLive(sessionId,pending) else retryListening(sessionId,350L)}
+                VoiceStage.LISTENING,VoiceStage.RECOVERING,null->retryListening(sessionId,350L)
+                VoiceStage.STOPPED->Unit
+            }
+        }
     }
     val submitTranscript:(Int,String,Double,String)->Unit = { sessionId, transcript, audioSeconds, detail ->
         if(liveSessionActive && liveSessionId==sessionId) {
@@ -240,18 +319,11 @@ class MainActivity:ComponentActivity(){
                 localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
                 voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
                 brainStepStatus="LOCAL COMMAND: answered offline · no cloud request"
-                liveTranscript=liveTranscript.dropLast(1)+(transcript to localAnswer)
+                liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"}+(transcript to localAnswer)).takeLast(100)
+                saveLiveHistory(context,liveTranscript)
                 modelLabel="LOCAL FAST PATH · no Neurons used"
                 mode=3
-                ttsStepStatus="TTS: Piper Rasa Male · local command"
-                ttsController.speakTamil(TamilSpeechText.forSpeech(localAnswer),onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{
-                    if(liveSessionActive && liveSessionId==sessionId){
-                        ttsStepStatus=status
-                        audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa Male · 22.05 kHz" else "AUDIO OUTPUT: $status"
-                        mode=if(status.startsWith("Speaking"))0 else 5
-                        retryListening(sessionId,if(status.startsWith("Speaking"))350L else 1200L)
-                    }
-                }}
+                speakLive(sessionId,TamilSpeechText.forSpeech(localAnswer))
             } else {
                 brainStepStatus="CLOUD BRAIN: Sending authenticated transcript…"
                 val cloudStarted=SystemClock.elapsedRealtime()
@@ -272,25 +344,16 @@ class MainActivity:ComponentActivity(){
                                 val limitMessage = answer.contains("daily", true) || answer.contains("limit", true) || answer.contains("Neuron", true)
                                 if (limitMessage && answer.isNotBlank()) {
                                     ttsStepStatus="TTS: Speaking usage-limit notice"
-                                    ttsController.speakTamil(TamilSpeechText.forSpeech(answer),onAmplitude={amp->orbView?.setVoiceAmplitude(amp)}) { status -> main.post {
-                                        if (liveSessionActive && liveSessionId == sessionId) { ttsStepStatus=status; retryListening(sessionId, 500L) }
-                                    }}
+                                    speakLive(sessionId,TamilSpeechText.forSpeech(answer))
                                 } else retryListening(sessionId, 1400L)
                             } else {
                                 voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
                                 brainStepStatus="CLOUD BRAIN OK: $model · ${roundTrip} ms round trip"
-                                liveTranscript=liveTranscript.dropLast(1)+(transcript to answer)
+                                liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"}+(transcript to answer)).takeLast(100)
+                                saveLiveHistory(context,liveTranscript)
                                 modelLabel="MODEL RESPONSE · $model"
                                 mode=3
-                                ttsStepStatus="TTS: Piper Rasa Male · synthesizing offline Tamil audio"
-                                ttsController.speakTamil(TamilSpeechText.forSpeech(answer),onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{
-                                    if(liveSessionActive && liveSessionId==sessionId) {
-                                        ttsStepStatus=status
-                                        audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa Male · 22.05 kHz" else "AUDIO OUTPUT: $status"
-                                        mode=if(status.startsWith("Speaking"))0 else 5
-                                        retryListening(sessionId, if(status.startsWith("Speaking"))350L else 1200L)
-                                    }
-                                }}
+                                speakLive(sessionId,TamilSpeechText.forSpeech(answer))
                             }
                         }
                     }
@@ -298,9 +361,17 @@ class MainActivity:ComponentActivity(){
             }
         }
     }
-    startVoiceCapture = {
+    startVoiceCapture = capture@{
         val sessionId=liveSessionId
         if(liveSessionActive && voiceSessionGate.isActive(sessionId)) {
+            val focus=audioManager.requestAudioFocus(audioFocusRequest)
+            if(focus!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){
+                audioInterrupted=true
+                micStepStatus="MIC PAUSED · waiting for phone-call/audio focus to return"
+                main.postDelayed({if(liveSessionActive && liveSessionId==sessionId && audioInterrupted)startVoiceCapture()},1200L)
+                return@capture
+            }
+            audioInterrupted=false
             voiceSessionGate.transition(sessionId, VoiceStage.LISTENING)
             val granted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
             micPermissionGranted=granted
@@ -397,6 +468,10 @@ class MainActivity:ComponentActivity(){
                 micCapture.cancel()
                 cloud.cancelVoiceRequests()
                 ttsController.stopSpeaking()
+                activeSpeechText=null
+                audioInterrupted=false
+                interruptedStage=null
+                audioManager.abandonAudioFocusRequest(audioFocusRequest)
                 orbView?.setVoiceAmplitude(0f)
                 mode=0
             }
@@ -467,6 +542,7 @@ class MainActivity:ComponentActivity(){
                         OutlinedTextField(value=password,onValueChange={password=it},modifier=Modifier.fillMaxWidth(),label={Text("Password · 10+ characters")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
                         OutlinedTextField(value=name,onValueChange={name=it},modifier=Modifier.fillMaxWidth(),label={Text("Name · invite registration")},singleLine=true)
                         OutlinedTextField(value=invite,onValueChange={invite=it},modifier=Modifier.fillMaxWidth(),label={Text("Invite code · registration only")},singleLine=true)
+                        Text("MIUI / POCO: App info → Battery saver → No restrictions. Allow microphone permission. Live stops when JARVIS is backgrounded.",color=muted,fontSize=9.sp)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             Button(onClick={
                                 if(!authBusy){
@@ -510,9 +586,17 @@ class MainActivity:ComponentActivity(){
                         }
                         Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=if(mode==5)Color(0xFFFF6675) else cyan,fontSize=12.sp)
                         if(mode==5) Text("Voice session needs attention. See Settings > Diagnostics.",color=Color(0xFFFFA6A6),fontSize=10.sp)
-                        Text("SESSION TRANSCRIPT",color=cyan,fontSize=11.sp)
-                        Text("You: ${liveTranscript.lastOrNull()?.first?:"Tap microphone to begin"}",color=Color.White,fontSize=12.sp)
-                        Text("JARVIS: ${liveTranscript.lastOrNull()?.second?:"No cloud response requested yet"}",color=muted,fontSize=12.sp)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                            Text("SESSION TRANSCRIPT · LOCAL HISTORY",color=cyan,fontSize=11.sp)
+                            TextButton(onClick={liveTranscript=emptyList();saveLiveHistory(context,emptyList())},enabled=liveTranscript.isNotEmpty()){Text("CLEAR",color=muted,fontSize=9.sp)}
+                        }
+                        Column(Modifier.fillMaxWidth().heightIn(max=104.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            if(liveTranscript.isEmpty())Text("Tap START to begin a conversation",color=muted,fontSize=11.sp)
+                            liveTranscript.takeLast(4).forEach{(userText,jarvisText)->
+                                Text("YOU: $userText",color=Color.White,fontSize=10.sp)
+                                Text("JARVIS: $jarvisText",color=muted,fontSize=10.sp)
+                            }
+                        }
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             Button(onClick={
                                 if(!liveSessionActive){
@@ -527,7 +611,7 @@ class MainActivity:ComponentActivity(){
                         if(showMicExplanation) AlertDialog(
                             onDismissRequest={showMicExplanation=false;stopVoiceSession()},
                             title={Text("Microphone permission")},
-                            text={Text("JARVIS records a short 4.5-second voice clip and sends it securely to its Cloudflare Whisper Tamil STT endpoint. Audio is not saved to the phone by this feature. Allow microphone access to continue.")},
+                            text={Text("JARVIS listens while Live is active, recognizes speech on-device when the local Tamil model is ready, and sends only the recognized transcript to your configured cloud brain. Silence and background noise are ignored. Allow microphone access to continue.")},
                             confirmButton={TextButton(onClick={showMicExplanation=false;micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)}){Text("CONTINUE")}},
                             dismissButton={TextButton(onClick={showMicExplanation=false;stopVoiceSession()}){Text("CANCEL")}}
                         )

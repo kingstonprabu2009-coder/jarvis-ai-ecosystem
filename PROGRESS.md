@@ -1,3 +1,11 @@
+## Live-session continuation update — 30 Nov 2026
+- Commit `42481db` fixes the CI release-proof artifact lookup. Evidence from run `46371831057` showed the report and WAV were present under a nested `emulator-chat-screenshots/` path; the final job incorrectly assumed a flattened artifact. New validation uses a unique recursive report lookup. Run `46375799204` is validating this correction (Android build currently in progress at last check; backend and Worker checks passed).
+- Additional Part 2 changes now in the working tree: Android audio-focus handling pauses microphone capture on phone-call/other-audio interruptions; preserves an in-flight spoken reply and restarts it after focus returns; resumes listening when interruption occurs during capture; retries delayed focus grants; releases focus on STOP/tab exit. Live transcript/reply history is stored locally (last 100 turns) with a CLEAR control. The microphone permission explanation now accurately says local ASR is preferred and only recognized text goes to cloud. Added MIUI/POCO battery-saver guidance. These edits are not yet committed or CI-verified.
+- Still not implemented: dedicated microphone foreground service with STOP notification; call interruption that backgrounds/stops the Activity can still trigger the existing explicit ON_STOP termination rule. Do not claim call-resume proof until emulator audio-focus instrumentation and a physical phone call test; physical mic/hearing remains `NEEDS-USER-TEST`.
+- Existing proof: run `46371831057` emulator instrumentation `OK (6 tests)`, including 20 simulated session cycles, silence/noise gate unit tests, error recovery, STOP invalidation at each stage, local sherpa ASR 20-run test, Piper 20-run first-audio test, 30 language sample WAVs and a long reply WAV. The final workflow was red only because of the artifact path mismatch.
+
+---
+
 # JARVIS — active continuation checkpoint (30 Nov 2026)
 
 ## Current repository state
