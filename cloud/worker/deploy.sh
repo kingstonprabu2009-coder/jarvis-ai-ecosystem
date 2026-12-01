@@ -49,9 +49,10 @@ npx wrangler d1 migrations list jarvis-brain-v2-20261129 --remote --config wrang
 TABLES="$(npx wrangler d1 execute jarvis-brain-v2-20261129 --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('users','invites','sessions','memories','knowledge','actions','daily_ai_usage','daily_neuron_usage','crash_reports','admin_audit_log','app_update_manifest') ORDER BY name;" --config wrangler.ci.toml)"
 printf '%s\n' "$TABLES"
 for table in users invites sessions memories knowledge actions daily_ai_usage daily_neuron_usage crash_reports admin_audit_log app_update_manifest; do printf '%s' "$TABLES" | grep -q "$table" || { echo "Missing D1 table: $table"; exit 5; }; done
-printf '%s' "$JARVIS_BOOTSTRAP_INVITE" | npx wrangler secret put JARVIS_BOOTSTRAP_INVITE --config wrangler.ci.toml
 [ -n "$JARVIS_INGEST_TOKEN" ] || { echo "Missing JARVIS_INGEST_TOKEN"; exit 2; }
-printf '%s' "$JARVIS_INGEST_TOKEN" | npx wrangler secret put JARVIS_INGEST_TOKEN --config wrangler.ci.toml
+# Versioned Workers reject legacy `wrangler secret put` unless a new latest version
+# has already been deployed. Never rotate secrets as a side effect of this deploy;
+# require the already-provisioned secret names and keep their values hidden.
 SECRET_NAMES="$(npx wrangler secret list --config wrangler.ci.toml)"
 for required in JARVIS_BOOTSTRAP_INVITE JARVIS_INGEST_TOKEN; do
   printf '%s' "$SECRET_NAMES" | grep -q "$required" || { echo "Missing required Worker secret: $required"; exit 4; }
