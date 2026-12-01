@@ -83,6 +83,17 @@ def test_voice_stream_route_uses_workers_ai_sse_and_settles_neuron_budget():
     assert 'settleSharedDailyNeurons(env,uid,usageDay,reservedNeurons,actualNeurons' in SOURCE
 
 
+
+def test_voice_quality_probe_measures_real_sse_first_token_and_sentence():
+    section = SOURCE.split('if(path==="/internal/quality-probe"', 1)[1].split('if(path==="/internal/smoke-test"', 1)[0]
+    assert 'if(voiceMode)' in section
+    assert 'runWorkersAiStream(env,model' in section
+    assert 'stream:true' in section
+    assert 'first_token_ms:firstTokenMs' in section
+    assert 'first_sentence_ms:firstSentenceMs' in section
+    assert 'first_sentence_boundary:sentenceBoundary' in section
+    assert 'transport:"workers_ai_sse"' in section
+
 def test_chat_page_reader_blocks_private_hosts_redirects_and_untrusted_instructions():
     assert 'function isSafePublicHttpUrl' in SOURCE
     assert 'function dnsAnswersArePublic' in SOURCE

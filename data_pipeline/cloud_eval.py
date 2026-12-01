@@ -58,7 +58,8 @@ for index in range(20):
   body=response.json() if response.headers.get('content-type','').startswith('application/json') else {}
   answer=str(body.get('answer',''))
   format_check=has_tamil(answer) if language=='tamil' else bool(answer) and not has_tamil(answer) and bool(re.search(r'\b(naan|neenga|enna|panna|mudiyum|sollu|help|irukku)\b',answer,re.I))
-  item={'run':index+1,'language':language,'ok':response.status_code==200 and format_check,'http_status':response.status_code,'http_latency_ms':elapsed,'worker_model_time_ms':body.get('worker_model_time_ms'),'model':body.get('route',{}).get('model'),'answer_chars':len(answer),'format_check':format_check,'error':body.get('message') or body.get('upstream_error')}
+  metrics=body.get('stream_metrics') or {}
+  item={'run':index+1,'language':language,'ok':response.status_code==200 and format_check and metrics.get('transport')=='workers_ai_sse' and all(isinstance(metrics.get(key),(int,float)) and metrics[key]>0 for key in ('first_token_ms','first_sentence_ms','stream_total_ms')),'http_status':response.status_code,'http_latency_ms':elapsed,'worker_model_time_ms':body.get('worker_model_time_ms'),'first_token_ms':metrics.get('first_token_ms'),'first_sentence_ms':metrics.get('first_sentence_ms'),'first_sentence_boundary':metrics.get('first_sentence_boundary'),'stream_total_ms':metrics.get('stream_total_ms'),'transport':metrics.get('transport'),'model':body.get('route',{}).get('model'),'answer_chars':len(answer),'format_check':format_check,'error':body.get('message') or body.get('upstream_error')}
  except Exception as exc:
   item={'run':index+1,'language':language if 'language' in locals() else 'unknown','ok':False,'error':str(exc)[:180]}
  voice_results.append(item);print('VOICE_LATENCY_TEST',json.dumps(item),flush=True)
@@ -71,11 +72,14 @@ def stats(items,key):
 voice_passed=sum(1 for x in voice_results if x.get('ok'))
 llm_http=stats(voice_results,'http_latency_ms')
 llm_worker=stats(voice_results,'worker_model_time_ms')
+stream_first_token=stats(voice_results,'first_token_ms')
+stream_first_sentence=stats(voice_results,'first_sentence_ms')
+stream_total=stats(voice_results,'stream_total_ms')
 endpoint_ms=int(asr_metrics['endpoint_silence_ms'])
 asr_finalize_p95=int(asr_metrics['finalization_p95_ms'])
 tts_first_p95=int(tts_metrics['first_audio_warm_p95_ms'])
-approx_first_audio_p95=endpoint_ms+asr_finalize_p95+(llm_http['p95_ms'] or 0)+tts_first_p95
-voice_latency={'runs':len(voice_results),'passed':voice_passed,'target_ms':2000,'asr_model':asr_metrics.get('model'),'asr_first_partial_p95_ms':asr_metrics['first_partial_p95_ms'],'asr_finalization_p95_ms':asr_finalize_p95,'endpoint_silence_ms':endpoint_ms,'llm_http':llm_http,'llm_worker_model':llm_worker,'by_language':{language:stats([x for x in voice_results if x.get('language')==language],'http_latency_ms') for language in ('tamil','tanglish')},'tts_first_audio_warm_p95_ms':tts_first_p95,'approx_first_audio_p95_ms':approx_first_audio_p95,'target_met':approx_first_audio_p95<2000,'sample_audio_seconds':asr_metrics['sample_audio_seconds'],'estimate_note':'Conservative component sum from end-of-speech: endpoint + ASR finalization + LLM HTTP p95 + TTS first-chunk p95; not a physical-device end-to-end measurement.'}
+approx_first_audio_p95=endpoint_ms+asr_finalize_p95+(stream_first_sentence['p95_ms'] or 0)+tts_first_p95
+voice_latency={'runs':len(voice_results),'passed':voice_passed,'target_ms':2000,'asr_model':asr_metrics.get('model'),'asr_first_partial_p95_ms':asr_metrics['first_partial_p95_ms'],'asr_finalization_p95_ms':asr_finalize_p95,'endpoint_silence_ms':endpoint_ms,'llm_http_total':llm_http,'llm_worker_stream_total':llm_worker,'stream_first_token':stream_first_token,'stream_first_sentence':stream_first_sentence,'stream_total':stream_total,'by_language':{language:{'http_total':stats([x for x in voice_results if x.get('language')==language],'http_latency_ms'),'first_token':stats([x for x in voice_results if x.get('language')==language],'first_token_ms'),'first_sentence':stats([x for x in voice_results if x.get('language')==language],'first_sentence_ms')} for language in ('tamil','tanglish')},'tts_first_audio_warm_p95_ms':tts_first_p95,'approx_first_audio_p95_ms':approx_first_audio_p95,'target_met':approx_first_audio_p95<2000,'sample_audio_seconds':asr_metrics['sample_audio_seconds'],'estimate_note':'Conservative component sum from end-of-speech: endpoint + ASR finalization + actual Workers AI SSE first-sentence p95 + warm TTS first-chunk p95; not a physical-device end-to-end measurement.'}
 report={'tests':results,'voice_latency':voice_latency,'passed':sum(1 for x in results if x.get('ok') and x.get('format_check'))+voice_passed,'total':len(results)+len(voice_results)}
 out=Path('data_pipeline/output');out.mkdir(parents=True,exist_ok=True)
 (out/'cloud_eval.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
