@@ -35,6 +35,7 @@ import org.junit.Before
 import org.junit.FixMethodOrder
 import org.junit.runners.MethodSorters
 import org.junit.Rule
+import org.junit.rules.Timeout
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.nio.ByteBuffer
@@ -81,6 +82,7 @@ class JarvisUiSmokeTest {
     }
 
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule val perTestTimeout = Timeout(5, TimeUnit.MINUTES)
 
     @Before fun enableIsolatedSmokeSession() {
         // Grant only inside the GitHub emulator; this does not touch the physical phone.
