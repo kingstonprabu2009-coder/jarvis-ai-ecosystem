@@ -14,6 +14,7 @@ object SpeechCommandNormalizer {
         Regex("(?i)\bsetings\b") to "settings",
         Regex("(?i)\bscrol down\b") to "scroll down",
         Regex("(?i)\bscroll doun\b") to "scroll down",
+        Regex("(?i)\\bscrol doun\\b") to "scroll down",
         Regex("(?i)\bscrol up\b") to "scroll up",
         Regex("(?i)\bgo bak\b") to "go back",
         Regex("(?i)\bread dash board\b") to "read dashboard",
@@ -22,11 +23,11 @@ object SpeechCommandNormalizer {
 
     fun normalize(input: String): String {
         var value = input.trim()
-            .replace(Regex("\s+"), " ")
+            .replace(Regex("\\s+"), " ")
             .replace(Regex("(?<![\p{L}\p{M}])ஜார்வே(?![\p{L}\p{M}])"), "ஜார்விஸ்")
         exactRepairs.forEach { (pattern, replacement) -> value = pattern.replace(value, replacement) }
         // Common spoken Tamil imperative suffix; only strip it at the end of a command.
-        value = value.replace(Regex("(?i)\s+(?:pannu|pannunga|pannuda|pannitu)$"), "")
+        value = value.replace(Regex("(?i)\\s+(?:pannu|pannunga|pannuda|pannitu)$"), "")
         return value.trim().trimEnd(',', '.', '!', '?')
     }
 }
