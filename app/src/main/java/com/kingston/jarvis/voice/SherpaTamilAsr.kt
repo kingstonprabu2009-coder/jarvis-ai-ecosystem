@@ -121,9 +121,9 @@ class SherpaTamilAsr(context: Context) {
         }
         var decodedText = ""
         var endpointReached = false
+        var silenceFrames = 0
         try {
             val silenceFrame = FloatArray(320) // 20 ms at 16 kHz
-            var silenceFrames = 0
             while (!endpointReached && silenceFrames < 150 && !SherpaDecodePolicy.watchdogExpired(
                     startedAt, android.os.SystemClock.elapsedRealtime()
                 )) {
