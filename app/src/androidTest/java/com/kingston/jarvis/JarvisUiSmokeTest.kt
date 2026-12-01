@@ -185,6 +185,8 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("VOICE").performClick()
         compose.onNodeWithText("Speech speed", substring = true).assertIsDisplayed()
         compose.onNodeWithTag("speech-speed-slider").assertIsDisplayed()
+        compose.onNodeWithText("⚙").performClick()
+        compose.onNodeWithTag("live-pause-slider").assertIsDisplayed()
         compose.onNodeWithText("LIVE").performClick()
         compose.waitUntil(10_000) {
             val live=compose.activity.debugOrbView
@@ -461,6 +463,45 @@ class JarvisUiSmokeTest {
         android.util.Log.i("JarvisSherpaAsrTest", "Multilingual ASR anchors: English=$englishAnchorHits/10; mixed=$mixedAnchorHits/10; blank results are counted as misses")
         check(englishAnchorHits >= 7) { "English recognition anchor coverage was $englishAnchorHits/10; expected at least 7/10" }
         check(mixedAnchorHits >= 5) { "Tanglish/English code-switch anchor coverage was $mixedAnchorHits/10; expected at least 5/10" }
+
+        // Prove that the same OnlineStream can be decoder-reset and reused for consecutive utterances.
+        val persistentParts = asr.transcribeSegmentsOnPersistentStream(
+            listOf(load16kWav(File(outputDir, "voice-tamil-01.wav")), load16kWav(File(outputDir, "voice-mixed-01.wav")))
+        )
+        check(persistentParts.size == 2 && persistentParts.all { it.isNotBlank() }) {
+            "Persistent sherpa stream did not produce both utterances after decoder resets"
+        }
+
+        fun repeatToDuration(source: FloatArray, seconds: Int): FloatArray {
+            val target = seconds * 16_000
+            return FloatArray(target) { index -> source[index % source.size] }
+        }
+        fun wordCount(text: String) = text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+        val longRows = mutableListOf("language,duration_seconds,legacy_segment_count,words_before_segmented,words_after_single_stream,word_delta,transcript_chars")
+        listOf("tamil" to "voice-tamil-01.wav", "tanglish" to "voice-mixed-01.wav").forEach { (language, fileName) ->
+            val source = load16kWav(File(outputDir, fileName))
+            for (seconds in listOf(10, 20, 40)) {
+                val continuous = repeatToDuration(source, seconds)
+                val segmentSize = 160_000
+                val segmentCount = (continuous.size + segmentSize - 1) / segmentSize
+                val legacyTexts = (0 until segmentCount).map { index ->
+                    val start = index * segmentSize
+                    asr.transcribeSamples(continuous.copyOfRange(start, minOf(start + segmentSize, continuous.size)), 16000).transcript
+                }
+                val persistentText = asr.transcribeSamples(continuous, 16000).transcript
+                val beforeWords = legacyTexts.sumOf(::wordCount)
+                val afterWords = wordCount(persistentText)
+                check(persistentText.isNotBlank()) { "$language $seconds-second continuous speech returned an empty transcript" }
+                longRows += "$language,$seconds,${legacyTexts.size},$beforeWords,$afterWords,${afterWords-beforeWords},${persistentText.length}"
+            }
+        }
+        File(outputDir, "live-long-speech-report.csv").writeText(longRows.joinToString("\n") + "\n")
+        File(outputDir, "live-pause-report.txt").writeText(
+            "configured_pause_scenarios_ms=500,1000,1500,2000\nincomplete_phrase_minimum_ms=2500\nsimple_command_pause_ms=500\n" +
+                "persistent_stream_segments=2\npersistent_stream_nonempty_transcripts=${persistentParts.count { it.isNotBlank() }}/2\n" +
+                "long_speech_cases=Tamil/Tanglish x 10/20/40 seconds\n" +
+                "long_speech_method=continuous prerecorded Piper Rasa PCM; not physical microphone capture\npause_test_method=deterministic elapsed-time detector unit tests; not physical microphone capture\n"
+        )
     }
 
     @Test fun test01TemporaryInviteAccountLogsInAndGetsRealCloudReply() {
@@ -764,7 +805,7 @@ class JarvisUiSmokeTest {
         val connectionP50 = connectionSorted[connectionSorted.size / 2]
         val connectionP95 = connectionSorted[(kotlin.math.ceil(connectionSorted.size * 0.95).toInt() - 1).coerceAtLeast(0)]
         val report=File(outputDir,"live-pipeline-latency.txt")
-        report.writeText("pipeline=live_streaming_stage_benchmark\ncloud_mode=streaming_sse\ncloud_model=${streamModel.get()}\ncloud_first_token_ms=${firstTokenMs.get()}\ncloud_first_sentence_ms=${firstSentenceMs.get()}\nworker_model_ms=${workerModelMs.get()}\nlocal_command_runs=${commandSamples.size}\nlocal_command_p50_ms=$commandP50\nlocal_command_p95_ms=$commandP95\nauto_correct_cases=${correctionInputs.size}\nauto_correct_correct=$correctionCorrect\nauto_correct_accuracy_percent=${correctionCorrect * 100 / correctionInputs.size}\nrisky_intent_assertions=${riskyInputs.size * 20}\nrisky_intents_blocked_or_confirmation_required=$riskyBlocked\nauthenticated_connection_check_runs=${connectionSamples.size}\nauthenticated_connection_check_p50_ms=$connectionP50\nauthenticated_connection_check_p95_ms=$connectionP95\nconnection_note=Authenticated health/profile check only; not model-inference RTT and not a persistent socket guarantee.\ntts_engine=Piper Rasa Male via sherpa-onnx\ntts_first_audio_ms=$ttsFirstAudioMs\nendpoint_silence_ms=$endpointSilenceMs\nasr_first_partial_p95_ms=$asrPartialP95\nasr_finalization_p95_ms=$asrFinalP95\ntts_warm_first_audio_p95_ms=$ttsP95\nestimated_post_speech_to_first_audio_ms=${estimatedAfterSpeech?:"not-computable"}\nfirst_sentence_chars=${firstSentence.get().length}\nnote=ASR p95 values use prerecorded sample audio; endpoint silence is the app's 700ms VoiceActivityGate; this report excludes physical microphone capture and is not a POCO M3 measurement. MainActivity Live overlay records real per-session capture, STT, model and TTS stages.\n")
+        report.writeText("pipeline=live_streaming_stage_benchmark\ncloud_mode=streaming_sse\ncloud_model=${streamModel.get()}\ncloud_first_token_ms=${firstTokenMs.get()}\ncloud_first_sentence_ms=${firstSentenceMs.get()}\nworker_model_ms=${workerModelMs.get()}\nlocal_command_runs=${commandSamples.size}\nlocal_command_p50_ms=$commandP50\nlocal_command_p95_ms=$commandP95\nauto_correct_cases=${correctionInputs.size}\nauto_correct_correct=$correctionCorrect\nauto_correct_accuracy_percent=${correctionCorrect * 100 / correctionInputs.size}\nrisky_intent_assertions=${riskyInputs.size * 20}\nrisky_intents_blocked_or_confirmation_required=$riskyBlocked\nauthenticated_connection_check_runs=${connectionSamples.size}\nauthenticated_connection_check_p50_ms=$connectionP50\nauthenticated_connection_check_p95_ms=$connectionP95\nconnection_note=Authenticated health/profile check only; not model-inference RTT and not a persistent socket guarantee.\ntts_engine=Piper Rasa Male via sherpa-onnx\ntts_first_audio_ms=$ttsFirstAudioMs\nendpoint_silence_ms=$endpointSilenceMs\nasr_first_partial_p95_ms=$asrPartialP95\nasr_finalization_p95_ms=$asrFinalP95\ntts_warm_first_audio_p95_ms=$ttsP95\nestimated_post_speech_to_first_audio_ms=${estimatedAfterSpeech?:"not-computable"}\nfirst_sentence_chars=${firstSentence.get().length}\nnote=ASR p95 values use prerecorded sample audio; Live default endpoint silence is 1500ms (user-configurable 500-3000ms); this report excludes physical microphone capture and is not a POCO M3 measurement. MainActivity Live overlay records real per-session capture, STT, model and TTS stages.\n")
         check(report.isFile&&report.length()>200L) { "Live per-stage timing proof was not written" }
         android.util.Log.i("JarvisLiveLatencyTest","Cloud first token=${firstTokenMs.get()}ms; first sentence=${firstSentenceMs.get()}ms; worker=${workerModelMs.get()}ms; Piper first audio=${ttsFirstAudioMs}ms; ASR finalization p95=$asrFinalP95 ms")
     }

@@ -2,6 +2,7 @@ package com.kingston.jarvis.voice
 
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.audiofx.AcousticEchoCanceler
 import android.os.SystemClock
 import android.media.MediaRecorder
 import java.io.ByteArrayOutputStream
@@ -25,6 +26,11 @@ class MicrophoneCapture {
     private val executor = Executors.newSingleThreadExecutor()
     private val generation = AtomicLong(0)
     @Volatile private var activeRecorder: AudioRecord? = null
+    @Volatile private var liveSessionStream: com.k2fsa.sherpa.onnx.OnlineStream? = null
+    @Volatile var isLiveSessionRunning: Boolean = false
+        private set
+    @Volatile private var liveSessionQueued: Boolean = false
+    @Volatile private var releaseStreamOnExit: Boolean = false
 
     fun captureWav(onAmplitude: (Float) -> Unit = {}, callback: (Result<ByteArray>) -> Unit) {
         val requestId = generation.incrementAndGet()
@@ -97,115 +103,166 @@ class MicrophoneCapture {
         }
     }
 
-    fun captureTranscript(
+    /**
+     * One microphone recorder and one sherpa OnlineStream stay alive for the whole Live session.
+     * Each completed utterance resets decoder state in-place; it does not allocate/release a stream.
+     */
+    fun startLiveSession(
         asr: SherpaTamilAsr,
+        configuredSilenceMs: () -> Long = { VoiceActivityGate.DEFAULT_END_OF_SPEECH_SILENCE_MS },
+        onSpeechStarted: () -> Unit = {},
         onPartialTranscript: (String) -> Unit = {},
         onAmplitude: (Float) -> Unit = {},
-        callback: (Result<TranscriptCapture>) -> Unit,
+        onUtterance: (Result<TranscriptCapture>) -> Unit,
     ) {
+        synchronized(this) {
+            if (liveSessionQueued || isLiveSessionRunning) return
+            liveSessionQueued = true
+            releaseStreamOnExit = false
+        }
         val requestId = generation.incrementAndGet()
         executor.execute {
             var recorder: AudioRecord? = null
-            var stream: com.k2fsa.sherpa.onnx.OnlineStream? = null
-            var captureStartedMs = 0L
+            var echoCanceler: AcousticEchoCanceler? = null
+            var utteranceStartedMs = 0L
             var firstPartialMs = -1L
+            var sampleCount = 0L
+            var lastPartial = ""
+            var detector = VoiceActivityGate.EndOfSpeechDetector(configuredSilenceMs)
+            val preRoll = ArrayDeque<FloatArray>()
             try {
+                if (requestId != generation.get()) return@execute
                 check(asr.isReady) { "Local Tamil ASR is still loading" }
                 val sampleRate = 16000
                 val min = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 check(min > 0) { "AudioRecord unsupported: getMinBufferSize=$min" }
-                recorder = AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, sampleRate * 2))
+                recorder = AudioRecord(
+                    MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, maxOf(min, sampleRate * 2)
+                )
                 activeRecorder = recorder
                 check(recorder.state == AudioRecord.STATE_INITIALIZED) { "Microphone initialization failed" }
-                stream = asr.newStream()
+                echoCanceler = runCatching {
+                    if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(recorder.audioSessionId)?.also { it.enabled = true } else null
+                }.getOrNull()
+                val stream = synchronized(this@MicrophoneCapture) {
+                    liveSessionStream ?: asr.newStream().also { liveSessionStream = it }
+                }
                 val shortBuffer = ShortArray(320)
-                var sampleCount = 0L
-                val detector = VoiceActivityGate.EndOfSpeechDetector()
-                var lastPartial = ""
-                val preRoll = ArrayDeque<FloatArray>()
                 recorder.startRecording()
                 check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone did not enter recording state" }
-                captureStartedMs = SystemClock.elapsedRealtime()
+                isLiveSessionRunning = true
+                android.util.Log.i("JarvisLiveMic", "Live microphone active; persistent sherpa stream retained for session")
                 while (requestId == generation.get()) {
                     val count = recorder.read(shortBuffer, 0, shortBuffer.size)
-                    if (requestId != generation.get()) throw CancellationException("Microphone capture stopped")
+                    if (requestId != generation.get()) break
                     if (count < 0) error("Microphone read failed: AudioRecord error $count")
-                    if (count > 0) {
-                        val floats = FloatArray(count)
-                        var energy = 0.0
-                        for (i in 0 until count) {
-                            val value = shortBuffer[i].toInt() / 32768f
-                            floats[i] = value
-                            energy += value * value
-                        }
-                        val level = (sqrt(energy / count) * 3.2).toFloat().coerceIn(0f, 1f)
-                        onAmplitude(level)
-                        // Keep only speech plus a short leading buffer. Silence/noise remains local.
-                        val wasSpeech = detector.hasSpeech
-                        if (!wasSpeech) {
-                            preRoll.addLast(floats)
-                            while (preRoll.size > 4) preRoll.removeFirst()
-                        }
-                        val ended = detector.observe(level, SystemClock.elapsedRealtime())
-                        if (!wasSpeech && detector.hasSpeech) {
-                            // Feed the preceding 80 ms too, avoiding clipped first syllables.
-                            while (preRoll.isNotEmpty()) {
-                                val frame = preRoll.removeFirst()
-                                sampleCount += frame.size
-                                asr.accept(stream, frame, sampleRate)
-                                asr.decodeReady(stream)
-                            }
-                        } else if (wasSpeech && VoiceActivityGate.isSpeech(level)) {
-                            sampleCount += count
-                            asr.accept(stream, floats, sampleRate)
+                    if (count == 0) continue
+                    val floats = FloatArray(count)
+                    var energy = 0.0
+                    for (i in 0 until count) {
+                        val value = shortBuffer[i].toInt() / 32768f
+                        floats[i] = value
+                        energy += value * value
+                    }
+                    val level = (sqrt(energy / count) * 3.2).toFloat().coerceIn(0f, 1f)
+                    onAmplitude(level)
+                    val wasSpeech = detector.hasSpeech
+                    if (!wasSpeech) {
+                        preRoll.addLast(floats)
+                        while (preRoll.size > 4) preRoll.removeFirst()
+                    }
+                    val now = SystemClock.elapsedRealtime()
+                    val currentText = if (lastPartial.isNotBlank()) lastPartial else runCatching { asr.text(stream) }.getOrDefault("")
+                    val ended = detector.observe(level, now, currentText)
+                    if (!wasSpeech && detector.hasSpeech) {
+                        utteranceStartedMs = now
+                        firstPartialMs = -1L
+                        sampleCount = 0L
+                        lastPartial = ""
+                        onSpeechStarted()
+                        // 80 ms pre-roll preserves the initial consonant/syllable at turn start.
+                        while (preRoll.isNotEmpty()) {
+                            val frame = preRoll.removeFirst()
+                            sampleCount += frame.size
+                            asr.accept(stream, frame, sampleRate)
                             asr.decodeReady(stream)
                         }
-                        val partial = asr.text(stream).trim()
-                        if (partial.isNotBlank() && partial != lastPartial) {
-                            lastPartial = partial
-                            if (firstPartialMs < 0L) firstPartialMs = SystemClock.elapsedRealtime() - captureStartedMs
-                            onPartialTranscript(partial)
-                        }
-                        // A short pause ends the utterance; any resumed speech resets the timer.
-                        // Partial words stay visible while the local recognizer continues decoding.
-                        if (ended && partial.isNotBlank()) break
+                    } else if (wasSpeech && VoiceActivityGate.isSpeech(level)) {
+                        sampleCount += count
+                        asr.accept(stream, floats, sampleRate)
+                        asr.decodeReady(stream)
+                    }
+                    val partial = asr.text(stream).trim()
+                    if (partial.isNotBlank() && partial != lastPartial) {
+                        lastPartial = partial
+                        if (firstPartialMs < 0L) firstPartialMs = (SystemClock.elapsedRealtime() - utteranceStartedMs).coerceAtLeast(0L)
+                        onPartialTranscript(partial)
+                    }
+                    if (ended) {
+                        val captureMs = (now - utteranceStartedMs).coerceAtLeast(0L)
+                        val finalizeStarted = SystemClock.elapsedRealtimeNanos()
+                        val finalText = asr.finishAndReset(stream)
+                        val finalizationMs = (SystemClock.elapsedRealtimeNanos() - finalizeStarted) / 1_000_000L
+                        val audioSeconds = sampleCount.toDouble() / sampleRate
+                        android.util.Log.i("JarvisLiveMic", "Utterance finalized; persistent stream reset; chars=${finalText.length} audio_s=${"%.2f".format(audioSeconds)}")
+                        onUtterance(Result.success(TranscriptCapture(finalText, audioSeconds, firstPartialMs, captureMs, finalizationMs)))
+                        detector = VoiceActivityGate.EndOfSpeechDetector(configuredSilenceMs)
+                        firstPartialMs = -1L
+                        sampleCount = 0L
+                        lastPartial = ""
+                        preRoll.clear()
                     }
                 }
-                if (requestId != generation.get()) throw CancellationException("Microphone capture stopped")
-                if (!detector.hasSpeech) {
-                    // Silence/noise-only input is ignored; keep the same session waiting.
-                    callback(Result.failure(IllegalStateException("No speech detected; continue listening")))
-                } else {
-                    val captureMs = SystemClock.elapsedRealtime() - captureStartedMs
-                    val finalizeStartedNs = SystemClock.elapsedRealtimeNanos()
-                    asr.finish(stream)
-                    val finalizationMs = (SystemClock.elapsedRealtimeNanos() - finalizeStartedNs) / 1_000_000L
-                    val finalText = asr.text(stream).trim().ifBlank { lastPartial }
-                    check(finalText.isNotBlank()) { "Local Tamil ASR returned an empty transcript" }
-                    val audioSeconds = sampleCount.toDouble() / sampleRate
-                    callback(Result.success(TranscriptCapture(finalText, audioSeconds, firstPartialMs, captureMs, finalizationMs)))
-                }
             } catch (error: Exception) {
-                if (requestId == generation.get()) callback(Result.failure(error))
+                if (requestId == generation.get()) onUtterance(Result.failure(error))
             } finally {
                 onAmplitude(0f)
                 try { recorder?.stop() } catch (_: Exception) {}
                 try { recorder?.release() } catch (_: Exception) {}
+                try { echoCanceler?.release() } catch (_: Exception) {}
                 if (activeRecorder === recorder) activeRecorder = null
-                try { stream?.release() } catch (_: Exception) {}
+                isLiveSessionRunning = false
+                synchronized(this@MicrophoneCapture) {
+                    liveSessionQueued = false
+                    if (releaseStreamOnExit) {
+                        try { liveSessionStream?.release() } catch (_: Exception) {}
+                        liveSessionStream = null
+                        releaseStreamOnExit = false
+                    }
+                }
             }
         }
     }
 
-    fun cancel() {
+    fun cancel() = stopLiveSession()
+
+    fun stopLiveSession() {
         generation.incrementAndGet()
-        try { activeRecorder?.stop() } catch (_: Exception) {}
+        synchronized(this) { releaseStreamOnExit = true }
+        val recorder = activeRecorder
+        try { recorder?.stop() } catch (_: Exception) {}
+        if (recorder == null) synchronized(this) {
+            if (!liveSessionQueued) {
+                try { liveSessionStream?.release() } catch (_: Exception) {}
+                liveSessionStream = null
+                releaseStreamOnExit = false
+                isLiveSessionRunning = false
+            }
+        }
     }
 
     fun shutdown() {
-        cancel()
+        stopLiveSession()
         executor.shutdownNow()
         try { executor.awaitTermination(1, TimeUnit.SECONDS) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        synchronized(this) {
+            try { liveSessionStream?.release() } catch (_: Exception) {}
+            liveSessionStream = null
+            releaseStreamOnExit = false
+            liveSessionQueued = false
+            isLiveSessionRunning = false
+        }
     }
 
     private fun wav(pcm: ByteArray, sampleRate: Int): ByteArray {

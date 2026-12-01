@@ -2,6 +2,32 @@
 set -euo pipefail
 
 mkdir -p emulator-chat-screenshots
+# The emulator runner can expose emulator-5554 as "offline" briefly after AVD launch.
+# Wait for a fully booted, online device before any install/test command; never skip tests.
+wait_for_emulator() {
+  local deadline=$((SECONDS + 180))
+  local state="" boot="" animation=""
+  while (( SECONDS < deadline )); do
+    state="$(adb -s emulator-5554 get-state 2>/dev/null || true)"
+    if [[ "$state" == "device" ]]; then
+      boot="$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+      animation="$(adb -s emulator-5554 shell getprop init.svc.bootanim 2>/dev/null | tr -d '\r' || true)"
+      if [[ "$boot" == "1" && "$animation" == "stopped" ]]; then
+        adb -s emulator-5554 shell pm path android >/dev/null
+        echo "Emulator online and boot-complete; proceeding with the unchanged instrumentation suite."
+        return 0
+      fi
+    fi
+    adb reconnect offline >/dev/null 2>&1 || true
+    sleep 2
+  done
+  echo "Emulator did not become online/boot-complete within 180 seconds." >&2
+  adb devices -l >&2 || true
+  adb -s emulator-5554 get-state >&2 || true
+  adb -s emulator-5554 shell getprop sys.boot_completed >&2 || true
+  return 1
+}
+wait_for_emulator
 adb install -r release-apk/jarvis-release.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest-signed.apk
 if ! command -v ffmpeg >/dev/null 2>&1; then
@@ -27,7 +53,7 @@ cleanup_logcat() {
 trap cleanup_logcat EXIT
 
 set +e
-timeout --signal=TERM --kill-after=20s 12m adb shell am instrument -w -r com.kingston.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee emulator-instrumentation.log
+timeout --signal=TERM --kill-after=20s 15m adb shell am instrument -w -r com.kingston.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee emulator-instrumentation.log
 TEST_STATUS=${PIPESTATUS[0]}
 set -e
 # Stop the live capture, then explicitly snapshot the crash buffer and process exit
@@ -59,6 +85,13 @@ if [ "$TEST_STATUS" -eq 0 ]; then
   test -s emulator-chat-screenshots/piper-rasa-benchmark.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/asr-benchmark.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/live-pipeline-latency.txt || TEST_STATUS=1
+  test -s emulator-chat-screenshots/live-long-speech-report.csv || TEST_STATUS=1
+  test -s emulator-chat-screenshots/live-pause-report.txt || TEST_STATUS=1
+  for language in tamil tanglish; do
+    for duration in 10 20 40; do
+      grep -q "^${language},${duration}," emulator-chat-screenshots/live-long-speech-report.csv || TEST_STATUS=1
+    done
+  done
   grep -q '^cloud_mode=streaming_sse$' emulator-chat-screenshots/live-pipeline-latency.txt || TEST_STATUS=1
   grep -Eq '^cloud_first_token_ms=[1-9][0-9]*$' emulator-chat-screenshots/live-pipeline-latency.txt || TEST_STATUS=1
   grep -Eq '^tts_first_audio_ms=[1-9][0-9]*$' emulator-chat-screenshots/live-pipeline-latency.txt || TEST_STATUS=1

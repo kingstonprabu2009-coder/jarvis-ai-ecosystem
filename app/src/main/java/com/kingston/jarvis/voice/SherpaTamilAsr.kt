@@ -96,6 +96,41 @@ class SherpaTamilAsr(context: Context) {
         decodeReady(stream)
     }
 
+    /** Finalize one utterance but keep the same OnlineStream allocated for the full Live session. */
+    fun finishAndReset(stream: OnlineStream): String {
+        val engine = requireNotNull(recognizer) { "Tamil ASR is not ready" }
+        val finalText = try {
+            stream.acceptWaveform(FloatArray(1600), 16000)
+            stream.inputFinished()
+            decodeReady(stream)
+            text(stream).trim()
+        } finally {
+            engine.reset(stream)
+        }
+        require(finalText.isNotBlank()) { "Local Tamil ASR returned an empty transcript" }
+        return finalText
+    }
+
+    /** CI proof that multiple utterances can reuse one OnlineStream with decoder-only resets. */
+    fun transcribeSegmentsOnPersistentStream(segments: List<FloatArray>, sampleRate: Int = 16000): List<String> {
+        require(segments.isNotEmpty() && segments.all { it.isNotEmpty() }) { "No PCM utterance segments supplied" }
+        val stream = newStream()
+        try {
+            return segments.map { samples ->
+                var offset = 0
+                while (offset < samples.size) {
+                    val end = minOf(offset + 320, samples.size)
+                    accept(stream, samples.copyOfRange(offset, end), sampleRate)
+                    decodeReady(stream)
+                    offset = end
+                }
+                finishAndReset(stream)
+            }
+        } finally {
+            stream.release()
+        }
+    }
+
     /** CI benchmark: feed a WAV's PCM samples in 20 ms chunks and measure first partial/finalization. */
     fun transcribeSamples(samples: FloatArray, sampleRate: Int = 16000): SherpaAsrMetrics {
         require(samples.isNotEmpty()) { "No PCM samples supplied" }
