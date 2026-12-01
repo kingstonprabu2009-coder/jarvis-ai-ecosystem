@@ -23,6 +23,7 @@ import kotlin.math.abs
 
 class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
     private val renderer = OrbRenderer()
+    private val configuredSurfaceFormat = PixelFormat.TRANSLUCENT
     private val sensors = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val tiltSensor = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private var lastX = 0f
@@ -33,7 +34,7 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
     init {
         setEGLContextClientVersion(2)
         setEGLConfigChooser(8, 8, 8, 8, 16, 0)
-        holder.setFormat(PixelFormat.TRANSLUCENT)
+        holder.setFormat(configuredSurfaceFormat)
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         setZOrderOnTop(true)
         setRenderer(renderer)
@@ -133,7 +134,7 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
     fun debugGestureState():FloatArray=renderer.gestureState()
     fun debugClusterCount():Int=renderer.clusterCount()
     fun debugShapeIndex():Int=OrbShapePolicy.SPHERE_INDEX
-    fun debugTransparentSurface():Boolean=holder.format==PixelFormat.TRANSLUCENT
+    fun debugTransparentSurface():Boolean=configuredSurfaceFormat==PixelFormat.TRANSLUCENT
     fun debugFrameSamples():FloatArray=renderer.frameSamplesSnapshot()
     fun resetFrameSamples(){renderer.resetFrameSamples();requestRender()}
     fun debugRenderState():String="attached=$isAttachedToWindow shown=$isShown size=${width}x$height transparent=${debugTransparentSurface()} shape=sphere ${renderer.debugRenderState()}"
