@@ -24,7 +24,7 @@ object SpeechCommandNormalizer {
     fun normalize(input: String): String {
         var value = input.trim()
             .replace(Regex("\\s+"), " ")
-            .replace(Regex("(?<![\p{L}\p{M}])ஜார்வே(?![\p{L}\p{M}])"), "ஜார்விஸ்")
+            .replace("ஜார்வே", "ஜார்விஸ்")
         exactRepairs.forEach { (pattern, replacement) -> value = pattern.replace(value, replacement) }
         // Common spoken Tamil imperative suffix; only strip it at the end of a command.
         value = value.replace(Regex("(?i)\\s+(?:pannu|pannunga|pannuda|pannitu)$"), "")
