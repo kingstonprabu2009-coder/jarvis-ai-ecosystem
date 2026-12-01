@@ -516,7 +516,7 @@ class JarvisUiSmokeTest {
         val longRows = mutableListOf("language,duration_seconds,legacy_segment_count,words_before_segmented,words_after_single_stream,word_delta,transcript_chars,automatic_endpoint_segments")
         listOf("tamil" to "voice-tamil-01.wav", "tanglish" to "voice-mixed-01.wav").forEach { (language, fileName) ->
             val source = load16kWav(File(outputDir, fileName))
-            for (seconds in listOf(10, 20, 40)) {
+            for (seconds in listOf(10, 20, 42)) {
                 val continuous = repeatToDuration(source, seconds)
                 val segmentSize = 160_000
                 val segmentCount = (continuous.size + segmentSize - 1) / segmentSize
@@ -529,8 +529,8 @@ class JarvisUiSmokeTest {
                 val beforeWords = legacyTexts.sumOf(::wordCount)
                 val afterWords = wordCount(persistentText)
                 check(persistentText.isNotBlank()) { "$language $seconds-second continuous speech returned an empty transcript" }
-                if (seconds == 40) check(persistentMetrics.endpointSegments >= 2) {
-                    "$language 40-second continuous stream did not reset at both configured 20-second endpoints: ${persistentMetrics.endpointSegments}"
+                if (seconds == 42) check(persistentMetrics.endpointSegments >= 2) {
+                    "$language 42-second continuous stream did not reset at both configured 20-second endpoints: ${persistentMetrics.endpointSegments}"
                 }
                 longRows += "$language,$seconds,${legacyTexts.size},$beforeWords,$afterWords,${afterWords-beforeWords},${persistentText.length},${persistentMetrics.endpointSegments}"
             }
@@ -539,7 +539,7 @@ class JarvisUiSmokeTest {
         File(outputDir, "live-pause-report.txt").writeText(
             "configured_pause_scenarios_ms=500,1000,1500,2000\nincomplete_phrase_minimum_ms=2500\nsimple_command_pause_ms=500\n" +
                 "persistent_stream_segments=2\npersistent_stream_nonempty_transcripts=${persistentParts.count { it.isNotBlank() }}/2\n" +
-                "long_speech_cases=Tamil/Tanglish x 10/20/40 seconds\n" +
+                "long_speech_cases=Tamil/Tanglish x 10/20/42 seconds; 42s includes margin beyond two 20s minimum-duration endpoint windows\n" +
                 "long_speech_method=continuous prerecorded Piper Rasa PCM; not physical microphone capture\npause_test_method=deterministic elapsed-time detector unit tests; not physical microphone capture\n"
         )
         } finally {

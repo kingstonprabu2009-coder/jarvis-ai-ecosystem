@@ -10,6 +10,8 @@ import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 /** Local streaming Tamil/Tanglish ASR. Model: Tiny Malaysian STT Transducer, Apache-2.0. */
 data class SherpaAsrMetrics(
@@ -23,10 +25,36 @@ data class SherpaAsrMetrics(
 class SherpaTamilAsr(context: Context) {
     private val appContext = context.applicationContext
     private val loader = Executors.newSingleThreadExecutor()
+    private val nativeWatchdog: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "jarvis-sherpa-native-watchdog").apply { isDaemon = true }
+    }
     @Volatile private var recognizer: OnlineRecognizer? = null
     @Volatile private var disposed = false
     @Volatile var isReady: Boolean = false
         private set
+
+    /** JNI calls cannot be safely interrupted from another thread; this watchdog bounds
+     * detection and records the exact in-flight operation without corrupting the stream. */
+    private inline fun <T> nativeCall(operation: String, block: () -> T): T {
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        android.util.Log.d("JarvisSherpaAsr", "native_call_begin op=$operation")
+        val warning = nativeWatchdog.schedule({
+            val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+            android.util.Log.e(
+                "JarvisSherpaAsr",
+                "native_call_watchdog op=$operation elapsed_ms=$elapsed; JNI call is still blocked and cannot be safely cancelled"
+            )
+        }, 2_000L, TimeUnit.MILLISECONDS)
+        return try {
+            block()
+        } finally {
+            warning.cancel(false)
+            android.util.Log.d(
+                "JarvisSherpaAsr",
+                "native_call_end op=$operation elapsed_ms=${android.os.SystemClock.elapsedRealtime() - startedAt}"
+            )
+        }
+    }
 
     fun prepare(callback: (Result<Unit>) -> Unit) {
         if (disposed) { callback(Result.failure(IllegalStateException("Tamil ASR has been released"))); return }
@@ -59,23 +87,23 @@ class SherpaTamilAsr(context: Context) {
                     maxActivePaths = 4,
                 )
                 android.util.Log.i("JarvisSherpaAsr", "Loading Tiny Malaysian streaming encoder as zipformer2 with sherpa-onnx 2.0.3")
-                val loaded = OnlineRecognizer(assetManager = appContext.assets, config = config)
+                val loaded = nativeCall("recognizer.create") { OnlineRecognizer(assetManager = appContext.assets, config = config) }
                 // Exercise feature extraction + decoder once on silence while loading, so the first
                 // real utterance does not pay the native runtime's lazy initialization cost.
-                val warmStream = loaded.createStream()
+                val warmStream = nativeCall("warm.stream.create") { loaded.createStream() }
                 try {
-                    warmStream.acceptWaveform(FloatArray(3200), 16000)
+                    nativeCall("warm.acceptWaveform") { warmStream.acceptWaveform(FloatArray(3200), 16000) }
                     val warmDrain = SherpaDecodePolicy.drainReady(
-                        isReady = { loaded.isReady(warmStream) },
-                        decode = { loaded.decode(warmStream) },
+                        isReady = { nativeCall("warm.isReady") { loaded.isReady(warmStream) } },
+                        decode = { nativeCall("warm.decode") { loaded.decode(warmStream) } },
                     )
                     if (warmDrain.limitReached) android.util.Log.w(
                         "JarvisSherpaAsr", "Warmup decode budget reached; remaining encoder frames deferred"
                     )
-                } finally { warmStream.release() }
+                } finally { nativeCall("warm.stream.release") { warmStream.release() } }
                 android.util.Log.i("JarvisSherpaAsr", "Tiny Malaysian streaming ASR model loaded and decoder warmed successfully")
                 if (disposed) {
-                    loaded.release()
+                    nativeCall("recognizer.release_after_dispose") { loaded.release() }
                     callback(Result.failure(IllegalStateException("Tamil ASR was released while loading")))
                 } else {
                     recognizer = loaded
@@ -89,23 +117,30 @@ class SherpaTamilAsr(context: Context) {
         }
     }
 
-    fun newStream(): OnlineStream = requireNotNull(recognizer) { "Tamil ASR is not ready" }.createStream()
-    fun accept(stream: OnlineStream, samples: FloatArray, sampleRate: Int = 16000) = stream.acceptWaveform(samples, sampleRate)
+    fun newStream(): OnlineStream = nativeCall("stream.create") {
+        requireNotNull(recognizer) { "Tamil ASR is not ready" }.createStream()
+    }
+    fun accept(stream: OnlineStream, samples: FloatArray, sampleRate: Int = 16000) =
+        nativeCall("stream.acceptWaveform.samples=${samples.size}") { stream.acceptWaveform(samples, sampleRate) }
     fun decodeReady(stream: OnlineStream) {
         val engine = requireNotNull(recognizer) { "Tamil ASR is not ready" }
         val result = SherpaDecodePolicy.drainReady(
-            isReady = { engine.isReady(stream) },
-            decode = { engine.decode(stream) },
+            isReady = { nativeCall("recognizer.isReady") { engine.isReady(stream) } },
+            decode = { nativeCall("recognizer.decode") { engine.decode(stream) } },
         )
         if (result.limitReached) android.util.Log.w(
             "JarvisSherpaAsr", "Per-chunk decode budget reached; iterations=${result.iterations}"
         )
     }
-    fun text(stream: OnlineStream): String = TamilSpeechText.normalizeAsrTranscript(requireNotNull(recognizer).getResult(stream).text)
-    fun isEndpoint(stream: OnlineStream): Boolean = requireNotNull(recognizer).isEndpoint(stream)
+    fun text(stream: OnlineStream): String = TamilSpeechText.normalizeAsrTranscript(
+        nativeCall("recognizer.getResult") { requireNotNull(recognizer).getResult(stream).text }
+    )
+    fun isEndpoint(stream: OnlineStream): Boolean = nativeCall("recognizer.isEndpoint") {
+        requireNotNull(recognizer).isEndpoint(stream)
+    }
     fun finish(stream: OnlineStream) {
-        stream.acceptWaveform(FloatArray(1600), 16000) // 100 ms trailing silence for final phoneme stabilization
-        stream.inputFinished()
+        nativeCall("finish.acceptWaveform") { stream.acceptWaveform(FloatArray(1600), 16000) } // 100 ms trailing silence
+        nativeCall("stream.inputFinished") { stream.inputFinished() }
         decodeReady(stream)
     }
 
@@ -129,10 +164,10 @@ class SherpaTamilAsr(context: Context) {
                     startedAt, android.os.SystemClock.elapsedRealtime()
                 )) {
                 val frameStartedAt = android.os.SystemClock.elapsedRealtime()
-                stream.acceptWaveform(silenceFrame, 16000)
+                nativeCall("live.acceptWaveform.silence") { stream.acceptWaveform(silenceFrame, 16000) }
                 decodeReady(stream)
                 silenceFrames++
-                endpointReached = engine.isEndpoint(stream)
+                endpointReached = nativeCall("live.isEndpoint") { engine.isEndpoint(stream) }
                 if (!endpointReached) {
                     val frameElapsed = android.os.SystemClock.elapsedRealtime() - frameStartedAt
                     if (frameElapsed < 20L) android.os.SystemClock.sleep(20L - frameElapsed)
@@ -142,7 +177,7 @@ class SherpaTamilAsr(context: Context) {
         } catch (error: Exception) {
             android.util.Log.w("JarvisSherpaAsr", "Finalization stopped; retaining partial transcript", error)
         } finally {
-            runCatching { engine.reset(stream) }.onFailure {
+            runCatching { nativeCall("live.reset") { engine.reset(stream) } }.onFailure {
                 android.util.Log.e("JarvisSherpaAsr", "Could not reset Live stream after finalization", it)
             }
         }
@@ -176,7 +211,7 @@ class SherpaTamilAsr(context: Context) {
                 finishAndReset(stream)
             }
         } finally {
-            stream.release()
+            nativeCall("persistent.stream.release") { stream.release() }
         }
     }
 
@@ -202,9 +237,9 @@ class SherpaTamilAsr(context: Context) {
                 // the input contains no silence. Preserve that segment and reset the decoder
                 // before accepting more audio; otherwise the native stream is left past its
                 // endpoint and long continuous input can stall inside OnlineRecognizer.decode().
-                if (engine.isEndpoint(stream)) {
+                if (nativeCall("samples.isEndpoint") { engine.isEndpoint(stream) }) {
                     if (segmentPartial.isNotBlank()) completedSegments += segmentPartial
-                    engine.reset(stream)
+                    nativeCall("samples.reset_at_endpoint") { engine.reset(stream) }
                     segmentPartial = ""
                     endpointSegments++
                 }
@@ -223,7 +258,7 @@ class SherpaTamilAsr(context: Context) {
             val totalMs = (System.nanoTime() - started) / 1_000_000L
             return SherpaAsrMetrics(finalText, firstPartial, finalizationMs, totalMs, endpointSegments)
         } finally {
-            stream.release()
+            nativeCall("samples.stream.release") { stream.release() }
         }
     }
 
@@ -233,6 +268,7 @@ class SherpaTamilAsr(context: Context) {
         loader.shutdownNow()
         val current = recognizer
         recognizer = null
-        try { current?.release() } catch (_: Exception) {}
+        try { if (current != null) nativeCall("recognizer.release") { current.release() } } catch (_: Exception) {}
+        nativeWatchdog.shutdown()
     }
 }
