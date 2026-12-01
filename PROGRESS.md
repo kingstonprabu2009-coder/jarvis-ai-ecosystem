@@ -823,3 +823,40 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - The test starts the local server, sets the app's CloudBrain endpoint to its loopback port, recreates the activity, then keeps the registration/chat/history assertions. `test08` still checks memory CRUD, knowledge save/retrieval and cited answer; `test09` still checks actual SSE parsing, first token/sentence, Piper first audio and authenticated health/profile checks. `test06` and all nine instrumentation tests remain present.
 - Added a debug-only network security configuration allowing cleartext only to `127.0.0.1`; base configuration continues to prohibit cleartext. Production source manifest/network policy is unchanged. Removed the CI credentials-file push. Emulator proof filenames/report now identify local mock responses rather than claiming live Cloudflare replies.
 - Static checks only so far: `git diff --check` passed; the instrumentation suite still declares 9 tests. No local Gradle/emulator tests were run. Kotlin compilation, loopback policy behavior and all nine emulator tests require the single full CI run. No D1 query, insert or delete was executed; no cloud deploy.
+
+### Read-only inventory for historical CI-created D1 rows — 1 Dec 2026
+
+The following is a **review-only SELECT list** for a separately authorized future audit. It has not been executed. These statements are read-only; do not append cleanup or DELETE statements. The `invites` schema has no `created_at` or CI-run marker, so the first query inventories invite metadata only; identify CI-created invite hashes by comparing against retained CI workflow/run records outside D1. Do not infer that every invite is CI-created.
+
+```sql
+-- 1. Invite inventory (schema has no creation timestamp or CI marker).
+SELECT code_hash, role, uses_left, expires_at, revoked
+FROM invites
+ORDER BY expires_at DESC;
+
+-- 2. CI registration accounts, using the dedicated synthetic email suffix.
+SELECT id, email, name, role, created_at
+FROM users
+WHERE email LIKE 'ci-%@example.invalid'
+ORDER BY created_at, id;
+
+-- 3. Action rows belonging to those CI registration accounts.
+SELECT a.id, a.user_id, u.email, a.action, a.outcome, a.created_at
+FROM actions AS a
+LEFT JOIN users AS u ON u.id = a.user_id
+WHERE a.user_id IN (
+  SELECT id FROM users WHERE email LIKE 'ci-%@example.invalid'
+)
+ORDER BY a.created_at, a.id;
+
+-- 4. Potential orphan action rows for CI accounts that may since have been removed.
+-- Review only; without a retained user-id/run mapping, these rows cannot be
+-- safely attributed to CI and must not be treated as confirmed CI data.
+SELECT a.id, a.user_id, a.action, a.outcome, a.created_at
+FROM actions AS a
+LEFT JOIN users AS u ON u.id = a.user_id
+WHERE u.id IS NULL
+ORDER BY a.created_at, a.id;
+```
+
+No SELECT above has been run. No D1 rows have been inserted, updated or deleted as part of this documentation change. Historical CI invite attribution and orphan-action attribution remain unverified until a separately authorized read-only audit can correlate retained run records.
