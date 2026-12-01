@@ -59,7 +59,14 @@ class SherpaTamilAsr(context: Context) {
                 )
                 android.util.Log.i("JarvisSherpaAsr", "Loading Tiny Malaysian streaming encoder as zipformer2 with sherpa-onnx 2.0.3")
                 val loaded = OnlineRecognizer(assetManager = appContext.assets, config = config)
-                android.util.Log.i("JarvisSherpaAsr", "Tiny Malaysian streaming ASR model loaded successfully")
+                // Exercise feature extraction + decoder once on silence while loading, so the first
+                // real utterance does not pay the native runtime's lazy initialization cost.
+                val warmStream = loaded.createStream()
+                try {
+                    warmStream.acceptWaveform(FloatArray(3200), 16000)
+                    while (loaded.isReady(warmStream)) loaded.decode(warmStream)
+                } finally { warmStream.release() }
+                android.util.Log.i("JarvisSherpaAsr", "Tiny Malaysian streaming ASR model loaded and decoder warmed successfully")
                 if (disposed) {
                     loaded.release()
                     callback(Result.failure(IllegalStateException("Tamil ASR was released while loading")))

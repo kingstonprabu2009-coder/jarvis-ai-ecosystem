@@ -520,6 +520,17 @@ class MainActivity:ComponentActivity(){
                     val cloudStarted=SystemClock.elapsedRealtime()
                     var firstModelTokenMs=-1L
                     val streamedReply=StringBuilder()
+                    // Queue the cached acknowledgement before any model sentence. The single
+                    // Piper executor preserves this order while cloud SSE tokens continue arriving.
+                    multilingualTts.speakAcknowledgement(
+                        onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},
+                        onFirstAudio={latency->main.post{
+                            if(liveSessionActive && liveSessionId==sessionId){
+                                liveStageTimings=(liveStageTimings+" · cached OK first audio ${latency}ms").take(700)
+                                ttsStepStatus="TTS: OK acknowledged · streaming answer"
+                            }
+                        }}
+                    )
                     val speechStream=multilingualTts.beginStreaming(
                         onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},
                         onFirstAudio={latency->main.post{
@@ -744,7 +755,7 @@ class MainActivity:ComponentActivity(){
                     connectionStatus=status
                     cloudStatus=if(ok)"CLOUD CONNECTED" else if(status.contains("SESSION INVALID"))"SESSION INVALID" else if(status.contains("SIGNED OUT"))"SIGNED OUT" else "CONNECTION ERROR"
                 }}
-                delay(60_000)
+                delay(20_000)
             }
         }
     }

@@ -9,6 +9,11 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
     fun setSpeechSpeed(value: Float) = voice.setSpeechSpeed(value)
     fun prepare(callback: (Boolean, String) -> Unit) { voice.prepare { ready, _, error -> callback(ready, error) } }
 
+    /** Speaks a pre-generated short acknowledgement before a streamed cloud answer is queued. */
+    fun speakAcknowledgement(onAmplitude: (Float) -> Unit = {}, onFirstAudio: (Long) -> Unit = {}, callback: (String) -> Unit = {}) {
+        voice.speakTamil("ஓகே", onAmplitude, onFirstAudio, callback)
+    }
+
     fun speak(text: String, onAmplitude: (Float) -> Unit = {}, onFirstAudio: (Long) -> Unit = {}, callback: (String) -> Unit) {
         activeStreamingSession?.cancel(); activeStreamingSession = null
         val speechText = TamilSpeechText.forSpeech(text)

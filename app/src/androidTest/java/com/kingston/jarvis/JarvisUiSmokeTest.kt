@@ -289,13 +289,31 @@ class JarvisUiSmokeTest {
             voice.prepare { ready, elapsed, error -> prewarmReady = ready; prewarmMs = elapsed; prewarmError = error; prewarmLatch.countDown() }
             check(prewarmLatch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Piper Rasa background prewarm timed out" }
             check(prewarmReady) { "Piper Rasa background prewarm failed: $prewarmError" }
-            val firstAudioLatencies = (1..20).map { voice.benchmarkFirstAudioMs(phrase) }.sorted()
-            val median = (firstAudioLatencies[9] + firstAudioLatencies[10]) / 2
-            val p95 = firstAudioLatencies[18]
+            fun median(values: List<Long>): Long { val sorted = values.sorted(); return (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2 }
+            fun p95(values: List<Long>): Long { val sorted = values.sorted(); return sorted[(kotlin.math.ceil(sorted.size * 0.95).toInt() - 1).coerceAtLeast(0)] }
+            // Cold samples include a fresh native Piper model load plus its first real AudioTrack write.
+            // Five independent engines give a useful cold distribution without retaining duplicate models.
+            val coldFirstAudio = (1..5).map {
+                val coldVoice = PiperRasaTamilTts(context)
+                val latch = java.util.concurrent.CountDownLatch(1)
+                var ready = false
+                var error = ""
+                val startedCold = System.nanoTime()
+                coldVoice.prepare { ok, _, message -> ready = ok; error = message; latch.countDown() }
+                try {
+                    check(latch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Cold Piper load timed out" }
+                    check(ready) { "Cold Piper load failed: $error" }
+                    (System.nanoTime() - startedCold) / 1_000_000L + coldVoice.benchmarkFirstAudioMs("ஓகே")
+                } finally { coldVoice.release() }
+            }
+            val firstAudioLatencies = (1..20).map { voice.benchmarkFirstAudioMs(phrase) }
+            val median = median(firstAudioLatencies)
+            val p95 = p95(firstAudioLatencies)
+            val acknowledgementLatencies = (1..20).map { voice.benchmarkFirstAudioMs("ஓகே") }
             val sample = File(outputDir, "piper-rasa-male-sample.wav")
             val metrics = voice.synthesizeWavBlocking(phrase, sample)
             val report = File(outputDir, "piper-rasa-benchmark.txt")
-            report.writeText("runs=20\nprewarm_ms=$prewarmMs\nprewarm_note=${prewarmError.ifBlank{"ready"}}\nfirst_audio_warm_runs=20\nfirst_audio_warm_median_ms=$median\nfirst_audio_warm_p95_ms=$p95\nfirst_audio_target_ms=2000\np95_under_target=${p95 < 2000L}\nfull_synthesis_ms=${metrics.synthesisMs}\nsample_rate_hz=${metrics.sampleRate}\nsample_duration_seconds=${metrics.durationSeconds}\nvoice=Piper Rasa Male Medium\nengine=sherpa-onnx\n")
+            report.writeText("cold_engine_runs=${coldFirstAudio.size}\ncold_first_audio_p50_ms=${median(coldFirstAudio)}\ncold_first_audio_p95_ms=${p95(coldFirstAudio)}\nprewarm_ms=$prewarmMs\nprewarm_note=${prewarmError.ifBlank{"ready"}}\nwarm_first_audio_runs=${firstAudioLatencies.size}\nwarm_first_audio_p50_ms=$median\nwarm_first_audio_p95_ms=$p95\ncached_ok_first_audio_runs=${acknowledgementLatencies.size}\ncached_ok_first_audio_p50_ms=${median(acknowledgementLatencies)}\ncached_ok_first_audio_p95_ms=${p95(acknowledgementLatencies)}\nfirst_audio_target_ms=2000\np95_under_target=${p95 < 2000L}\nfull_synthesis_ms=${metrics.synthesisMs}\nsample_rate_hz=${metrics.sampleRate}\nsample_duration_seconds=${metrics.durationSeconds}\nvoice=Piper Rasa Male Medium\nengine=sherpa-onnx\n")
             check(firstAudioLatencies.all { it > 0L }) { "First audio latency measurements were invalid" }
             check(sample.isFile && sample.length() > 10_000L) { "Piper Rasa WAV sample was not generated" }
             check(metrics.sampleRate == 22050) { "Expected 22050 Hz audio, got ${metrics.sampleRate}" }
@@ -347,7 +365,7 @@ class JarvisUiSmokeTest {
             val longMetrics = voice.synthesizeWavBlocking(longSpeech, longWav)
             check(longWav.isFile && longMetrics.durationSeconds > 5f) { "Long reply WAV was not synthesized completely" }
             android.util.Log.i("JarvisPiperTtsTest", "Generated 10 Tamil, 10 English and 10 Tanglish WAV samples with one Piper Rasa voice plus a long-reply WAV")
-            android.util.Log.i("JarvisPiperTtsTest", "Piper Rasa prewarm=${prewarmMs}ms; 20-run warm first-audio median=${median}ms p95=${p95}ms; full=${metrics.synthesisMs}ms")
+            android.util.Log.i("JarvisPiperTtsTest", "Piper cold first-audio p50=${median(coldFirstAudio)}ms p95=${p95(coldFirstAudio)}ms; warm p50=${median}ms p95=${p95}ms; cached OK p50=${median(acknowledgementLatencies)}ms p95=${p95(acknowledgementLatencies)}ms; prewarm=${prewarmMs}ms")
         } } finally { /* The app-owned Piper engine is released with the activity. */ }
     }
 
@@ -701,8 +719,51 @@ class JarvisUiSmokeTest {
         val ttsP95=metric(ttsReport,"first_audio_warm_p95_ms")
         val endpointSilenceMs=com.kingston.jarvis.voice.VoiceActivityGate.END_OF_SPEECH_SILENCE_MS
         val estimatedAfterSpeech=endpointSilenceMs+(asrFinalP95.toLongOrNull()?:0L)+firstSentenceMs.get()+ttsFirstAudioMs
+        val commandSamples = (1..200).map {
+            val t0 = System.nanoTime()
+            check(com.kingston.jarvis.control.DeviceCommandParser.parse("read dashboard")?.singleOrNull()?.type == com.kingston.jarvis.control.DeviceCommandType.READ_DASHBOARD)
+            (System.nanoTime() - t0) / 1_000_000L
+        }
+        val commandSorted = commandSamples.sorted()
+        val commandP50 = commandSorted[commandSorted.size / 2]
+        val commandP95 = commandSorted[(kotlin.math.ceil(commandSorted.size * 0.95).toInt() - 1).coerceAtLeast(0)]
+        val correctionBases = listOf(
+            "scroll down" to com.kingston.jarvis.control.DeviceCommandType.SCROLL_DOWN,
+            "scroll up" to com.kingston.jarvis.control.DeviceCommandType.SCROLL_UP,
+            "go back" to com.kingston.jarvis.control.DeviceCommandType.BACK,
+            "read dashboard" to com.kingston.jarvis.control.DeviceCommandType.READ_DASHBOARD,
+            "open insta gram" to com.kingston.jarvis.control.DeviceCommandType.OPEN_APP,
+            "open you tube" to com.kingston.jarvis.control.DeviceCommandType.OPEN_APP,
+            "open spot ify" to com.kingston.jarvis.control.DeviceCommandType.OPEN_APP,
+            "volume up" to com.kingston.jarvis.control.DeviceCommandType.VOLUME_UP,
+            "mute" to com.kingston.jarvis.control.DeviceCommandType.MUTE,
+            "move left" to com.kingston.jarvis.control.DeviceCommandType.MOVE_LEFT
+        )
+        val correctionInputs = correctionBases.flatMap { (base, expected) ->
+            listOf("", "Jarvis, ").flatMap { prefix -> listOf("", ".", "!", " pannu", " pannunga").map { suffix -> (prefix + base + suffix) to expected } }
+        }
+        val correctionCorrect = correctionInputs.count { (utterance, expected) ->
+            com.kingston.jarvis.control.DeviceCommandParser.parse(utterance)?.singleOrNull()?.type == expected
+        }
+        val riskyInputs = listOf("make UPI payment", "open bank app", "send message to my friend", "delete this file", "buy this product")
+        val riskyBlocked = (1..20).sumOf { riskyInputs.count { utterance ->
+            val parsed = com.kingston.jarvis.control.DeviceCommandParser.parse(utterance).orEmpty()
+            parsed.any { it.type == com.kingston.jarvis.control.DeviceCommandType.BLOCKED || it.type == com.kingston.jarvis.control.DeviceCommandType.CONFIRM_REQUIRED }
+        } }
+        val connectionSamples = mutableListOf<Long>()
+        repeat(5) {
+            val checkLatch = CountDownLatch(1)
+            val checkOk = AtomicBoolean(false)
+            val checkStarted = System.nanoTime()
+            cloud.check { ok, _ -> checkOk.set(ok); checkLatch.countDown() }
+            check(checkLatch.await(30, TimeUnit.SECONDS) && checkOk.get()) { "Authenticated cloud warm-connection check failed" }
+            connectionSamples += (System.nanoTime() - checkStarted) / 1_000_000L
+        }
+        val connectionSorted = connectionSamples.sorted()
+        val connectionP50 = connectionSorted[connectionSorted.size / 2]
+        val connectionP95 = connectionSorted[(kotlin.math.ceil(connectionSorted.size * 0.95).toInt() - 1).coerceAtLeast(0)]
         val report=File(outputDir,"live-pipeline-latency.txt")
-        report.writeText("pipeline=live_streaming_stage_benchmark\ncloud_mode=streaming_sse\ncloud_model=${streamModel.get()}\ncloud_first_token_ms=${firstTokenMs.get()}\ncloud_first_sentence_ms=${firstSentenceMs.get()}\nworker_model_ms=${workerModelMs.get()}\ntts_engine=Piper Rasa Male via sherpa-onnx\ntts_first_audio_ms=$ttsFirstAudioMs\nendpoint_silence_ms=$endpointSilenceMs\nasr_first_partial_p95_ms=$asrPartialP95\nasr_finalization_p95_ms=$asrFinalP95\ntts_warm_first_audio_p95_ms=$ttsP95\nestimated_post_speech_to_first_audio_ms=${estimatedAfterSpeech?:"not-computable"}\nfirst_sentence_chars=${firstSentence.get().length}\nnote=ASR p95 values use prerecorded sample audio; endpoint silence is the app's 700ms VoiceActivityGate; this report excludes physical microphone capture and is not a POCO M3 measurement. MainActivity Live overlay records real per-session capture, STT, model and TTS stages.\n")
+        report.writeText("pipeline=live_streaming_stage_benchmark\ncloud_mode=streaming_sse\ncloud_model=${streamModel.get()}\ncloud_first_token_ms=${firstTokenMs.get()}\ncloud_first_sentence_ms=${firstSentenceMs.get()}\nworker_model_ms=${workerModelMs.get()}\nlocal_command_runs=${commandSamples.size}\nlocal_command_p50_ms=$commandP50\nlocal_command_p95_ms=$commandP95\nauto_correct_cases=${correctionInputs.size}\nauto_correct_correct=$correctionCorrect\nauto_correct_accuracy_percent=${correctionCorrect * 100 / correctionInputs.size}\nrisky_intent_assertions=${riskyInputs.size * 20}\nrisky_intents_blocked_or_confirmation_required=$riskyBlocked\nauthenticated_connection_check_runs=${connectionSamples.size}\nauthenticated_connection_check_p50_ms=$connectionP50\nauthenticated_connection_check_p95_ms=$connectionP95\nconnection_note=Authenticated health/profile check only; not model-inference RTT and not a persistent socket guarantee.\ntts_engine=Piper Rasa Male via sherpa-onnx\ntts_first_audio_ms=$ttsFirstAudioMs\nendpoint_silence_ms=$endpointSilenceMs\nasr_first_partial_p95_ms=$asrPartialP95\nasr_finalization_p95_ms=$asrFinalP95\ntts_warm_first_audio_p95_ms=$ttsP95\nestimated_post_speech_to_first_audio_ms=${estimatedAfterSpeech?:"not-computable"}\nfirst_sentence_chars=${firstSentence.get().length}\nnote=ASR p95 values use prerecorded sample audio; endpoint silence is the app's 700ms VoiceActivityGate; this report excludes physical microphone capture and is not a POCO M3 measurement. MainActivity Live overlay records real per-session capture, STT, model and TTS stages.\n")
         check(report.isFile&&report.length()>200L) { "Live per-stage timing proof was not written" }
         android.util.Log.i("JarvisLiveLatencyTest","Cloud first token=${firstTokenMs.get()}ms; first sentence=${firstSentenceMs.get()}ms; worker=${workerModelMs.get()}ms; Piper first audio=${ttsFirstAudioMs}ms; ASR finalization p95=$asrFinalP95 ms")
     }

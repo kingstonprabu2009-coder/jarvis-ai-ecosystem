@@ -24,6 +24,7 @@ class PiperRasaTamilTts(context: Context) {
     private val executor = Executors.newSingleThreadExecutor()
     private val cancelled = AtomicBoolean(false)
     @Volatile private var engine: OfflineTts? = null
+    @Volatile private var acknowledgementAudio: com.k2fsa.sherpa.onnx.GeneratedAudio? = null
     @Volatile private var audioTrack: AudioTrack? = null
     @Volatile private var speechSpeed: Float = SpeechSpeed.DEFAULT
     @Volatile var lastFirstAudioLatencyMs: Long? = null
@@ -43,7 +44,7 @@ class PiperRasaTamilTts(context: Context) {
         }
         executor.execute {
             val started = System.nanoTime()
-            val result = runCatching { ensureEngine() }
+            val result = runCatching { prewarmEngineAndAcknowledgement() }
             val elapsed = (System.nanoTime() - started) / 1_000_000L
             main.post { callback(result.isSuccess, elapsed, result.exceptionOrNull()?.message.orEmpty()) }
         }
@@ -56,6 +57,23 @@ class PiperRasaTamilTts(context: Context) {
             val message = runCatching { streamSpeech(text, onAmplitude, onFirstAudio) }
                 .fold(onSuccess = { it }, onFailure = { "Piper Rasa TTS failed: ${it.message ?: it.javaClass.simpleName}" })
             main.post { onAmplitude(0f); callback(message) }
+        }
+    }
+
+    /** Pre-generate the short acknowledgement so the first spoken response does not wait for synthesis. */
+    @Synchronized
+    private fun prewarmEngineAndAcknowledgement() {
+        val tts = ensureEngine()
+        if (acknowledgementAudio == null) {
+            val codepoints = phonemize("ஓகே", tts.lang().ifBlank { "ta" })
+            val config = GenerationConfig().apply {
+                phonemeCodepoints = codepoints
+                speed = speechSpeed
+                silenceScale = 0.16f
+            }
+            acknowledgementAudio = tts.generateWithConfig("", config).also {
+                check(it.samples.isNotEmpty()) { "Piper acknowledgement pre-generation returned no samples" }
+            }
         }
     }
 
@@ -186,6 +204,7 @@ class PiperRasaTamilTts(context: Context) {
     private fun synthesize(text: String): com.k2fsa.sherpa.onnx.GeneratedAudio {
         require(text.isNotBlank()) { "No Tamil text to synthesize" }
         val tts = ensureEngine()
+        if (text.trim().trimEnd('.', '!', '?') == "ஓகே") acknowledgementAudio?.let { return it }
         val codepoints = phonemize(text, tts.lang().ifBlank { "ta" })
         val config = GenerationConfig().apply {
             phonemeCodepoints = codepoints
@@ -236,6 +255,7 @@ class PiperRasaTamilTts(context: Context) {
         synchronized(this) {
             engine?.release()
             engine = null
+            acknowledgementAudio = null
         }
     }
 
