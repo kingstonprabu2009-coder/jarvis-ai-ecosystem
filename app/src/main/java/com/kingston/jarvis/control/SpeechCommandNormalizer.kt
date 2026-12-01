@@ -4,14 +4,35 @@ import com.kingston.jarvis.voice.VoiceLexiconData
 
 /** Exact, reviewed ASR corrections. Unlisted Tamil sentences are returned byte-for-byte unchanged. */
 object SpeechCommandNormalizer {
+    private data class CompiledCorrection(val pattern: Regex, val replacement: String)
+
+    @Volatile private var cachedRuleSource: List<VoiceLexiconData.Correction>? = null
+    @Volatile private var cachedCompiledRules: List<CompiledCorrection> = emptyList()
+
     fun normalize(input: String): String = correctForDisplay(input)
+
+    private fun compiledCorrectionRules(): List<CompiledCorrection> {
+        val rules = VoiceLexiconData.correctionRules()
+        if (cachedRuleSource == rules) return cachedCompiledRules
+        return synchronized(this) {
+            if (cachedRuleSource != rules) {
+                cachedCompiledRules = rules.map { rule ->
+                    val flags = if (rule.caseInsensitive) setOf(RegexOption.IGNORE_CASE) else emptySet()
+                    CompiledCorrection(
+                        Regex("(?<![\\p{L}\\p{M}])${Regex.escape(rule.wrong)}(?![\\p{L}\\p{M}])", flags),
+                        rule.correct,
+                    )
+                }
+                cachedRuleSource = rules
+            }
+            cachedCompiledRules
+        }
+    }
 
     fun correctForDisplay(input: String): String {
         var value = input
-        VoiceLexiconData.correctionRules().forEach { rule ->
-            val flags = if (rule.caseInsensitive) setOf(RegexOption.IGNORE_CASE) else emptySet()
-            val pattern = Regex("(?<![\\p{L}\\p{M}])${Regex.escape(rule.wrong)}(?![\\p{L}\\p{M}])", flags)
-            value = pattern.replace(value, rule.correct)
+        compiledCorrectionRules().forEach { rule ->
+            value = rule.pattern.replace(value, rule.replacement)
         }
         return value
     }
