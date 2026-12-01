@@ -1,5 +1,13 @@
 # FINAL MASTER PROMPT — latest checkpoint (30 Nov 2026)
 
+## CI failure diagnosis and endpoint-aware long-stream fix — 1 Dec 2026
+- Run `46656522765` had exactly one emulator failure: `test06SherpaTamilStreamingAsrTranscribesAndBenchmarks5Runs`; tests 01–05 and 07–09 all passed. Failure was JUnit `TestTimedOutException` at 5 minutes, with the stack blocked in sherpa native `OnlineRecognizer.decode()` from `transcribeSamples()` at the 40-second continuous-stream comparison (`JarvisUiSmokeTest.kt:527`).
+- The initial five-run ASR benchmark itself passed: first-partial p95 376 ms, finalization p95 352 ms, Tamil-script recognition 5/5. Multilingual gates also passed (English 9/10, mixed 5/10). No five-run benchmark timeout occurred.
+- Profile evidence: the timed-out stack is inside native decode, not `TamilSpeechText.normalizeAsrTranscript`, `SpeechCommandNormalizer`, or regex compilation. The previous regex-cache fix remains in place. The failing 40-second path crossed the configured 20-second endpoint rule but the offline streaming helper did not capture/reset at endpoint, leaving the stream past its endpoint while feeding more audio.
+- General fix: `transcribeSamples()` now captures each endpointed segment, calls the existing sherpa decoder reset, and continues on the same reusable stream; the returned transcript combines all completed/current segments. Metrics expose endpoint segment count. The 40-second test now explicitly requires at least two automatic endpoint resets and keeps all existing transcript/nonblank/recognition assertions and thresholds.
+- Scanned all `transcribeSamples()` call sites: five-run benchmark, multilingual samples and long-stream comparison are all in test06 and use the shared helper; no other emulator test has a separate copy of this endpoint-handling path. Production microphone capture continues to use its separate pause-based `finishAndReset()` path.
+- No timeout was raised, no recognition gate/assertion was weakened, and no phone launch, cloud deployment, or production D1 operation was performed. `git diff --check` and the single CI validation result are recorded below after commit/run.
+
 This section supersedes older delivery-order statements below. Current required order: **1 VOICE → 2 LIVE → 3 ORB → 4 EDITING → 5 SIMPLE UI → 6 COMMANDS → 7 CHAT → 8 BRAIN → 9 CLOUD**. Never launch or interact with the physical app screen; builds/tests run on the CI emulator only. Keep cloud deployment disabled unless explicitly authorized.
 
 ## Item 1 — VOICE single-engine correction (implementation prepared; CI pending)

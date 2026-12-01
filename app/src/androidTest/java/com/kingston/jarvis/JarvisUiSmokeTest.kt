@@ -513,7 +513,7 @@ class JarvisUiSmokeTest {
             return FloatArray(target) { index -> source[index % source.size] }
         }
         fun wordCount(text: String) = text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
-        val longRows = mutableListOf("language,duration_seconds,legacy_segment_count,words_before_segmented,words_after_single_stream,word_delta,transcript_chars")
+        val longRows = mutableListOf("language,duration_seconds,legacy_segment_count,words_before_segmented,words_after_single_stream,word_delta,transcript_chars,automatic_endpoint_segments")
         listOf("tamil" to "voice-tamil-01.wav", "tanglish" to "voice-mixed-01.wav").forEach { (language, fileName) ->
             val source = load16kWav(File(outputDir, fileName))
             for (seconds in listOf(10, 20, 40)) {
@@ -524,11 +524,15 @@ class JarvisUiSmokeTest {
                     val start = index * segmentSize
                     asr.transcribeSamples(continuous.copyOfRange(start, minOf(start + segmentSize, continuous.size)), 16000).transcript
                 }
-                val persistentText = asr.transcribeSamples(continuous, 16000).transcript
+                val persistentMetrics = asr.transcribeSamples(continuous, 16000)
+                val persistentText = persistentMetrics.transcript
                 val beforeWords = legacyTexts.sumOf(::wordCount)
                 val afterWords = wordCount(persistentText)
                 check(persistentText.isNotBlank()) { "$language $seconds-second continuous speech returned an empty transcript" }
-                longRows += "$language,$seconds,${legacyTexts.size},$beforeWords,$afterWords,${afterWords-beforeWords},${persistentText.length}"
+                if (seconds == 40) check(persistentMetrics.endpointSegments >= 2) {
+                    "$language 40-second continuous stream did not reset at both configured 20-second endpoints: ${persistentMetrics.endpointSegments}"
+                }
+                longRows += "$language,$seconds,${legacyTexts.size},$beforeWords,$afterWords,${afterWords-beforeWords},${persistentText.length},${persistentMetrics.endpointSegments}"
             }
         }
         File(outputDir, "live-long-speech-report.csv").writeText(longRows.joinToString("\n") + "\n")

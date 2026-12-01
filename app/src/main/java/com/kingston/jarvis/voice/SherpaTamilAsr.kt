@@ -17,6 +17,7 @@ data class SherpaAsrMetrics(
     val firstPartialMs: Long,
     val finalizationMs: Long,
     val totalProcessingMs: Long,
+    val endpointSegments: Int = 0,
 )
 
 class SherpaTamilAsr(context: Context) {
@@ -185,26 +186,42 @@ class SherpaTamilAsr(context: Context) {
         val stream = newStream()
         val started = System.nanoTime()
         var firstPartial = -1L
-        var previous = ""
+        var previousCombined = ""
+        var segmentPartial = ""
+        val completedSegments = mutableListOf<String>()
+        var endpointSegments = 0
+        val engine = requireNotNull(recognizer) { "Tamil ASR is not ready" }
         try {
             var offset = 0
             while (offset < samples.size) {
                 val end = minOf(offset + 320, samples.size)
                 accept(stream, samples.copyOfRange(offset, end), sampleRate)
                 decodeReady(stream)
-                val partial = text(stream).trim()
-                if (partial.isNotBlank() && partial != previous) {
-                    previous = partial
+                segmentPartial = text(stream).trim()
+                // The configured 20-second endpoint rule can end a long utterance even when
+                // the input contains no silence. Preserve that segment and reset the decoder
+                // before accepting more audio; otherwise the native stream is left past its
+                // endpoint and long continuous input can stall inside OnlineRecognizer.decode().
+                if (engine.isEndpoint(stream)) {
+                    if (segmentPartial.isNotBlank()) completedSegments += segmentPartial
+                    engine.reset(stream)
+                    segmentPartial = ""
+                    endpointSegments++
+                }
+                val combined = (completedSegments + segmentPartial).filter { it.isNotBlank() }.joinToString(" ")
+                if (combined.isNotBlank() && combined != previousCombined) {
+                    previousCombined = combined
                     if (firstPartial < 0L) firstPartial = (System.nanoTime() - started) / 1_000_000L
                 }
                 offset = end
             }
             val finalStart = System.nanoTime()
             finish(stream)
-            val finalText = text(stream).trim().ifBlank { previous }
+            val finalSegment = text(stream).trim().ifBlank { segmentPartial }
+            val finalText = (completedSegments + finalSegment).filter { it.isNotBlank() }.joinToString(" ")
             val finalizationMs = (System.nanoTime() - finalStart) / 1_000_000L
             val totalMs = (System.nanoTime() - started) / 1_000_000L
-            return SherpaAsrMetrics(finalText, firstPartial, finalizationMs, totalMs)
+            return SherpaAsrMetrics(finalText, firstPartial, finalizationMs, totalMs, endpointSegments)
         } finally {
             stream.release()
         }
