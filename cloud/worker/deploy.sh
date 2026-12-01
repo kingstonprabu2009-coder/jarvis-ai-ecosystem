@@ -5,6 +5,36 @@ set -euo pipefail
 [ -n "$JARVIS_BOOTSTRAP_INVITE" ] || { echo "Missing JARVIS_BOOTSTRAP_INVITE"; exit 2; }
 cd "$(dirname "$0")"
 D1_NAME="jarvis-brain-v2-20261129"
+WORKER_NAME="jarvis-cloud-brain-v2-20261129"
+# Snapshot the live version before touching the Worker. Abort if rollback safety cannot be established.
+DEPLOYMENTS_JSON="$(curl --fail --silent --show-error --max-time 30 \
+  -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$WORKER_NAME/deployments")"
+PREVIOUS_VERSION_ID="$(printf '%s' "$DEPLOYMENTS_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);if(j.success!==true)process.exit(2);const ds=j.result||[];const d=ds[0];const vs=d?.versions||[];const v=vs.find(x=>Number(x.percentage)>0)||vs[0];if(!v?.version_id)process.exit(3);process.stdout.write(v.version_id)})')"
+test -n "$PREVIOUS_VERSION_ID" || { echo "Could not capture the current Worker version; deployment aborted."; exit 6; }
+echo "Pre-deploy Worker version: $PREVIOUS_VERSION_ID"
+echo "Pre-deploy Worker version: $PREVIOUS_VERSION_ID" >> "$GITHUB_STEP_SUMMARY"
+echo "previous_version_id=$PREVIOUS_VERSION_ID" >> "$GITHUB_OUTPUT"
+DEPLOY_ATTEMPTED=0
+rollback_on_failure() {
+  status=$?
+  if [ "$status" -ne 0 ] && [ "$DEPLOY_ATTEMPTED" -eq 1 ]; then
+    echo "Post-deploy health/model check failed; restoring the recorded Worker version."
+    if npx wrangler rollback "$PREVIOUS_VERSION_ID" --name "$WORKER_NAME" --config wrangler.ci.toml --message "Automatic rollback after deployment health/model check failure" >/tmp/jarvis-worker-rollback.log 2>&1; then
+      sleep 5
+      if curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "https://$WORKER_NAME.kingstonprabu2009.workers.dev/health" >/tmp/jarvis-rollback-health.json; then
+        echo "Automatic rollback completed; previous Worker health is OK."
+      else
+        echo "Automatic rollback command completed but health verification failed; inspect Cloudflare deployment history."
+      fi
+    else
+      echo "Automatic rollback command failed; inspect Cloudflare deployment history immediately."
+    fi
+  fi
+  exit "$status"
+}
+trap rollback_on_failure EXIT
 D1_LIST="$(npx wrangler d1 list)"
 DB_ID="$(printf '%s\n' "$D1_LIST" | grep -F "$D1_NAME" | grep -Eo '[0-9a-fA-F-]{36}' | head -1 || true)"
 if [ -z "$DB_ID" ]; then
@@ -27,6 +57,7 @@ for required in JARVIS_BOOTSTRAP_INVITE JARVIS_INGEST_TOKEN; do
   printf '%s' "$SECRET_NAMES" | grep -q "$required" || { echo "Missing required Worker secret: $required"; exit 4; }
   echo "Worker secret configured: $required (value hidden)"
 done
+DEPLOY_ATTEMPTED=1
 npx wrangler deploy --config wrangler.ci.toml | tee /tmp/jarvis-deploy-output.txt
 WORKER_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' /tmp/jarvis-deploy-output.txt | tail -1)"
 [ -n "$WORKER_URL" ] || { echo "Worker deployed but Wrangler did not report a workers.dev URL"; exit 3; }
@@ -36,19 +67,7 @@ echo "JARVIS_CLOUD_BRAIN_URL=$WORKER_URL" >> "$GITHUB_STEP_SUMMARY"
 sleep 5
 curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$WORKER_URL/health"
 echo
-echo "=== Real Worker authentication endpoint self-test (temporary account only) ==="
-npx wrangler tail jarvis-cloud-brain-v2-20261129 --format pretty > /tmp/jarvis-worker-tail.log 2>&1 &
-TAIL_PID=$!
-sleep 3
-AUTH_TEST="$(curl --silent --show-error -X POST "$WORKER_URL/internal/auth-self-test" -H "x-jarvis-ingest-token: $JARVIS_INGEST_TOKEN" -H "content-type: application/json" --data '{}' -w '\nHTTP_STATUS=%{http_code}')"
-printf '%s\n' "$AUTH_TEST"
-kill "$TAIL_PID" 2>/dev/null || true
-wait "$TAIL_PID" 2>/dev/null || true
-if [ -f /tmp/jarvis-worker-tail.log ]; then
-  grep -E '\[auth\.register\]|\[worker\.request\]' /tmp/jarvis-worker-tail.log | sed -E 's/Bearer [^ ]+/Bearer [redacted]/g; s/(token|secret|password)[=: ]+[^ ]+/\1=[redacted]/Ig' | head -20 || true
-fi
-AUTH_STATUS="$(printf '%s\n' "$AUTH_TEST" | tail -1 | cut -d= -f2)"
-case "$AUTH_STATUS" in 2*) ;; *) echo "Live authentication self-test failed with HTTP $AUTH_STATUS"; exit 24 ;; esac
+echo "Authentication and real chat will be verified by the post-deploy emulator smoke tests; no D1 rows are deleted by this deployment script."
 SMOKE_RESPONSE="$(curl --silent --show-error --retry 2 --retry-all-errors --retry-delay 2 -X POST "$WORKER_URL/internal/smoke-test" -H "content-type: application/json" -H "x-jarvis-ingest-token: $JARVIS_INGEST_TOKEN" --data '{}' -w '\nHTTP_STATUS=%{http_code}')"
 printf '%s\n' "$SMOKE_RESPONSE"
 SMOKE_STATUS="$(printf '%s\n' "$SMOKE_RESPONSE" | tail -1 | cut -d= -f2)"

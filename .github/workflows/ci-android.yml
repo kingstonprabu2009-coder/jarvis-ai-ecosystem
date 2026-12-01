@@ -45,6 +45,8 @@ jobs:
       - run: npm run typecheck
   deploy-cloud-brain:
     needs: [brain-tests, cloud-worker-check]
+    outputs:
+      previous_version_id: ${{ steps.deploy.outputs.previous_version_id }}
     if: ${{ vars.CLOUDFLARE_DEPLOY == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud)) }}
     runs-on: ubuntu-latest
     defaults:
@@ -61,7 +63,9 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-audit --no-fund
-      - run: bash ./deploy.sh
+      - name: Deploy Worker with pre-deploy version snapshot and automatic health rollback
+        id: deploy
+        run: bash ./deploy.sh
   voice-latency-bench:
     needs: [deploy-cloud-brain, android-emulator-tests]
     if: ${{ vars.CLOUDFLARE_DEPLOY == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud)) }}
@@ -188,7 +192,8 @@ jobs:
           retention-days: 30
 
   android-emulator-tests:
-    needs: [android-build]
+    needs: [android-build, deploy-cloud-brain]
+    if: ${{ always() && needs.android-build.result == 'success' && (needs.deploy-cloud-brain.result == 'success' || needs.deploy-cloud-brain.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -332,7 +337,7 @@ jobs:
           script: |
             bash .github/scripts/run-emulator-smoke.sh
       - name: Delete temporary CI account and invite
-        if: always()
+        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.deploy_cloud) }}
         working-directory: cloud/worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -378,6 +383,43 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  rollback-cloud-on-emulator-chat-failure:
+    needs: [deploy-cloud-brain, android-emulator-tests]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.deploy_cloud && needs.deploy-cloud-brain.result == 'success' && needs.android-emulator-tests.result == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: JARVIS-emulator-proof
+          path: emulator-proof
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Roll back only when login, chat, or LIVE smoke test failed
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIOUS_VERSION_ID: ${{ needs.deploy-cloud-brain.outputs.previous_version_id }}
+        run: |
+          set +x
+          set -euo pipefail
+          LOG=emulator-proof/emulator-instrumentation.log
+          if [ ! -s "$LOG" ]; then
+            echo "No instrumentation log; no evidence of a login/chat failure, so no automatic rollback was triggered."
+            exit 0
+          fi
+          if ! grep -Eq 'Error in test(test01TemporaryInviteAccountLogsInAndGetsRealCloudReply|test08KnowledgeLibrarySearchSaveAndCitedAnswer|test09LiveStreamingPipelineReportsRealStageTimings)' "$LOG"; then
+            echo "Emulator failure was outside login/chat/LIVE checks; deployed Worker retained."
+            exit 0
+          fi
+          test -n "$PREVIOUS_VERSION_ID"
+          npm install --global wrangler@4
+          wrangler rollback "$PREVIOUS_VERSION_ID" --name jarvis-cloud-brain-v2-20261129 --message "Automatic rollback after JARVIS login/chat/LIVE smoke failure"
+          sleep 5
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 2 https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev/health
+          echo "Previous Worker version restored and health check passed."
+
   tamil-rag-ingest:
     needs: [brain-tests, cloud-worker-check]
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.ingest_tamil_data) }}
@@ -408,6 +450,7 @@ jobs:
 
   tanglish-rag-cleanup:
     needs: [brain-tests, cloud-worker-check]
+    if: ${{ github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
