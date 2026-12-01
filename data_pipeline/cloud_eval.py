@@ -9,7 +9,7 @@ TOKEN=os.environ['JARVIS_INGEST_TOKEN']
 CASES=[
  {'name':'tamil_script','prompt':'ஜார்விஸ், எனக்கு தமிழ் மொழியில் சுருக்கமாக பதில் சொல்லுங்கள். இன்று ஒரு நல்ல பழக்கத்தை எப்படி தொடங்கலாம்?','model':'@cf/aisingapore/gemma-sea-lion-v4-27b-it','check':'tamil'},
  {'name':'tanglish','prompt':'Jarvis, naan daily konjam coding learn panna start panren. Enakku simple ah oru plan sollu.','model':'@cf/google/gemma-4-26b-a4b-it','check':'latin'},
- {'name':'edit_plan_json','prompt':'Return valid JSON only with keys version, canvas, clips, captions, audio, effects. Create a 10-second vertical 1080x1920 30fps plan using one clip trimmed from 1000ms to 11000ms, captions true, empty audio and effects.','model':'@cf/google/gemma-4-26b-a4b-it','check':'json'},
+ {'name':'edit_plan_json','prompt':'Return one valid JSON object only. Use exactly these keys: version, canvas, clips, captions, audio, effects. Set version=1, canvas={width:1080,height:1920,fps:30}, clips=[{start:0,end:10}], captions=true, audio=[], effects=[]. Do not add any other keys.','model':'@cf/google/gemma-4-26b-a4b-it','check':'json'},
 ]
 results=[]
 def has_tamil(value):
