@@ -43,7 +43,7 @@ object DeviceActionExecutor {
             sensitive=sensitive||result.sensitive
             if(result.message.startsWith("Could not")||result.message.startsWith("Blocked")||result.message.startsWith("This action"))return DeviceActionResult(messages.joinToString(" "),sensitive)
         }
-        return DeviceActionResult(messages.joinToString(" "),sensitive)
+        return DeviceActionResult(if (messages.all { it == "OK" }) "OK" else messages.joinToString(" "),sensitive)
     }
 
     private fun executeOne(context:Context,command:DeviceCommand,mediaDelay:Long=0L):DeviceActionResult {
@@ -55,16 +55,16 @@ object DeviceActionExecutor {
         // do not themselves go through AccessibilityNodeInfo.
         if(service!=null && !service.canControlCurrentWindow())return DeviceActionResult("Blocked: this screen is protected.")
         return when(command.type){
-            DeviceCommandType.BACK->if(service?.safeBack()==true)DeviceActionResult("OK.") else accessibilityMissing()
-            DeviceCommandType.HOME->if(service?.safeHome()==true)DeviceActionResult("OK.") else accessibilityMissing()
-            DeviceCommandType.RECENTS->if(service?.safeRecents()==true)DeviceActionResult("OK.") else accessibilityMissing()
-            DeviceCommandType.SCROLL_UP->if(service?.safeScroll("up")==true)DeviceActionResult("OK.") else DeviceActionResult("Could not scroll up on this screen.")
-            DeviceCommandType.SCROLL_DOWN->if(service?.safeScroll("down")==true)DeviceActionResult("OK.") else DeviceActionResult("Could not scroll down on this screen.")
-            DeviceCommandType.MOVE_LEFT->if(service?.safeMove("left")==true)DeviceActionResult("OK.") else DeviceActionResult("Could not move left on this screen.")
-            DeviceCommandType.MOVE_RIGHT->if(service?.safeMove("right")==true)DeviceActionResult("OK.") else DeviceActionResult("Could not move right on this screen.")
-            DeviceCommandType.MOVE_UP->if(service?.safeMove("up")==true)DeviceActionResult("OK.") else DeviceActionResult("Could not move up on this screen.")
-            DeviceCommandType.MOVE_DOWN->if(service?.safeMove("down")==true)DeviceActionResult("OK.") else DeviceActionResult("Could not move down on this screen.")
-            DeviceCommandType.TAP->if(command.value.isBlank())DeviceActionResult("Tell me the visible button or label to tap.") else if(service?.safeTap(command.value)==true)DeviceActionResult("OK.") else DeviceActionResult("Could not safely tap ${command.value} on this screen.")
+            DeviceCommandType.BACK->if(service?.safeBack()==true)DeviceActionResult("OK") else accessibilityMissing()
+            DeviceCommandType.HOME->if(service?.safeHome()==true)DeviceActionResult("OK") else accessibilityMissing()
+            DeviceCommandType.RECENTS->if(service?.safeRecents()==true)DeviceActionResult("OK") else accessibilityMissing()
+            DeviceCommandType.SCROLL_UP->if(service?.safeScroll("up")==true)DeviceActionResult("OK") else DeviceActionResult("Could not scroll up on this screen.")
+            DeviceCommandType.SCROLL_DOWN->if(service?.safeScroll("down")==true)DeviceActionResult("OK") else DeviceActionResult("Could not scroll down on this screen.")
+            DeviceCommandType.MOVE_LEFT->if(service?.safeMove("left")==true)DeviceActionResult("OK") else DeviceActionResult("Could not move left on this screen.")
+            DeviceCommandType.MOVE_RIGHT->if(service?.safeMove("right")==true)DeviceActionResult("OK") else DeviceActionResult("Could not move right on this screen.")
+            DeviceCommandType.MOVE_UP->if(service?.safeMove("up")==true)DeviceActionResult("OK") else DeviceActionResult("Could not move up on this screen.")
+            DeviceCommandType.MOVE_DOWN->if(service?.safeMove("down")==true)DeviceActionResult("OK") else DeviceActionResult("Could not move down on this screen.")
+            DeviceCommandType.TAP->if(command.value.isBlank())DeviceActionResult("Tell me the visible button or label to tap.") else if(service?.safeTap(command.value)==true)DeviceActionResult("OK") else DeviceActionResult("Could not safely tap ${command.value} on this screen.")
             DeviceCommandType.READ_SCREEN->{
                 val text=service?.readVisibleText()?:return accessibilityMissing()
                 if(text.startsWith("Blocked:"))DeviceActionResult(text) else DeviceActionResult(text.ifBlank{"No visible text found on this screen."},sensitive=true)
@@ -80,7 +80,7 @@ object DeviceActionExecutor {
                     when(direction){"up"->audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_RAISE,0);"down"->audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_LOWER,0);else->audio.setStreamVolume(AudioManager.STREAM_MUSIC,0,0)}
                     true
                 }
-                DeviceActionResult(if(ok)"OK." else "Could not change volume.")
+                DeviceActionResult(if(ok)"OK" else "Could not change volume.")
             }
             DeviceCommandType.BRIGHTNESS->{
                 val value=command.value.toIntOrNull()?:return DeviceActionResult("Brightness value is invalid.")
@@ -90,7 +90,7 @@ object DeviceActionExecutor {
                     DeviceActionResult("Android opened the Modify system settings permission. Allow it, then repeat the brightness command.")
                 }else{
                     val ok=Settings.System.putInt(context.contentResolver,Settings.System.SCREEN_BRIGHTNESS,(value.coerceIn(0,100)*255)/100)
-                    DeviceActionResult(if(ok)"OK." else "Could not set brightness.")
+                    DeviceActionResult(if(ok)"OK" else "Could not set brightness.")
                 }
             }
             DeviceCommandType.OPEN_APP->{
@@ -98,7 +98,7 @@ object DeviceActionExecutor {
                 val pkg=resolvePackage(context,command.value)?:return DeviceActionResult("Could not find an installed app named ${command.value}.")
                 if(SafetyPolicy.isBlockedPackage(pkg))return DeviceActionResult("Blocked by JARVIS safety policy.")
                 val launch=context.packageManager.getLaunchIntentForPackage(pkg)?:return DeviceActionResult("Could not launch ${command.value}.")
-                return try{context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));DeviceActionResult("OK.")}catch(_:Exception){DeviceActionResult("Could not open ${command.value}.")}
+                return try{context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));DeviceActionResult("OK")}catch(_:Exception){DeviceActionResult("Could not open ${command.value}.")}
             }
             DeviceCommandType.OPEN_AND_PLAY->{
                 if(service!=null && !service.canControlCurrentWindow())return DeviceActionResult("Blocked: this screen is protected.")
@@ -108,15 +108,15 @@ object DeviceActionExecutor {
                 val launch=context.packageManager.getLaunchIntentForPackage(pkg)?:return DeviceActionResult("Could not launch the selected media app.")
                 context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 dispatchMedia(context,KeyEvent.KEYCODE_MEDIA_PLAY,900L)
-                DeviceActionResult("OK.")
+                DeviceActionResult("OK")
             }
             DeviceCommandType.PLAY_LAST->{
                 dispatchMedia(context,KeyEvent.KEYCODE_MEDIA_PLAY,mediaDelay)
-                DeviceActionResult("OK.")
+                DeviceActionResult("OK")
             }
             DeviceCommandType.PAUSE_MEDIA->{
                 dispatchMedia(context,KeyEvent.KEYCODE_MEDIA_PAUSE,0L)
-                DeviceActionResult("OK.")
+                DeviceActionResult("OK")
             }
             DeviceCommandType.SEARCH_WEB->openSearch(context,"https://www.google.com/search?q=${Uri.encode(command.value)}",null,"Web",command.value)
             DeviceCommandType.SEARCH_MUSIC->openSearch(context,"https://open.spotify.com/search/${Uri.encode(command.value)}","com.spotify.music","Spotify",command.value)
@@ -142,7 +142,7 @@ object DeviceActionExecutor {
         if(JarvisAccessibilityService.active?.canControlCurrentWindow()==false)return DeviceActionResult("Blocked: this screen is protected.")
         val intent=Intent(Intent.ACTION_VIEW,Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if(packageName!=null && context.packageManager.getLaunchIntentForPackage(packageName)!=null)intent.setPackage(packageName)
-        return try{context.startActivity(intent);DeviceActionResult("OK.")}catch(_:Exception){DeviceActionResult("Could not open $label search.")}
+        return try{context.startActivity(intent);DeviceActionResult("OK")}catch(_:Exception){DeviceActionResult("Could not open $label search.")}
     }
 
     private fun dispatchMedia(context:Context,keyCode:Int,delay:Long){
