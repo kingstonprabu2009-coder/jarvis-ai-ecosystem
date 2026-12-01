@@ -58,6 +58,7 @@ import com.kingston.jarvis.media.TimedCaption
 import com.kingston.jarvis.media.VideoEditor
 import com.kingston.jarvis.media.ChatAttachmentProcessor
 import com.kingston.jarvis.media.MeeshoReelPromptBuilder
+import com.kingston.jarvis.control.DeviceCommandType
 
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
