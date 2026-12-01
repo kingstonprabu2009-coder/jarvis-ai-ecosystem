@@ -96,13 +96,16 @@ class SherpaTamilAsr(context: Context) {
         decodeReady(stream)
     }
 
-    /** Finalize one utterance but keep the same OnlineStream allocated for the full Live session. */
+    /** Finalize at an endpoint and reset the same OnlineStream for the next Live utterance. */
     fun finishAndReset(stream: OnlineStream): String {
         val engine = requireNotNull(recognizer) { "Tamil ASR is not ready" }
         val finalText = try {
-            stream.acceptWaveform(FloatArray(1600), 16000)
-            stream.inputFinished()
+            // InputFinished() permanently forbids further AcceptWaveform() calls on this
+            // OnlineStream in sherpa-onnx 2.0.3. Live sessions reuse the stream, so drive
+            // the configured 700 ms endpoint with 1 s of silence and reset at that endpoint.
+            stream.acceptWaveform(FloatArray(16_000), 16000)
             decodeReady(stream)
+            check(engine.isEndpoint(stream)) { "Local Tamil ASR did not reach an endpoint after trailing silence" }
             text(stream).trim()
         } finally {
             engine.reset(stream)
