@@ -6,19 +6,19 @@ package com.kingston.jarvis.control
  */
 object SpeechCommandNormalizer {
     private val exactRepairs = listOf(
-        Regex("(?i)\binsta[ -]?gramm?\b") to "Instagram",
-        Regex("(?i)\binsta grm\b") to "Instagram",
-        Regex("(?i)\byou[ -]?tube\b") to "YouTube",
-        Regex("(?i)\bspot ify\b") to "Spotify",
-        Regex("(?i)\bspotfy\b") to "Spotify",
-        Regex("(?i)\bsetings\b") to "settings",
-        Regex("(?i)\bscrol down\b") to "scroll down",
-        Regex("(?i)\bscroll doun\b") to "scroll down",
-        Regex("(?i)\\bscrol doun\\b") to "scroll down",
-        Regex("(?i)\bscrol up\b") to "scroll up",
-        Regex("(?i)\bgo bak\b") to "go back",
-        Regex("(?i)\bread dash board\b") to "read dashboard",
-        Regex("(?i)\bjarvis\b") to "Jarvis"
+        Regex("""(?i)\binsta[ -]?gramm?\b""") to "Instagram",
+        Regex("""(?i)\binsta grm\b""") to "Instagram",
+        Regex("""(?i)\byou[ -]?tube\b""") to "YouTube",
+        Regex("""(?i)\bspot ify\b""") to "Spotify",
+        Regex("""(?i)\bspotfy\b""") to "Spotify",
+        Regex("""(?i)\bsetings\b""") to "settings",
+        Regex("""(?i)\bscrol down\b""") to "scroll down",
+        Regex("""(?i)\bscroll doun\b""") to "scroll down",
+        Regex("""(?i)\bscrol doun\b""") to "scroll down",
+        Regex("""(?i)\bscrol up\b""") to "scroll up",
+        Regex("""(?i)\bgo bak\b""") to "go back",
+        Regex("""(?i)\bread dash board\b""") to "read dashboard",
+        Regex("""(?i)\bjarvis\b""") to "Jarvis"
     )
 
     fun normalize(input: String): String {
