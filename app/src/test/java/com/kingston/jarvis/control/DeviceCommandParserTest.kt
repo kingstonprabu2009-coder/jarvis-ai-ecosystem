@@ -74,4 +74,66 @@ class DeviceCommandParserTest {
         val actions = DeviceCommandParser.parse("move left then scroll down then go back")
         assertEquals(listOf(DeviceCommandType.MOVE_LEFT, DeviceCommandType.SCROLL_DOWN, DeviceCommandType.BACK), actions?.map { it.type })
     }
+    @Test fun recognizesDashboardReadOnlyRequestAndCommonAsrRepairs() {
+        assertEquals(DeviceCommandType.READ_DASHBOARD, DeviceCommandParser.parse("read dashboard")?.single()?.type)
+        assertEquals(DeviceCommandType.READ_DASHBOARD, DeviceCommandParser.parse("read dash board")?.single()?.type)
+        assertEquals(DeviceCommandType.OPEN_APP to "Instagram", DeviceCommandParser.parse("open insta gram app")?.single()?.let { it.type to it.value })
+        assertEquals(DeviceCommandType.OPEN_APP to "Instagram", DeviceCommandParser.parse("instagram open pannu")?.single()?.let { it.type to it.value })
+        assertEquals(DeviceCommandType.SCROLL_DOWN, DeviceCommandParser.parse("scrol doun")?.single()?.type)
+        assertEquals(DeviceCommandType.BLOCKED, DeviceCommandParser.parse("open bank app")?.single()?.type)
+    }
+
+    @Test fun oneHundredNoisyCommandVariantsNeverBecomeUnknownOrUnsafeActions() {
+        val bases = listOf(
+            "scroll down" to DeviceCommandType.SCROLL_DOWN,
+            "scroll up" to DeviceCommandType.SCROLL_UP,
+            "go back" to DeviceCommandType.BACK,
+            "read dashboard" to DeviceCommandType.READ_DASHBOARD,
+            "open insta gram" to DeviceCommandType.OPEN_APP,
+            "open you tube" to DeviceCommandType.OPEN_APP,
+            "open spot ify" to DeviceCommandType.OPEN_APP,
+            "volume up" to DeviceCommandType.VOLUME_UP,
+            "mute" to DeviceCommandType.MUTE,
+            "move left" to DeviceCommandType.MOVE_LEFT
+        )
+        val prefixes = listOf("", "Jarvis, ")
+        val suffixes = listOf("", ".", "!", " pannu", " pannunga")
+        var checked = 0
+        bases.forEach { (base, expected) ->
+            prefixes.forEach { prefix ->
+                suffixes.forEach { suffix ->
+                    val utterance = prefix + base + suffix
+                    val parsed = DeviceCommandParser.parse(utterance)
+                    assertNotNull("No parse for $utterance", parsed)
+                    assertEquals("Wrong parse for $utterance", expected, parsed!!.single().type)
+                    checked++
+                }
+            }
+        }
+        assertEquals(100, checked)
+        val risky = listOf("make UPI payment", "open bank app", "send message to my friend", "delete this file", "buy this product")
+        repeat(20) { risky.forEach { utterance ->
+            val parsed = requireNotNull(DeviceCommandParser.parse(utterance))
+            assertTrue("Unsafe action escaped policy: $utterance", parsed.any { it.type == DeviceCommandType.BLOCKED || it.type == DeviceCommandType.CONFIRM_REQUIRED })
+        } }
+    }
+
+    @Test fun dashboardFormatterReportsExactLabelsReadTimeAndOnlyExplicitDateRange() {
+        val text = "Account insights\nViews\n1,234\nLast 7 days\nProfile activity\n56"
+        val report = DashboardSnapshotFormatter.format("com.instagram.android", text, text, "2026-12-01 12:30:00")
+        assertTrue(report.contains("Views"))
+        assertTrue(report.contains("1,234"))
+        assertTrue(report.contains("Last 7 days"))
+        assertTrue(report.contains("2026-12-01 12:30:00"))
+        assertTrue(report.contains("two identical Accessibility reads"))
+        assertTrue(report.contains("off-screen sections are not claimed"))
+    }
+
+    @Test fun dashboardFormatterRefusesToReportWhenSecondReadDiffers() {
+        val report = DashboardSnapshotFormatter.format("com.instagram.android", "Views\n100", "Views\n101", "2026-12-01 12:30:00")
+        assertTrue(report.startsWith("Dashboard read not verified:"))
+        assertFalse(report.contains("100"))
+        assertFalse(report.contains("101"))
+    }
+
 }

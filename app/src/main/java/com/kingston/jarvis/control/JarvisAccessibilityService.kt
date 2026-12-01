@@ -21,6 +21,25 @@ class JarvisAccessibilityService:AccessibilityService(){
  fun canControlCurrentWindow():Boolean=isSafeWindow()
  fun safeTap(text:String):Boolean{if(!isSafeWindow()||SafetyPolicy.isFinancialIntent(text)||SafetyPolicy.isRestrictedIntent(text)||SafetyPolicy.isPasswordScreen(null,text))return false;val root=rootInActiveWindow?:return false;val node=root.findAccessibilityNodeInfosByText(text).firstOrNull{it.isVisibleToUser&&it.isClickable&&it.isEnabled}?:return false;val accepted=node.performAction(AccessibilityNodeInfo.ACTION_CLICK);return accepted&&isSafeWindow()}
  fun readVisibleText():String{if(!isSafeWindow())return "Blocked: banking/payment or credential screen";val root=rootInActiveWindow?:return "No active screen";val out=StringBuilder();collectText(root,out);return out.toString().take(12000)}
+ fun readDashboardSnapshot():String{
+  if(!isSafeWindow())return "Blocked: banking/payment or credential screen"
+  val root=rootInActiveWindow?:return "No active screen"
+  val pkg=root.packageName?.toString().orEmpty()
+  val first=collectVisibleSnapshot()?:return "Blocked: screen changed or became protected during dashboard read"
+  val second=collectVisibleSnapshot()?:return "Blocked: screen changed or became protected during dashboard verification"
+  if(first.first!=pkg||second.first!=pkg)return "Dashboard read not verified: the foreground app changed during the read. No numbers will be reported."
+  if(first!=second)return "Dashboard read not verified: two accessibility reads differed. No numbers will be reported; repeat when the screen is stable."
+  val stamp=java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+  return DashboardSnapshotFormatter.format(pkg,first.second,second.second,stamp)
+ }
+ private fun collectVisibleSnapshot():Pair<String,String>?{
+  if(!isSafeWindow())return null
+  val root=rootInActiveWindow?:return null
+  val pkg=root.packageName?.toString().orEmpty()
+  val out=StringBuilder()
+  collectText(root,out)
+  return pkg to out.toString().take(12000)
+ }
  fun safeScroll(direction:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val action=when(direction.lowercase()){ "forward","down"->AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;"backward","up"->AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;else->return false };val accepted=findScrollable(root,action);return accepted&&isSafeWindow()}
  fun safeType(text:String):Boolean{if(!isSafeWindow()||text.length>4000||SafetyPolicy.isFinancialIntent(text)||SafetyPolicy.isRestrictedIntent(text))return false;val root=rootInActiveWindow?:return false;val field=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?:return false;if(!field.isEditable||field.isPassword)return false;val accepted=field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text)});return accepted&&isSafeWindow()}
  fun safeSwipe(x1:Float,y1:Float,x2:Float,y2:Float,durationMs:Long=350):Boolean{if(!isSafeWindow())return false;if(listOf(x1,y1,x2,y2).any{it !in 0f..1f})return false;val w=resources.displayMetrics.widthPixels.toFloat();val h=resources.displayMetrics.heightPixels.toFloat();val path=Path().apply{moveTo(x1*w,y1*h);lineTo(x2*w,y2*h)};val stroke=GestureDescription.StrokeDescription(path,0,durationMs.coerceIn(100,1200));return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(),null,null)}

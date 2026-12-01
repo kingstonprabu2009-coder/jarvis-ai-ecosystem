@@ -3,7 +3,7 @@ package com.kingston.jarvis.control
 /** Deterministic, offline parser for common safe device commands. Unknown speech is not an action. */
 enum class DeviceCommandType {
     STOP, BACK, HOME, RECENTS, SCROLL_UP, SCROLL_DOWN, MOVE_LEFT, MOVE_RIGHT, MOVE_UP, MOVE_DOWN,
-    TAP, READ_SCREEN, VOLUME_UP, VOLUME_DOWN, MUTE, BRIGHTNESS, OPEN_APP,
+    TAP, READ_SCREEN, READ_DASHBOARD, VOLUME_UP, VOLUME_DOWN, MUTE, BRIGHTNESS, OPEN_APP,
     OPEN_AND_PLAY, PLAY_LAST, PAUSE_MEDIA, SEARCH_WEB, SEARCH_MUSIC, SEARCH_VIDEO, BLOCKED, CONFIRM_REQUIRED
 }
 
@@ -11,7 +11,7 @@ data class DeviceCommand(val type: DeviceCommandType, val value: String = "")
 
 object DeviceCommandParser {
     fun parse(input: String): List<DeviceCommand>? {
-        val raw = input.trim()
+        val raw = SpeechCommandNormalizer.normalize(input)
         if (raw.isEmpty()) return null
         if (raw.equals("stop", true) || raw.equals("jarvis stop", true) || raw.equals("jarvis, stop", true)) {
             return listOf(DeviceCommand(DeviceCommandType.STOP))
@@ -57,6 +57,7 @@ object DeviceCommandParser {
         if (s in setOf("move up", "swipe up")) return DeviceCommand(DeviceCommandType.MOVE_UP)
         if (s in setOf("move down", "swipe down")) return DeviceCommand(DeviceCommandType.MOVE_DOWN)
         if (s in setOf("read screen", "what is on screen", "screen la enna irukku")) return DeviceCommand(DeviceCommandType.READ_SCREEN)
+        if (s in setOf("read dashboard", "dashboard read", "read insights", "read instagram insights", "read analytics", "analytics read")) return DeviceCommand(DeviceCommandType.READ_DASHBOARD)
         if (s in setOf("volume up", "increase volume", "sound up", "saththam athigama")) return DeviceCommand(DeviceCommandType.VOLUME_UP)
         if (s in setOf("volume down", "decrease volume", "sound down", "saththam kammi")) return DeviceCommand(DeviceCommandType.VOLUME_DOWN)
         if (s in setOf("mute", "mute volume", "silent")) return DeviceCommand(DeviceCommandType.MUTE)
