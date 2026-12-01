@@ -873,3 +873,10 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - Source inspection identified the missing normalization alias `you tub`: the 100-case corpus includes `you tub open`, while the command normalizer recognized `you tube` but not the shortened `you tub`. Extended only that existing YouTube alias regex to accept `you tub` (and its full `you tube` form). No tests or thresholds were weakened.
 - `android-emulator-tests`, signing and release-proof jobs were skipped after the unit-test failure. The cloud deploy, RAG ingest and cleanup jobs were skipped; no production D1 access or cloud deployment occurred in this run.
 - `git diff --check` and the one follow-up full CI validation are pending this fix. No phone launch.
+
+
+### Run 46647273369 — Android ICU lexicon parser crash and scoped correction — 1 Dec 2026
+- Android build and JVM unit tests succeeded; the emulator instrumentation process crashed during `JarvisApplication.onCreate` before executing tests. The failure was `PatternSyntaxException` in `VoiceLexiconData.objects` at the object matcher `\\{([^{}]*)}`: Android ICU requires the literal closing brace to be escaped.
+- Audited every regex in `VoiceLexiconData.kt` and all related lexicon tests/corpus consumers. The object matcher was the only pattern with this unmatched closing-brace issue. The shared JSON corpus contains 30 correction objects, 99 Thunglish entries, 134 English pronunciations and 25 app names; all entries are flat objects with no nested structures.
+- Corrected the general object matcher to escape both literal braces (`\\{([^{}]*)\\}`). No aliases, lexicon entries, test assertions or thresholds were changed. Existing emulator startup/smoke coverage remains unchanged and will exercise loading the complete lexicon.
+- Cloud Worker check, Brain tests and Android build/unit tests passed in this run; emulator instrumentation failed before any test method ran. Cloud deploy, RAG cleanup and ingest were skipped. No production D1 access or deployment.

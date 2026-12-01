@@ -52,7 +52,7 @@ object VoiceLexiconData {
     private fun objects(json: String, section: String): List<Map<String, String>> {
         val body = Regex("\\\"${Regex.escape(section)}\\\"\\s*:\\s*\\[(.*?)]", setOf(RegexOption.DOT_MATCHES_ALL))
             .find(json)?.groupValues?.get(1) ?: return emptyList()
-        return Regex("\\{([^{}]*)}").findAll(body).map { match ->
+        return Regex("\\{([^{}]*)\\}").findAll(body).map { match ->
             val fields = mutableMapOf<String, String>()
             Regex("\"([A-Za-z]+)\"\\s*:\\s*\"([^\"]*)\"")
                 .findAll(match.groupValues[1]).forEach { field -> fields[field.groupValues[1]] = field.groupValues[2] }
