@@ -349,7 +349,7 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
     out={response:streamText,usage:providerUsage};
     streamMetrics={first_token_ms:firstTokenMs,first_sentence_ms:firstSentenceMs,first_sentence_boundary:sentenceBoundary,stream_total_ms:modelElapsedMs,transport:"workers_ai_sse"};
    }else{
-    out=await env.AI.run(model,{messages:[{role:"system",content:system},{role:"user",content:prompt}],max_tokens:outputBudget,temperature:0.2});
+    out=await env.AI.run(model,{messages:[{role:"system",content:system},{role:"user",content:prompt}],max_tokens:outputBudget,temperature:0.2,...(model===MODEL_DEFAULT?{reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}}:{})});
     modelElapsedMs=Date.now()-modelStarted;
    }
    const raw=extractModelText(out),answer=normalizeAnswer(prompt,raw);if(!answer)throw new Error("empty_model_response");

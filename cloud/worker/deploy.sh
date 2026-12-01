@@ -78,11 +78,22 @@ echo "=== JARVIS Tamil/Tanglish/Edit-plan live quality probes ==="
 probe() {
   local label="$1" payload="$2"
   echo "--- $label ---"
-  local result status
-  result="$(curl --silent --show-error --retry 1 --retry-all-errors --retry-delay 2 -X POST "$WORKER_URL/internal/quality-probe" -H "content-type: application/json" -H "x-jarvis-ingest-token: $JARVIS_INGEST_TOKEN" --data-binary "$payload" -w '\nHTTP_STATUS=%{http_code} TOTAL_SECONDS=%{time_total}')"
-  printf '%s\n' "$result"
-  status="$(printf '%s\n' "$result" | tail -1 | sed -n 's/.*HTTP_STATUS=\([0-9][0-9][0-9]\).*/\1/p')"
-  case "$status" in 2*) ;; *) echo "Quality probe $label failed with HTTP $status"; exit 23 ;; esac
+  local result status attempt
+  for attempt in 1 2 3; do
+    result="$(curl --silent --show-error --max-time 90 -X POST "$WORKER_URL/internal/quality-probe" -H "content-type: application/json" -H "x-jarvis-ingest-token: $JARVIS_INGEST_TOKEN" --data-binary "$payload" -w '\nHTTP_STATUS=%{http_code} TOTAL_SECONDS=%{time_total}')"
+    printf '%s\n' "$result"
+    status="$(printf '%s\n' "$result" | tail -1 | sed -n 's/.*HTTP_STATUS=\([0-9][0-9][0-9]\).*/\1/p')"
+    case "$status" in 2*) return 0 ;; esac
+    if [ "$status" = "503" ] && printf '%s' "$result" | grep -q '"error_code":"QUALITY_PROBE_FAILED"' && printf '%s' "$result" | grep -q '"upstream_error":"empty_model_response"' && [ "$attempt" -lt 3 ]; then
+      echo "Transient empty model response for $label; retrying safe, read-only quality probe ($attempt/3). No D1 cleanup or data ingestion is performed."
+      sleep 3
+      continue
+    fi
+    echo "Quality probe $label failed with HTTP $status"
+    exit 23
+  done
+  echo "Quality probe $label exhausted transient retries"
+  exit 23
 }
 probe "Tamil script" '{"prompt":"வணக்கம் ஜார்விஸ். நீ என்ன செய்ய முடியும் என்பதை இரண்டு சுருக்கமான வாக்கியங்களில் இயல்பான தமிழில் விளக்கு. உன்னை மொழி மாதிரி என்று சொல்லாதே."}'
 probe "Tanglish" '{"prompt":"Vanakkam JARVIS, nee enakku enna help panna mudiyum? Rendu sentence-la natural Tanglish-la mattum sollu. English translation add panna koodathu."}'

@@ -88,6 +88,7 @@ def test_voice_quality_probe_measures_real_sse_first_token_and_sentence():
     section = SOURCE.split('if(path==="/internal/quality-probe"', 1)[1].split('if(path==="/internal/smoke-test"', 1)[0]
     assert 'if(voiceMode)' in section
     assert 'runWorkersAiStream(env,model' in section
+    assert 'chat_template_kwargs:{enable_thinking:false}' in section
     assert 'stream:true' in section
     assert 'first_token_ms:firstTokenMs' in section
     assert 'first_sentence_ms:firstSentenceMs' in section
