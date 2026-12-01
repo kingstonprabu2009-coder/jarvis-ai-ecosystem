@@ -19,4 +19,9 @@ class OrbViewportScaleTest {
         assertEquals(1f, scale.x, 0.0001f)
         assertEquals(1f, scale.y, 0.0001f)
     }
+
+    @Test fun everyLegacyShapeRequestStaysOnThePerfectSphere() {
+        (-2..8).forEach { requested -> assertEquals(OrbShapePolicy.SPHERE_INDEX, OrbShapePolicy.normalizeIndex(requested)) }
+        assertEquals(0f, OrbShapePolicy.SPHERE_PHASE, 0f)
+    }
 }

@@ -1194,26 +1194,11 @@ class MainActivity:ComponentActivity(){
                     }
                     "WORKSPACE"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("WORKSPACE",color=cyan,fontSize=20.sp)
-                        Text("One private Workspace for Memory, Tasks, Files and Video Editor.",color=muted,fontSize=11.sp)
-                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                            Text("MEMORY",color=cyan,fontSize=13.sp)
-                            Text("Editable account memory and corrections · ${memoryItems.size} entries",color=muted,fontSize=10.sp)
-                            Button(onClick={tab="MEMORY";if(authenticated){memoryStatus="SYNCING CLOUD MEMORY…";cloud.loadMemory{ok,items->main.post{memoryItems=items;memoryDrafts=items.associate{it.first to it.second};memoryStatus=if(ok)"${items.size} editable entries · cloud synced" else "Could not load cloud memory."}}}},modifier=Modifier.fillMaxWidth()){Text("OPEN MEMORY")}
-                        }
-                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                            Text("TASKS",color=cyan,fontSize=13.sp)
-                            Text("Local task list · ${brainTasks.count{!it.done}} open / ${brainTasks.size} total",color=muted,fontSize=10.sp)
-                            Button(onClick={tab="TASKS"},modifier=Modifier.fillMaxWidth()){Text("OPEN TASKS")}
-                        }
+                        Text("Private files stored on this device.",color=muted,fontSize=11.sp)
                         Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             Text("FILES",color=cyan,fontSize=13.sp)
                             Text("On-device Workspace files · ${workspaceFiles.size} saved",color=muted,fontSize=10.sp)
                             Button(onClick={tab="FILES"},modifier=Modifier.fillMaxWidth()){Text("OPEN FILES")}
-                        }
-                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                            Text("VIDEO EDITOR",color=cyan,fontSize=13.sp)
-                            Text("Multitrack timeline · timed captions · SFX · 1080p export",color=muted,fontSize=10.sp)
-                            Button(onClick={tab="EDIT"},modifier=Modifier.fillMaxWidth()){Text("OPEN VIDEO EDITOR")}
                         }
                     }
                     "FILES"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){
@@ -1258,7 +1243,7 @@ class MainActivity:ComponentActivity(){
                     "SET"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text("SETTINGS",color=cyan,fontSize=20.sp)
                         Text("Workspace",color=cyan,fontSize=14.sp)
-                        OutlinedButton(onClick={tab="WORKSPACE"},modifier=Modifier.fillMaxWidth()){Text("OPEN WORKSPACE · MEMORY / TASKS / FILES")}
+                        OutlinedButton(onClick={tab="WORKSPACE"},modifier=Modifier.fillMaxWidth()){Text("OPEN WORKSPACE FILES")}
                         OutlinedButton(onClick={tab="PERMISSIONS"},modifier=Modifier.fillMaxWidth()){Text("MANAGE ALL APP PERMISSIONS") }
                         Text("Account",color=cyan,fontSize=14.sp)
                         Text(if(authenticated)"Signed in · cloud account active" else "Signed out",color=Color.White,fontSize=11.sp)
@@ -1291,9 +1276,6 @@ class MainActivity:ComponentActivity(){
                         TextButton(onClick={orbView?.resetFrameSamples()}){Text("RESET FPS SAMPLE RECORDING",color=cyan,fontSize=9.sp)}
                         Text("Shared daily Neuron budget: $neuronUsageSummary",color=muted,fontSize=9.sp)
                         if(authenticated)OutlinedButton(onClick={neuronUsageSummary="Refreshing…";cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}},modifier=Modifier.fillMaxWidth()){Text("REFRESH NEURON USAGE")}
-                        Text("Memory",color=cyan,fontSize=14.sp)
-                        Text("Cloud memory is account-scoped. Eligible chat interactions are saved; sensitive prompts are excluded by the Worker. View and delete entries from your cloud account.",color=muted,fontSize=10.sp)
-                        OutlinedButton(onClick={tab="WORKSPACE";if(authenticated){memoryStatus="SYNCING CLOUD MEMORY…";cloud.loadMemory{ok,items->main.post{memoryItems=items;memoryDrafts=items.associate{it.first to it.second};memoryStatus=if(ok)"${items.size} saved interactions · cloud synced" else "Could not load cloud memory."}}}},modifier=Modifier.fillMaxWidth()){Text("OPEN WORKSPACE MEMORY")}
                         Text("Xiaomi / MIUI background guidance",color=cyan,fontSize=13.sp)
                         Text("For background Live: enable JARVIS Autostart, set Battery saver to No restrictions, and allow notifications. The persistent Live notification provides STOP. Permission statuses are refreshed when you return from Android Settings.",color=muted,fontSize=10.sp)
                         Text("JARVIS blocks protected/restricted apps and credential screens. Calls, messages, posts, deletes, purchases and shares require user confirmation.",color=muted,fontSize=9.sp)

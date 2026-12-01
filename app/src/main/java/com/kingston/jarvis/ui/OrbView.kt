@@ -41,10 +41,10 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
         preserveEGLContextOnPause = true
     }
     fun setMode(mode: Int) { renderer.mode = mode.coerceIn(0, 5) }
-    fun setShapeIndex(index: Int) { renderer.shapeOverride = index.coerceIn(0, 4).toFloat() }
+    fun setShapeIndex(index: Int) { renderer.shapeOverride = OrbShapePolicy.normalizeIndex(index).toFloat() }
     fun setBatterySaver(enabled: Boolean) { renderer.batterySaver = enabled }
     fun setQualityLevel(level: Int) { renderer.qualityLevel = level.coerceIn(0, 2) }
-    fun clearShapeOverride() { renderer.shapeOverride = -1f }
+    fun clearShapeOverride() { renderer.shapeOverride = OrbShapePolicy.SPHERE_PHASE }
     fun setVoiceAmplitude(value: Float) { renderer.voiceAmplitude = value.coerceIn(0f, 1f) }
     fun setFrameListener(listener: (Float, Int) -> Unit) { renderer.frameListener = listener }
     override fun onAttachedToWindow() {
@@ -132,9 +132,11 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
     }
     fun debugGestureState():FloatArray=renderer.gestureState()
     fun debugClusterCount():Int=renderer.clusterCount()
+    fun debugShapeIndex():Int=OrbShapePolicy.SPHERE_INDEX
+    fun debugTransparentSurface():Boolean=holder.format==PixelFormat.TRANSLUCENT
     fun debugFrameSamples():FloatArray=renderer.frameSamplesSnapshot()
     fun resetFrameSamples(){renderer.resetFrameSamples();requestRender()}
-    fun debugRenderState():String="attached=$isAttachedToWindow shown=$isShown size=${width}x$height ${renderer.debugRenderState()}"
+    fun debugRenderState():String="attached=$isAttachedToWindow shown=$isShown size=${width}x$height transparent=${debugTransparentSurface()} shape=sphere ${renderer.debugRenderState()}"
     fun resetGestures(){renderer.zoom=1f;renderer.split=0f;renderer.spread=0f;renderer.gather=0f;renderer.burst=0f;renderer.dragX=0f;renderer.dragY=0f}
 }
 
@@ -215,22 +217,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         uniform float uBurst;
         uniform float uScaleX; uniform float uScaleY;
         varying float vGlow;
-        vec3 morphPoint(vec3 p,float phase,float strand){
-          vec3 d=normalize(p);
-          vec3 cube=d*(1.10/max(max(abs(d.x),abs(d.y)),abs(d.z)));
-          vec3 wave=vec3(p.x,p.y+sin(p.x*5.5+uTime*1.1)*0.20,p.z);
-          float h=p.y*7.2+uTime*0.75+strand*3.14159;
-          vec3 helix=vec3(cos(h)*0.88,p.y*1.10,sin(h)*0.88);
-          float theta=atan(d.z,d.x);float phi=asin(clamp(d.y,-1.0,1.0));
-          float r=0.78+0.18*cos(phi*3.0);
-          vec3 torus=vec3(r*cos(theta),0.18*sin(phi*3.0),r*sin(theta));
-          float s=mod(phase,5.0);float t=fract(s);t=t*t*(3.0-2.0*t);
-          if(s<1.0)return mix(p,cube,t);
-          if(s<2.0)return mix(cube,wave,t);
-          if(s<3.0)return mix(wave,helix,t);
-          if(s<4.0)return mix(helix,torus,t);
-          return mix(torus,p,t);
-        }
+        vec3 morphPoint(vec3 p,float phase,float strand){ return p; }
         void main(){
           float t=uTime*(0.25+0.18*sin(aPhase));
           float radial=length(aPos.xz);
@@ -306,22 +293,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         uniform float uDragX; uniform float uDragY; uniform float uTiltX; uniform float uTiltY;
         uniform float uZoom; uniform float uScaleX; uniform float uScaleY;
         varying vec3 vN; varying vec3 vP;
-        vec3 morphPoint(vec3 p,float phase){
-          vec3 d=normalize(p);
-          vec3 cube=d*(0.90/max(max(abs(d.x),abs(d.y)),abs(d.z)));
-          vec3 wave=vec3(p.x,p.y+sin(p.x*5.5+uTime*1.1)*0.14,p.z);
-          float h=p.y*7.2+uTime*0.65;
-          vec3 helix=vec3(cos(h)*0.70,p.y*0.86,sin(h)*0.70);
-          float theta=atan(d.z,d.x);float phi=asin(clamp(d.y,-1.0,1.0));
-          float r=0.68+0.16*cos(phi*3.0);
-          vec3 torus=vec3(r*cos(theta),0.16*sin(phi*3.0),r*sin(theta));
-          float s=mod(phase,5.0);float t=fract(s);t=t*t*(3.0-2.0*t);
-          if(s<1.0)return mix(p,cube,t);
-          if(s<2.0)return mix(cube,wave,t);
-          if(s<3.0)return mix(wave,helix,t);
-          if(s<4.0)return mix(helix,torus,t);
-          return mix(torus,p,t);
-        }
+        vec3 morphPoint(vec3 p,float phase){ return p; }
         void main(){
           vec3 shaped=morphPoint(aPos,uShape);
           float burst=pow(max(0.0,sin(uTime*0.62)),8.0);
@@ -354,15 +326,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
     """.trimIndent()
     private val vertexLine = """
         attribute vec3 aPos; uniform float uTime; uniform float uShape; uniform float uDragX; uniform float uDragY; uniform float uZoom; uniform float uScaleX; uniform float uScaleY;
-        vec3 morphPoint(vec3 p,float phase){
-          vec3 d=normalize(p);vec3 cube=d*(0.88/max(max(abs(d.x),abs(d.y)),abs(d.z)));
-          vec3 wave=vec3(p.x,p.y+sin(p.x*5.5+uTime)*0.14,p.z);
-          float h=p.y*7.2+uTime*0.55;vec3 helix=vec3(cos(h)*0.68,p.y*0.84,sin(h)*0.68);
-          float theta=atan(d.z,d.x);float phi=asin(clamp(d.y,-1.0,1.0));float r=0.66+0.15*cos(phi*3.0);
-          vec3 torus=vec3(r*cos(theta),0.15*sin(phi*3.0),r*sin(theta));
-          float s=mod(phase,5.0);float t=fract(s);t=t*t*(3.0-2.0*t);
-          if(s<1.0)return mix(p,cube,t);if(s<2.0)return mix(cube,wave,t);if(s<3.0)return mix(wave,helix,t);if(s<4.0)return mix(helix,torus,t);return mix(torus,p,t);
-        }
+        vec3 morphPoint(vec3 p,float phase){ return p; }
         void main(){vec3 p=morphPoint(aPos,uShape);float a=uTime*0.18;float x=p.x*cos(a)-p.z*sin(a);float z=p.x*sin(a)+p.z*cos(a);float y=p.y*cos(uDragY)-z*sin(uDragY);float zz=p.y*sin(uDragY)+z*cos(uDragY);float xx=x*cos(uDragX)-zz*sin(uDragX);float sx=uScaleX*0.78;float sy=uScaleY*0.78;gl_Position=vec4(xx*uZoom*sx,y*uZoom*sy,z*0.05,1.0);}
     """.trimIndent()
     private val fragmentLine = """precision mediump float;uniform vec4 uColor;void main(){gl_FragColor=vec4(uColor.rgb,0.42);}"""
@@ -506,7 +470,7 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         gather=(gather*0.94f).coerceAtLeast(0f)
         tiltX+=(targetTiltX-tiltX)*0.035f;tiltY+=(targetTiltY-tiltY)*0.035f
         val amp=voiceAmplitude
-        val shape=if(shapeOverride>=0f)shapeOverride else angle*0.38f
+        val shape=OrbShapePolicy.SPHERE_PHASE
         val color=when(mode){
             1->floatArrayOf(0.02f,0.82f,1f,0.94f)
             2->floatArrayOf(0.68f,0.24f,1f,0.95f)

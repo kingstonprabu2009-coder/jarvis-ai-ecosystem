@@ -143,17 +143,19 @@ class JarvisUiSmokeTest {
         check(compose.onAllNodesWithText("MICROPHONE · ALLOWED").fetchSemanticsNodes().isNotEmpty()) { "Permission screen did not show the actual granted microphone state" }
         check(compose.onAllNodesWithText("NOTIFICATIONS · ALLOWED").fetchSemanticsNodes().isNotEmpty()) { "Permission screen did not show the actual granted notification state" }
         compose.onNodeWithText("← SETTINGS").performClick()
-        compose.onNodeWithText("OPEN WORKSPACE · MEMORY / TASKS / FILES").performScrollTo().performClick()
-        compose.onNodeWithText("OPEN MEMORY").assertExists()
-        compose.onNodeWithText("OPEN TASKS").assertExists()
+        compose.onNodeWithText("OPEN WORKSPACE FILES").performScrollTo().performClick()
+        compose.onNodeWithText("WORKSPACE").assertIsDisplayed()
         compose.onNodeWithText("OPEN FILES").assertExists()
-        compose.onNodeWithText("OPEN VIDEO EDITOR").assertExists()
+        compose.onNodeWithText("OPEN MEMORY").assertDoesNotExist()
+        compose.onNodeWithText("OPEN TASKS").assertDoesNotExist()
+        compose.onNodeWithText("OPEN VIDEO EDITOR").assertDoesNotExist()
+        compose.onNodeWithText("MEMORY").assertDoesNotExist()
+        compose.onNodeWithText("TASKS").assertDoesNotExist()
+        compose.onNodeWithText("VIDEO EDITOR").assertDoesNotExist()
         compose.onNodeWithText("LIBRARY").assertDoesNotExist()
-        compose.onNodeWithText("OPEN VIDEO EDITOR").performScrollTo().performClick()
-        compose.onNodeWithText("VIDEO WORKBENCH · 1080P").assertIsDisplayed()
-        compose.onNodeWithText("MAIN CLIPS").assertExists()
-        compose.onNodeWithText("ADD VIDEO TRACK").assertExists()
-        compose.onNodeWithText("ADD SFX").assertExists()
+        compose.onNodeWithText("OPEN FILES").performClick()
+        compose.onNodeWithText("WORKSPACE FILES · ON DEVICE").assertIsDisplayed()
+        compose.onNodeWithText("ADD FILES").assertExists()
         compose.onNodeWithText("← WORKSPACE").performClick()
         compose.onNodeWithText("CHAT").performClick()
         compose.onNodeWithText("CHAT · TEXT + MEDIA").assertIsDisplayed()
@@ -183,7 +185,7 @@ class JarvisUiSmokeTest {
         compose.waitUntil(5_000) { manager.activeNotifications.none { it.id==LiveVoiceForegroundService.NOTIFICATION_ID } }
     }
 
-    @Test fun test04OrbRendersEveryShapeAndVoiceState() {
+    @Test fun test04OrbStaysSphereAndRendersEveryVoiceState() {
         compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         compose.onNodeWithText("VOICE").performClick()
         compose.onNodeWithText("Speech speed", substring = true).assertIsDisplayed()
@@ -206,11 +208,13 @@ class JarvisUiSmokeTest {
             if(samples.size<3)throw AssertionError("Orb produced fewer than 3 real frame intervals: ${orb.debugRenderState()}")
             frameSamples += samples.filter { it.isFinite()&&it>0f&&it<1000f }
         }
-        val shapeNames = listOf("sphere", "cube", "wave", "double-helix", "torus")
-        shapeNames.forEachIndexed { index, name ->
+        check(orb.debugTransparentSurface()) { "Orb surface must remain transparent: ${orb.debugRenderState()}" }
+        val legacyShapeRequests = 0..4
+        legacyShapeRequests.forEach { index ->
             compose.runOnIdle { orb.setMode(0); orb.setShapeIndex(index) }
+            check(orb.debugShapeIndex() == 0) { "Orb must stay a sphere for every legacy shape request" }
             collectFrames()
-            saveChatScreenshot("orb-shape-$name.png")
+            saveChatScreenshot("orb-sphere-lock-$index.png")
         }
         val stateNames = listOf("idle", "listening", "thinking", "speaking", "working", "error")
         stateNames.forEachIndexed { index, name ->
@@ -253,7 +257,7 @@ class JarvisUiSmokeTest {
         val p95FrameMs = sortedFrames[(kotlin.math.ceil(sortedFrames.size * 0.95).toInt() - 1).coerceAtLeast(0)]
         val medianFps = if (medianFrameMs <= 0f) 0 else (1000f / medianFrameMs).toInt()
         val frameReport = File(requireNotNull(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir("ci-proof")), "orb-frame-benchmark.txt")
-        frameReport.writeText("frames=${frameSamples.size}\nmedian_frame_ms=$medianFrameMs\np95_frame_ms=$p95FrameMs\nmedian_fps=$medianFps\nstates=6\nshapes=5\n")
+        frameReport.writeText("frames=${frameSamples.size}\nmedian_frame_ms=$medianFrameMs\np95_frame_ms=$p95FrameMs\nmedian_fps=$medianFps\nstates=6\nshapes=1\nlegacy_shape_requests=5\ntransparent_surface=true\n")
         compose.runOnIdle { orb.setMode(0); orb.clearShapeOverride(); orb.setVoiceAmplitude(0f) }
     }
 
