@@ -288,123 +288,153 @@ class JarvisUiSmokeTest {
         prompts.save(listOf(samplePrompt))
         check(prompts.load()==listOf(samplePrompt)){"Local prompt library did not persist"}
         prompts.save(emptyList())
-        val voice = requireNotNull(compose.activity.debugPiperTts) { "App Piper Rasa TTS instance unavailable" }
-        val multilingual = MultilingualSpeechTts(voice)
-        try { run {
-            val phrase = "வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை."
-            val prewarmLatch = java.util.concurrent.CountDownLatch(1)
-            var prewarmReady = false
-            var prewarmMs = -1L
-            var prewarmError = ""
-            voice.prepare { ready, elapsed, error -> prewarmReady = ready; prewarmMs = elapsed; prewarmError = error; prewarmLatch.countDown() }
-            check(prewarmLatch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Piper Rasa background prewarm timed out" }
-            check(prewarmReady) { "Piper Rasa background prewarm failed: $prewarmError" }
-            fun median(values: List<Long>): Long { val sorted = values.sorted(); return (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2 }
-            fun p95(values: List<Long>): Long { val sorted = values.sorted(); return sorted[(kotlin.math.ceil(sorted.size * 0.95).toInt() - 1).coerceAtLeast(0)] }
-            // Cold samples include a fresh native Piper model load plus its first real AudioTrack write.
-            // Five independent engines give a useful cold distribution without retaining duplicate models.
-            val coldFirstAudio = (1..5).map {
-                val coldVoice = PiperRasaTamilTts(context)
-                val latch = java.util.concurrent.CountDownLatch(1)
-                var ready = false
-                var error = ""
-                val startedCold = System.nanoTime()
-                coldVoice.prepare { ok, _, message -> ready = ok; error = message; latch.countDown() }
-                try {
-                    check(latch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Cold Piper load timed out" }
-                    check(ready) { "Cold Piper load failed: $error" }
-                    (System.nanoTime() - startedCold) / 1_000_000L + coldVoice.benchmarkFirstAudioMs("ஓகே")
-                } finally { coldVoice.release() }
-            }
-            val firstAudioLatencies = (1..20).map { voice.benchmarkFirstAudioMs(phrase) }
-            val median = median(firstAudioLatencies)
-            val p95 = p95(firstAudioLatencies)
-            val acknowledgementLatencies = (1..20).map { voice.benchmarkFirstAudioMs("ஓகே") }
-            val sample = File(outputDir, "piper-rasa-male-sample.wav")
-            val metrics = voice.synthesizeWavBlocking(phrase, sample)
-            val report = File(outputDir, "piper-rasa-benchmark.txt")
-            report.writeText("cold_engine_runs=${coldFirstAudio.size}\ncold_first_audio_p50_ms=${median(coldFirstAudio)}\ncold_first_audio_p95_ms=${p95(coldFirstAudio)}\nprewarm_ms=$prewarmMs\nprewarm_note=${prewarmError.ifBlank{"ready"}}\nwarm_first_audio_runs=${firstAudioLatencies.size}\nwarm_first_audio_p50_ms=$median\nwarm_first_audio_p95_ms=$p95\ncached_ok_first_audio_runs=${acknowledgementLatencies.size}\ncached_ok_first_audio_p50_ms=${median(acknowledgementLatencies)}\ncached_ok_first_audio_p95_ms=${p95(acknowledgementLatencies)}\nfirst_audio_target_ms=2000\np95_under_target=${p95 < 2000L}\nfull_synthesis_ms=${metrics.synthesisMs}\nsample_rate_hz=${metrics.sampleRate}\nsample_duration_seconds=${metrics.durationSeconds}\nvoice=Piper Rasa Male Medium\nengine=sherpa-onnx\n")
-            check(firstAudioLatencies.all { it > 0L }) { "First audio latency measurements were invalid" }
-            check(sample.isFile && sample.length() > 10_000L) { "Piper Rasa WAV sample was not generated" }
-            check(metrics.sampleRate == 22050) { "Expected 22050 Hz audio, got ${metrics.sampleRate}" }
-            check(metrics.durationSeconds > 0.5f) { "Generated sample was unexpectedly short: ${metrics.durationSeconds}s" }
-            check(report.isFile && report.length() > 40L) { "20-run TTS benchmark report missing" }
-            val tamilSamples = listOf(
-                "வணக்கம். நான் நலமாக இருக்கிறேன்.", "நீங்கள் எப்படி இருக்கிறீர்கள்?", "இன்று வானிலை நன்றாக உள்ளது.",
-                "உங்கள் பெயர் என்ன?", "நான் உங்களுக்கு உதவுகிறேன்.", "சிறிது நேரம் காத்திருக்கவும்.",
-                "இப்போது தொடங்கலாம்.", "நாளை மீண்டும் சந்திப்போம்.", "உங்கள் கோரிக்கை கிடைத்தது.", "மிக்க நன்றி."
-            )
-            val englishSamples = listOf(
-                "Hello. How are you?", "Good morning. Welcome.", "Please tell me your name.",
-                "Can you help me today?", "Your phone is ready.", "The network connection is working.",
-                "Send the message now.", "Download the video file.", "Your request is complete.", "Thank you. Have a good night."
-            )
-            val tanglishSamples = listOf(
-                "Naan good ah irukken.", "Neenga epdi irukkinga today?", "Enakku konjam help venum.",
-                "Innaiku weather nalla irukku.", "Jarvis, enna panra?", "Please enakku sollunga.",
-                "Naalaiku meet pannalam.", "Unga phone ready ah?", "Idhu romba good ah irukku.", "Nandri, see you tomorrow."
-            )
-            val sampleReport = StringBuilder("category,index,source_chars,speech_chars,duration_seconds,voices\n")
-            tamilSamples.forEachIndexed { index, phrase ->
-                val speechText = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(phrase)
-                val output = File(outputDir, "voice-tamil-${(index + 1).toString().padStart(2, '0')}.wav")
-                val generated = voice.synthesizeWavBlocking(speechText, output)
-                check(output.isFile && output.length() > 2_000L) { "Tamil WAV sample ${index + 1} missing" }
-                sampleReport.append("tamil,${index + 1},${phrase.length},${speechText.length},${generated.durationSeconds},Piper Rasa Male\n")
-            }
-            englishSamples.forEachIndexed { index, phrase ->
-                val spoken = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(phrase)
-                check(spoken.none { it in 'A'..'Z' || it in 'a'..'z' }) { "English lexicon left Latin text for the selected Piper voice: $phrase -> $spoken" }
-                val output = File(outputDir, "voice-english-${(index + 1).toString().padStart(2, '0')}.wav")
-                val generated = multilingual.synthesizeWavBlocking(phrase, output)
-                check(output.isFile && output.length() > 2_000L) { "Single-voice English WAV sample ${index + 1} missing" }
-                sampleReport.append("english,${index + 1},${phrase.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
-            }
-            tanglishSamples.forEachIndexed { index, phrase ->
-                val spoken = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(phrase)
-                check(spoken.none { it in 'A'..'Z' || it in 'a'..'z' }) { "Tanglish lexicon left Latin text for the selected Piper voice: $phrase -> $spoken" }
-                val output = File(outputDir, "voice-mixed-${(index + 1).toString().padStart(2, '0')}.wav")
-                val generated = multilingual.synthesizeWavBlocking(phrase, output)
-                check(output.isFile && output.length() > 2_000L) { "Single-voice Tanglish WAV sample ${index + 1} missing" }
-                sampleReport.append("mixed,${index + 1},${phrase.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
-            }
 
-            // Every reviewed English reading and app-name pronunciation comes from the
-            // same JSON used by live correction and the selected Piper Rasa voice.
-            val englishLexicon = com.kingston.jarvis.voice.VoiceLexiconData.englishPronunciations().entries.sortedBy { it.key }.take(100)
-            val appLexicon = com.kingston.jarvis.voice.VoiceLexiconData.appNames().entries.sortedBy { it.key }
-            check(englishLexicon.size == 100) { "Expected 100 reviewed English lexicon words, got ${englishLexicon.size}" }
-            check(appLexicon.size == 25) { "Expected 25 reviewed app names, got ${appLexicon.size}" }
-            val review = StringBuilder("JARVIS voice lexicon review\nvoice=Piper Rasa Male Medium\nengine=sherpa-onnx\nEnglish word count=${englishLexicon.size}\nApp-name count=${appLexicon.size}\n\nENGLISH WORDS\n")
-            fun synthesizeLexiconGroups(entries: List<Map.Entry<String, String>>, groupSize: Int, prefix: String, category: String) {
-                entries.chunked(groupSize).forEachIndexed { groupIndex, group ->
-                    val source = group.joinToString(". ") { it.key }
-                    val spoken = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(source)
-                    check(spoken.none { it in 'A'..'Z' || it in 'a'..'z' }) { "$category lexicon left Latin text: $source -> $spoken" }
-                    group.forEach { entry ->
-                        check(spoken.contains(entry.value)) { "$category reading missing for ${entry.key}: ${entry.value}" }
-                        review.append("${entry.key}\t${entry.value}\n")
-                    }
-                    val output = File(outputDir, "$prefix-${(groupIndex + 1).toString().padStart(2, '0')}.wav")
-                    val generated = multilingual.synthesizeWavBlocking(source, output)
-                    check(output.isFile && output.length() > 2_000L && generated.durationSeconds > 0.1f) { "$category pronunciation WAV ${groupIndex + 1} missing or empty" }
-                    sampleReport.append("$category,${groupIndex + 1},${source.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
-                    review.append("WAV: ${output.name}\n\n")
+        val voice = requireNotNull(compose.activity.debugPiperTts) { "App Piper Rasa TTS instance unavailable" }
+        val phrase = "வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை."
+        val prewarmLatch = java.util.concurrent.CountDownLatch(1)
+        var prewarmReady = false
+        var prewarmMs = -1L
+        var prewarmError = ""
+        voice.prepare { ready, elapsed, error -> prewarmReady = ready; prewarmMs = elapsed; prewarmError = error; prewarmLatch.countDown() }
+        check(prewarmLatch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Piper Rasa background prewarm timed out" }
+        check(prewarmReady) { "Piper Rasa background prewarm failed: $prewarmError" }
+        fun median(values: List<Long>): Long { val sorted = values.sorted(); return (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2 }
+        fun p95(values: List<Long>): Long { val sorted = values.sorted(); return sorted[(kotlin.math.ceil(sorted.size * 0.95).toInt() - 1).coerceAtLeast(0)] }
+        // Cold samples include a fresh native Piper model load plus its first real AudioTrack write.
+        // Five independent engines give a useful cold distribution without retaining duplicate models.
+        val coldFirstAudio = (1..5).map {
+            val coldVoice = PiperRasaTamilTts(context)
+            val latch = java.util.concurrent.CountDownLatch(1)
+            var ready = false
+            var error = ""
+            val startedCold = System.nanoTime()
+            coldVoice.prepare { ok, _, message -> ready = ok; error = message; latch.countDown() }
+            try {
+                check(latch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Cold Piper load timed out" }
+                check(ready) { "Cold Piper load failed: $error" }
+                (System.nanoTime() - startedCold) / 1_000_000L + coldVoice.benchmarkFirstAudioMs("ஓகே")
+            } finally { coldVoice.release() }
+        }
+        val firstAudioLatencies = (1..20).map { voice.benchmarkFirstAudioMs(phrase) }
+        val median = median(firstAudioLatencies)
+        val p95 = p95(firstAudioLatencies)
+        val acknowledgementLatencies = (1..20).map { voice.benchmarkFirstAudioMs("ஓகே") }
+        val sample = File(outputDir, "piper-rasa-male-sample.wav")
+        val metrics = voice.synthesizeWavBlocking(phrase, sample)
+        val report = File(outputDir, "piper-rasa-benchmark.txt")
+        report.writeText("cold_engine_runs=${coldFirstAudio.size}\ncold_first_audio_p50_ms=${median(coldFirstAudio)}\ncold_first_audio_p95_ms=${p95(coldFirstAudio)}\nprewarm_ms=$prewarmMs\nprewarm_note=${prewarmError.ifBlank{"ready"}}\nwarm_first_audio_runs=${firstAudioLatencies.size}\nwarm_first_audio_p50_ms=$median\nwarm_first_audio_p95_ms=$p95\ncached_ok_first_audio_runs=${acknowledgementLatencies.size}\ncached_ok_first_audio_p50_ms=${median(acknowledgementLatencies)}\ncached_ok_first_audio_p95_ms=${p95(acknowledgementLatencies)}\nfirst_audio_target_ms=2000\np95_under_target=${p95 < 2000L}\nfull_synthesis_ms=${metrics.synthesisMs}\nsample_rate_hz=${metrics.sampleRate}\nsample_duration_seconds=${metrics.durationSeconds}\nvoice=Piper Rasa Male Medium\nengine=sherpa-onnx\n")
+        check(firstAudioLatencies.all { it > 0L }) { "First audio latency measurements were invalid" }
+        check(sample.isFile && sample.length() > 10_000L) { "Piper Rasa WAV sample was not generated" }
+        check(metrics.sampleRate == 22050) { "Expected 22050 Hz audio, got ${metrics.sampleRate}" }
+        check(metrics.durationSeconds > 0.5f) { "Generated sample was unexpectedly short: ${metrics.durationSeconds}s" }
+        check(report.isFile && report.length() > 40L) { "20-run TTS benchmark report missing" }
+
+        val tamilSamples = listOf(
+            "வணக்கம். நான் நலமாக இருக்கிறேன்.", "நீங்கள் எப்படி இருக்கிறீர்கள்?", "இன்று வானிலை நன்றாக உள்ளது.",
+            "உங்கள் பெயர் என்ன?", "நான் உங்களுக்கு உதவுகிறேன்.", "சிறிது நேரம் காத்திருக்கவும்.",
+            "இப்போது தொடங்கலாம்.", "நாளை மீண்டும் சந்திப்போம்.", "உங்கள் கோரிக்கை கிடைத்தது.", "மிக்க நன்றி."
+        )
+        val sampleReport = StringBuilder("category,index,source_chars,speech_chars,duration_seconds,voices\n")
+        tamilSamples.forEachIndexed { index, samplePhrase ->
+            val speechText = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(samplePhrase)
+            val output = File(outputDir, "voice-tamil-${(index + 1).toString().padStart(2, '0')}.wav")
+            val generated = voice.synthesizeWavBlocking(speechText, output)
+            check(output.isFile && output.length() > 2_000L) { "Tamil WAV sample ${index + 1} missing" }
+            sampleReport.append("tamil,${index + 1},${samplePhrase.length},${speechText.length},${generated.durationSeconds},Piper Rasa Male\n")
+        }
+        File(outputDir, "voice-samples-report.csv").writeText(sampleReport.toString())
+        android.util.Log.i("JarvisPiperTtsTest", "Piper benchmark and all 10 Tamil WAV samples generated")
+    }
+
+    private fun readyPiperVoice(): PiperRasaTamilTts {
+        val voice = requireNotNull(compose.activity.debugPiperTts) { "App Piper Rasa TTS instance unavailable" }
+        if (!voice.isReady()) {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            var ready = false
+            var error = ""
+            voice.prepare { ok, _, message -> ready = ok; error = message; latch.countDown() }
+            check(latch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Piper Rasa background prewarm timed out" }
+            check(ready) { "Piper Rasa background prewarm failed: $error" }
+        }
+        return voice
+    }
+
+    @Test fun test05aEnglishAndTanglishSamplesGenerateWithSingleVoice() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
+        outputDir.mkdirs()
+        val voice = readyPiperVoice()
+        val multilingual = MultilingualSpeechTts(voice)
+        val englishSamples = listOf(
+            "Hello. How are you?", "Good morning. Welcome.", "Please tell me your name.",
+            "Can you help me today?", "Your phone is ready.", "The network connection is working.",
+            "Send the message now.", "Download the video file.", "Your request is complete.", "Thank you. Have a good night."
+        )
+        val tanglishSamples = listOf(
+            "Naan good ah irukken.", "Neenga epdi irukkinga today?", "Enakku konjam help venum.",
+            "Innaiku weather nalla irukku.", "Jarvis, enna panra?", "Please enakku sollunga.",
+            "Naalaiku meet pannalam.", "Unga phone ready ah?", "Idhu romba good ah irukku.", "Nandri, see you tomorrow."
+        )
+        val rows = StringBuilder()
+        englishSamples.forEachIndexed { index, phrase ->
+            val spoken = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(phrase)
+            check(spoken.none { it in 'A'..'Z' || it in 'a'..'z' }) { "English lexicon left Latin text for the selected Piper voice: $phrase -> $spoken" }
+            val output = File(outputDir, "voice-english-${(index + 1).toString().padStart(2, '0')}.wav")
+            val generated = multilingual.synthesizeWavBlocking(phrase, output)
+            check(output.isFile && output.length() > 2_000L) { "Single-voice English WAV sample ${index + 1} missing" }
+            rows.append("english,${index + 1},${phrase.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
+        }
+        tanglishSamples.forEachIndexed { index, phrase ->
+            val spoken = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(phrase)
+            check(spoken.none { it in 'A'..'Z' || it in 'a'..'z' }) { "Tanglish lexicon left Latin text for the selected Piper voice: $phrase -> $spoken" }
+            val output = File(outputDir, "voice-mixed-${(index + 1).toString().padStart(2, '0')}.wav")
+            val generated = multilingual.synthesizeWavBlocking(phrase, output)
+            check(output.isFile && output.length() > 2_000L) { "Single-voice Tanglish WAV sample ${index + 1} missing" }
+            rows.append("mixed,${index + 1},${phrase.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
+        }
+        File(outputDir, "voice-samples-report.csv").appendText(rows.toString())
+        android.util.Log.i("JarvisPiperTtsTest", "Generated all 10 English and 10 Tanglish WAV samples with one Piper Rasa voice")
+    }
+
+    @Test fun test05bReviewedLexiconAndLongReplyGenerateAudio() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
+        outputDir.mkdirs()
+        val voice = readyPiperVoice()
+        val multilingual = MultilingualSpeechTts(voice)
+        val englishLexicon = com.kingston.jarvis.voice.VoiceLexiconData.englishPronunciations().entries.sortedBy { it.key }.take(100)
+        val appLexicon = com.kingston.jarvis.voice.VoiceLexiconData.appNames().entries.sortedBy { it.key }
+        check(englishLexicon.size == 100) { "Expected 100 reviewed English lexicon words, got ${englishLexicon.size}" }
+        check(appLexicon.size == 25) { "Expected 25 reviewed app names, got ${appLexicon.size}" }
+        val review = StringBuilder("JARVIS voice lexicon review\nvoice=Piper Rasa Male Medium\nengine=sherpa-onnx\nEnglish word count=${englishLexicon.size}\nApp-name count=${appLexicon.size}\n\nENGLISH WORDS\n")
+        val rows = StringBuilder()
+        fun synthesizeLexiconGroups(entries: List<Map.Entry<String, String>>, groupSize: Int, prefix: String, category: String) {
+            entries.chunked(groupSize).forEachIndexed { groupIndex, group ->
+                val source = group.joinToString(". ") { it.key }
+                val spoken = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(source)
+                check(spoken.none { it in 'A'..'Z' || it in 'a'..'z' }) { "$category lexicon left Latin text: $source -> $spoken" }
+                group.forEach { entry ->
+                    check(spoken.contains(entry.value)) { "$category reading missing for ${entry.key}: ${entry.value}" }
+                    review.append("${entry.key}\t${entry.value}\n")
                 }
+                val output = File(outputDir, "$prefix-${(groupIndex + 1).toString().padStart(2, '0')}.wav")
+                val generated = multilingual.synthesizeWavBlocking(source, output)
+                check(output.isFile && output.length() > 2_000L && generated.durationSeconds > 0.1f) { "$category pronunciation WAV ${groupIndex + 1} missing or empty" }
+                rows.append("$category,${groupIndex + 1},${source.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
+                review.append("WAV: ${output.name}\n\n")
             }
-            synthesizeLexiconGroups(englishLexicon, 10, "voice-lexicon-english", "english-lexicon")
-            review.append("\nAPP NAMES\n")
-            synthesizeLexiconGroups(appLexicon, 10, "voice-lexicon-apps", "app-names")
-            File(outputDir, "voice-lexicon-review.txt").writeText(review.toString())
-            File(outputDir, "voice-samples-report.csv").writeText(sampleReport.toString())
-            val longSpeech = com.kingston.jarvis.voice.TamilSpeechText.forSpeech((1..130).joinToString(" ") { "வணக்கம்" })
-            check(longSpeech.length > 900) { "Long reply speech text was truncated before synthesis" }
-            val longWav = File(outputDir, "voice-long-reply.wav")
-            val longMetrics = voice.synthesizeWavBlocking(longSpeech, longWav)
-            check(longWav.isFile && longMetrics.durationSeconds > 5f) { "Long reply WAV was not synthesized completely" }
-            android.util.Log.i("JarvisPiperTtsTest", "Generated 10 Tamil, 10 English, 10 Tanglish, 100-word lexicon and app-name WAV groups with one Piper Rasa voice plus a long-reply WAV")
-            android.util.Log.i("JarvisPiperTtsTest", "Piper cold first-audio p50=${median(coldFirstAudio)}ms p95=${p95(coldFirstAudio)}ms; warm p50=${median}ms p95=${p95}ms; cached OK p50=${median(acknowledgementLatencies)}ms p95=${p95(acknowledgementLatencies)}ms; prewarm=${prewarmMs}ms")
-        } } finally { /* The app-owned Piper engine is released with the activity. */ }
+        }
+        synthesizeLexiconGroups(englishLexicon, 10, "voice-lexicon-english", "english-lexicon")
+        review.append("\nAPP NAMES\n")
+        synthesizeLexiconGroups(appLexicon, 10, "voice-lexicon-apps", "app-names")
+        File(outputDir, "voice-lexicon-review.txt").writeText(review.toString())
+        File(outputDir, "voice-samples-report.csv").appendText(rows.toString())
+        val longSpeech = com.kingston.jarvis.voice.TamilSpeechText.forSpeech((1..130).joinToString(" ") { "வணக்கம்" })
+        check(longSpeech.length > 900) { "Long reply speech text was truncated before synthesis" }
+        val longWav = File(outputDir, "voice-long-reply.wav")
+        val longMetrics = voice.synthesizeWavBlocking(longSpeech, longWav)
+        check(longWav.isFile && longMetrics.durationSeconds > 5f) { "Long reply WAV was not synthesized completely" }
+        android.util.Log.i("JarvisPiperTtsTest", "Generated 10 Tamil, 10 English, 10 Tanglish, 100-word lexicon and app-name WAV groups with one Piper Rasa voice plus a long-reply WAV")
     }
 
     @Test fun test06SherpaTamilStreamingAsrTranscribesAndBenchmarks5Runs() {
