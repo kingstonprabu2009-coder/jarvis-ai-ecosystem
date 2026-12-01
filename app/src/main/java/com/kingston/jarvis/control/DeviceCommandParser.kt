@@ -53,6 +53,14 @@ object DeviceCommandParser {
     private fun splitCommands(input:String):List<String> = input.split(Regex("(?i)\\s*(?:\\band then\\b|\\bthen\\b|\\band\\s+(?=(?:scroll|move|swipe|go|open|tap|play|pause|stop|search|volume|mute|back|home|read|set|brightness|leave|close|exit|recents?)\\b)|\\bpanni\\b|பிறகு|அப்புறம்|[,;])\\s*"))
         .map{it.trim()}.filter{it.isNotEmpty()}
 
+    private fun canonicalAppName(value: String): String = when (value.trim().lowercase()) {
+        "youtube" -> "YouTube"
+        "instagram" -> "Instagram"
+        "spotify" -> "Spotify"
+        "chrome" -> "Chrome"
+        else -> value.trim()
+    }
+
     private fun parseOne(input: String): DeviceCommand? {
         val s = input.lowercase().trim().trimEnd('.', '!', '?')
         if (s in setOf("undo", "undo that", "undo it")) return DeviceCommand(DeviceCommandType.UNDO)
@@ -90,10 +98,10 @@ object DeviceCommandParser {
             return DeviceCommand(DeviceCommandType.SEARCH_MUSIC, query)
         }
         Regex("(?i)^open (?:app )?(.+)$").find(input)?.let {
-            val app = it.groupValues[1].trim().removeSuffix(" app")
+            val app = canonicalAppName(it.groupValues[1].trim().removeSuffix(" app"))
             if (app.isNotBlank() && app !in setOf("something","anything")) return DeviceCommand(DeviceCommandType.OPEN_APP, app)
         }
-        Regex("(?i)^(.+)\\s+open$").find(input)?.let { return DeviceCommand(DeviceCommandType.OPEN_APP,it.groupValues[1].trim()) }
+        Regex("(?i)^(.+)\\s+open$").find(input)?.let { return DeviceCommand(DeviceCommandType.OPEN_APP, canonicalAppName(it.groupValues[1].trim())) }
         return null
     }
 }

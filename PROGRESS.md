@@ -860,3 +860,10 @@ ORDER BY a.created_at, a.id;
 ```
 
 No SELECT above has been run. No D1 rows have been inserted, updated or deleted as part of this documentation change. Historical CI invite attribution and orphan-action attribution remain unverified until a separately authorized read-only audit can correlate retained run records.
+
+### Run 46643232404 — unit-test failures and scoped correction — 1 Dec 2026
+- The run compiled the Android app and instrumentation APKs, then ran 87 JVM unit tests; two failed: `DeviceCommandParserTest.oneHundredTamilTanglishEnglishNoisyCommandsResolveOnlyToExpectedSafeActions` and `TamilSpeechTextTest.sharedJsonLexiconProvidesAtLeastOneHundredEnglishReadingsAndAppNames`. The emulator, signing and release-proof jobs were skipped because the unit-test task failed.
+- Corrected app-name canonicalization for OPEN_APP parsing so case-insensitive YouTube, Instagram, Spotify and Chrome spellings resolve to the exact canonical values expected by the command contract. Both `open <app>` and `<app> open` use the same canonicalization.
+- Added an exact single-token lexicon lookup at the start of `TamilSpeechText.forSpeech`, before general number/acronym normalization. It uses the existing shared JSON mappings and preserves trailing punctuation; no lexicon entries or test assertions were removed or changed.
+- `git diff --check` passed. No local Gradle tests were run. One full CI validation rerun is dispatched after this scoped fix; all unit/emulator/signature/WAV proofs remain pending that run.
+- No phone launch, cloud deployment, data ingestion, D1 query or D1 deletion.

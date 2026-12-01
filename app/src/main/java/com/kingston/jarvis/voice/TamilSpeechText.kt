@@ -17,6 +17,17 @@ object TamilSpeechText {
     private val units = arrayOf("", "ஒன்று", "இரண்டு", "மூன்று", "நான்கு", "ஐந்து", "ஆறு", "ஏழு", "எட்டு", "ஒன்பது")
 
     fun forSpeech(input: String): String {
+        // Exact reviewed lexicon tokens must be resolved before number/acronym cleanup.
+        // This also guarantees the single-word lexicon review corpus uses the same readings.
+        val directToken = input.trim()
+        val directKey = directToken.lowercase().trim('.', ',', '!', '?', ';', ':', '\'', '’', '/')
+        val directReading = VoiceLexiconData.thunglishWords()[directKey]
+            ?: VoiceLexiconData.englishPronunciations()[directKey]
+            ?: VoiceLexiconData.appNames()[directKey]
+        if (directReading != null) {
+            val punctuation = directToken.takeLastWhile { it in ".,!?:;/'’" }
+            return directReading + punctuation
+        }
         var text = input
             .replace(Regex("\\([^)]*\\)"), " ")
             .replace(Regex("\\[[^\\]]*\\]"), " ")
