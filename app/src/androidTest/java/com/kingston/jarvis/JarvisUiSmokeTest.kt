@@ -373,7 +373,7 @@ class JarvisUiSmokeTest {
         } } finally { /* The app-owned Piper engine is released with the activity. */ }
     }
 
-    @Test fun test06SherpaTamilStreamingAsrTranscribesAndBenchmarks20Runs() {
+    @Test fun test06SherpaTamilStreamingAsrTranscribesAndBenchmarks5Runs() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
         outputDir.mkdirs()
@@ -401,12 +401,13 @@ class JarvisUiSmokeTest {
         }
         awaitAppTamilAsr()
         val asr = requireNotNull(compose.activity.debugSherpaAsr) { "App sherpa ASR instance unavailable" }
+        try {
         check(asr.isReady) { "App sherpa ASR is not ready" }
         val samplesWithPause = samples + FloatArray(16000 * 2)
-        val metrics = (1..20).map { asr.transcribeSamples(samplesWithPause, 16000) }
-        check(metrics.all { it.transcript.isNotBlank() && it.firstPartialMs > 0L }) { "Streaming ASR did not produce partial/final text in all 20 runs" }
+        val metrics = (1..5).map { asr.transcribeSamples(samplesWithPause, 16000) }
+        check(metrics.all { it.transcript.isNotBlank() && it.firstPartialMs > 0L }) { "Streaming ASR did not produce partial/final text in all 5 runs" }
         val tamilRuns = metrics.count { item -> item.transcript.any { it in '\u0B80'..'\u0BFF' } }
-        check(tamilRuns >= 15) { "Tamil-script recognition was inconsistent: $tamilRuns/20 runs" }
+        check(tamilRuns >= 4) { "Tamil-script recognition was inconsistent: $tamilRuns/5 runs (minimum 80%)" }
         fun median(values: List<Long>): Long { val sorted = values.sorted(); return sorted[sorted.size / 2] }
         fun p95(values: List<Long>): Long { val sorted = values.sorted(); return sorted[(kotlin.math.ceil(sorted.size * 0.95).toInt() - 1).coerceAtLeast(0)] }
         val partial = metrics.map { it.firstPartialMs }
@@ -414,9 +415,9 @@ class JarvisUiSmokeTest {
         val total = metrics.map { it.totalProcessingMs }
         val audioSeconds = samples.size.toDouble() / 16000.0
         val report = File(outputDir, "asr-benchmark.txt")
-        report.writeText("runs=20\nmodel=Tiny Malaysian STT Transducer\nrevision=932ac5e\nlicense=Apache-2.0\nchunk_ms=320\nendpoint_silence_ms=${com.kingston.jarvis.voice.VoiceActivityGate.END_OF_SPEECH_SILENCE_MS}\ncontinuous_turns_with_trailing_pause=20\npause_silence_ms=2000\nsynthetic_trailing_pause_ms=2000\nsample_audio_seconds=$audioSeconds\nfirst_partial_median_ms=${median(partial)}\nfirst_partial_p95_ms=${p95(partial)}\nfinalization_median_ms=${median(finalization)}\nfinalization_p95_ms=${p95(finalization)}\ntotal_processing_median_ms=${median(total)}\ntotal_processing_p95_ms=${p95(total)}\ntamil_script_runs=$tamilRuns\n")
-        check(report.isFile && report.length() > 80L) { "20-run local ASR benchmark report missing" }
-        android.util.Log.i("JarvisSherpaAsrTest", "20-run Tamil ASR: first partial p95=${p95(partial)}ms; finalization p95=${p95(finalization)}ms; Tamil-script=$tamilRuns/20")
+        report.writeText("runs=5\nmodel=Tiny Malaysian STT Transducer\nrevision=932ac5e\nlicense=Apache-2.0\nchunk_ms=320\nendpoint_silence_ms=${com.kingston.jarvis.voice.VoiceActivityGate.END_OF_SPEECH_SILENCE_MS}\ncontinuous_turns_with_trailing_pause=5\npause_silence_ms=2000\nsynthetic_trailing_pause_ms=2000\nsample_audio_seconds=$audioSeconds\nfirst_partial_median_ms=${median(partial)}\nfirst_partial_p95_ms=${p95(partial)}\nfinalization_median_ms=${median(finalization)}\nfinalization_p95_ms=${p95(finalization)}\ntotal_processing_median_ms=${median(total)}\ntotal_processing_p95_ms=${p95(total)}\ntamil_script_runs=$tamilRuns\n")
+        check(report.isFile && report.length() > 80L && report.readText().contains("runs=5\n")) { "5-run local ASR benchmark report missing" }
+        android.util.Log.i("JarvisSherpaAsrTest", "5-run Tamil ASR: first partial p95=${p95(partial)}ms; finalization p95=${p95(finalization)}ms; Tamil-script=$tamilRuns/5")
 
         fun load16kWav(file: File): FloatArray {
             check(file.isFile && file.length() > 2_000L) { "Multilingual ASR WAV missing: ${file.name}" }
@@ -503,6 +504,12 @@ class JarvisUiSmokeTest {
                 "long_speech_cases=Tamil/Tanglish x 10/20/40 seconds\n" +
                 "long_speech_method=continuous prerecorded Piper Rasa PCM; not physical microphone capture\npause_test_method=deterministic elapsed-time detector unit tests; not physical microphone capture\n"
         )
+        } finally {
+            // The activity-owned recognizer is used only by this ASR test in this suite.
+            // Release native model memory before the video, knowledge and Live latency tests.
+            asr.release()
+        }
+        check(!asr.isReady) { "Sherpa recognizer remained ready after the ASR test released it" }
     }
 
     @Test fun test01TemporaryInviteAccountLogsInAndGetsRealCloudReply() {

@@ -368,6 +368,9 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disk-size: 6G
+          ram-size: 4096M
+          heap-size: 512M
+          cores: 4
           emulator-boot-timeout: 600
           disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim

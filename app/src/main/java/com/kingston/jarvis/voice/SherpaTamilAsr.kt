@@ -101,11 +101,17 @@ class SherpaTamilAsr(context: Context) {
         val engine = requireNotNull(recognizer) { "Tamil ASR is not ready" }
         val finalText = try {
             // InputFinished() permanently forbids further AcceptWaveform() calls on this
-            // OnlineStream in sherpa-onnx 2.0.3. Live sessions reuse the stream, so drive
-            // the configured 700 ms endpoint with 1 s of silence and reset at that endpoint.
-            stream.acceptWaveform(FloatArray(16_000), 16000)
-            decodeReady(stream)
-            check(engine.isEndpoint(stream)) { "Local Tamil ASR did not reach an endpoint after trailing silence" }
+            // OnlineStream in sherpa-onnx 2.0.3. Live sessions reuse the stream, so feed
+            // trailing silence in the same 20 ms frames as live audio, up to 2 s, and reset
+            // only after the recognizer confirms its configured endpoint.
+            val silenceFrame = FloatArray(320)
+            var trailingSilenceSamples = 0
+            while (!engine.isEndpoint(stream) && trailingSilenceSamples < 32_000) {
+                stream.acceptWaveform(silenceFrame, 16000)
+                decodeReady(stream)
+                trailingSilenceSamples += silenceFrame.size
+            }
+            check(engine.isEndpoint(stream)) { "Local Tamil ASR did not reach an endpoint after 2 s of trailing silence" }
             text(stream).trim()
         } finally {
             engine.reset(stream)
