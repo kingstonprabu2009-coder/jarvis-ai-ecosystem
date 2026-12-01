@@ -793,3 +793,7 @@ The current APK is a functional prototype, not the full commercial-grade assista
 - Workspace now exposes only the FILES card and file-management page. Removed visible Memory, Tasks and Video Editor entry cards and the Settings shortcut into Workspace Memory; existing stored data/features are not deleted. Other top-level tabs and unrelated screens remain.
 - Updated emulator coverage to assert the Workspace has no Memory/Tasks/Video Editor entries, open Files, and verify the orb remains a sphere across five legacy shape requests, transparent surface format, six voice states, frame samples and existing gestures. Frame report now records one shape and five legacy requests.
 - `git diff --check` passed. No local Gradle tests or emulator run were executed; the single CI run remains scheduled after all requested items. No phone launch or screen interaction.
+
+### C3 API 26–29 IME submission fallback — 1 Dec 2026
+- Follow-up to the `ACTION_IME_ENTER` compile fix: API 30+ uses `AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id`; API 26–29 now falls back only to a visible, enabled, clickable button with an explicit `Go`, `Enter`, `Submit`, or button-labelled `Search` label. It fails closed if no exact submit control exists. No arbitrary node tap or unverified success is introduced.
+- No C3 tests removed or weakened. `git diff --check` passed; CI remains reserved for the single final run.

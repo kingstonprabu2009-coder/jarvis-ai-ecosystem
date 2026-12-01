@@ -26,7 +26,26 @@ class JarvisAccessibilityService:AccessibilityService(){
  fun hasEditableSearchField():Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;return findEditable(root)!=null}
  fun focusedEditableText():String?{if(!isSafeWindow())return null;val root=rootInActiveWindow?:return null;val field=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?:return null;return if(field.isEditable&&!field.isPassword)field.text?.toString().orEmpty() else null}
  fun tapVisibleLabel(vararg labels:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;for(label in labels){val node=root.findAccessibilityNodeInfosByText(label).firstOrNull{it.isVisibleToUser&&it.isEnabled&&it.isClickable};if(node!=null)return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)&&isSafeWindow()};return false}
- fun submitFocusedSearch():Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val field=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?:return false;if(!field.isEditable||field.isPassword)return false;if(Build.VERSION.SDK_INT<Build.VERSION_CODES.R)return false;return field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)&&isSafeWindow()}
+ fun submitFocusedSearch():Boolean{
+  if(!isSafeWindow())return false
+  val root=rootInActiveWindow?:return false
+  val field=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?:return false
+  if(!field.isEditable||field.isPassword)return false
+  if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.R){
+   return field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)&&isSafeWindow()
+  }
+  // API 26–29 has no ACTION_IME_ENTER. Use only an explicitly labelled visible
+  // submit button; never tap an arbitrary node or pretend the query was submitted.
+  val fallback=findImeSubmitAction(root,field)?:return false
+  return fallback.performAction(AccessibilityNodeInfo.ACTION_CLICK)&&isSafeWindow()
+ }
+ private fun findImeSubmitAction(node:AccessibilityNodeInfo,field:AccessibilityNodeInfo):AccessibilityNodeInfo?{
+  val label=(node.text?.toString()?:node.contentDescription?.toString()).orEmpty().trim().lowercase()
+  val button=node.className?.toString()?.contains("button",true)==true
+  if(node!==field&&node.isVisibleToUser&&node.isEnabled&&node.isClickable&&!node.isPassword&&label in setOf("search","go","enter","submit")&&(button||label!="search"))return node
+  for(i in 0 until node.childCount){val child=node.getChild(i)?:continue;findImeSubmitAction(child,field)?.let{return it}}
+  return null
+ }
  fun tapFirstVideoResult(query:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val nodes=mutableListOf<AccessibilityNodeInfo>();collectClickableText(root,nodes);val candidate=nodes.firstOrNull{node->val label=(node.text?.toString()+" "+node.contentDescription?.toString()).trim();label.length>=6&&!label.equals(query,true)&&!label.contains("search",true)&&!label.contains("shorts",true)&&!label.contains("subscriptions",true)&&!label.contains("home",true)}?:return false;return candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)&&isSafeWindow()}
  fun isPlaybackScreen():Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val out=StringBuilder();collectText(root,out);val text=out.toString().lowercase();return listOf("pause","video player","seek bar","more videos","playback speed").any{text.contains(it)}}
  fun searchResultsVisible(query:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val out=StringBuilder();collectText(root,out);if(!out.toString().contains(query,true))return false;val clickable=mutableListOf<AccessibilityNodeInfo>();collectClickableText(root,clickable);return clickable.any{val label=(it.text?.toString()+" "+it.contentDescription?.toString()).trim();label.length>=8&&!label.contains("search",true)&&!label.contains("shorts",true)&&!label.contains("subscriptions",true)}}
