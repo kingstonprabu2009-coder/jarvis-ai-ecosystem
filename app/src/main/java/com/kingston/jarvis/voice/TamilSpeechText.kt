@@ -34,6 +34,13 @@ object TamilSpeechText {
             .replace(Regex("\\{[^}]*\\}"), " ")
             .replace(Regex("https?://\\S+|www\\.\\S+"), " ")
             .replace(Regex("[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]"), " ")
+        // Resolve complete reviewed alphanumeric tokens before number/acronym expansion.
+        // Otherwise a token such as sha256 is split into "sha" + "256" before its exact
+        // lexicon entry can match, leaking Latin text into the single Piper voice.
+        val reviewedWords = VoiceLexiconData.thunglishWords() + VoiceLexiconData.englishPronunciations() + VoiceLexiconData.appNames()
+        text = text.replace(Regex("[\\p{L}\\p{M}][\\p{L}\\p{M}0-9]*")) { token ->
+            reviewedWords[token.value.lowercase()] ?: token.value
+        }
         text = text.replace(Regex("₹\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)")) {
             val amount = it.groupValues[1].replace(",", "").split(".")
             val rupees = numberWords(amount[0].toLongOrNull() ?: 0L)

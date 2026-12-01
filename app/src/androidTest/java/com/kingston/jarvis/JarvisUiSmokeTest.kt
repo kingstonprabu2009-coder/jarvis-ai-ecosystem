@@ -144,7 +144,7 @@ class JarvisUiSmokeTest {
         check(compose.onAllNodesWithText("NOTIFICATIONS · ALLOWED").fetchSemanticsNodes().isNotEmpty()) { "Permission screen did not show the actual granted notification state" }
         compose.onNodeWithText("← SETTINGS").performClick()
         compose.onNodeWithText("OPEN WORKSPACE FILES").performScrollTo().performClick()
-        compose.onNodeWithText("WORKSPACE").assertIsDisplayed()
+        compose.onNodeWithTag("workspace-screen-title").assertIsDisplayed()
         compose.onNodeWithText("OPEN FILES").assertExists()
         compose.onNodeWithText("OPEN MEMORY").assertDoesNotExist()
         compose.onNodeWithText("OPEN TASKS").assertDoesNotExist()

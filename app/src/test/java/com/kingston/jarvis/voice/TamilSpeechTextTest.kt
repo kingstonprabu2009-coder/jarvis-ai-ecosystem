@@ -55,6 +55,13 @@ class TamilSpeechTextTest {
         assertEquals("JARVIS பேசு",TamilSpeechText.normalizeAsrTranscript("சேர்வீஸ் பேசு"))
     }
 
+    @Test fun reviewedAlphanumericEnglishTokensAreMappedBeforeNumberExpansion() {
+        val input = "ready reply request rupees see send settings sha256 sherpa speak"
+        val spoken = TamilSpeechText.forSpeech(input)
+        assertFalse("Reviewed alphanumeric token leaked Latin text: $spoken", spoken.any { it in 'A'..'Z' || it in 'a'..'z' })
+        assertTrue(spoken.contains(VoiceLexiconData.englishPronunciations().getValue("sha256")))
+    }
+
     @Test fun sharedJsonLexiconProvidesAtLeastOneHundredEnglishReadingsAndAppNames() {
         val lexicon = VoiceLexiconData.englishPronunciations() + VoiceLexiconData.appNames()
         assertTrue("Shared JSON must provide at least 100 reviewed English/app readings", lexicon.size >= 100)
