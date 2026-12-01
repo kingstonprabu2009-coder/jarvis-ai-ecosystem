@@ -19,6 +19,7 @@ object DeviceActionExecutor {
 
     /** Cancels delayed media actions when STOP is spoken or the Live session ends. */
     fun cancelPendingActions(){
+        VerifiedLiveCommandRunner.cancel()
         synchronized(pendingLock){pendingMediaCallbacks.forEach{mediaHandler.removeCallbacks(it)};pendingMediaCallbacks.clear()}
     }
 
@@ -122,6 +123,7 @@ object DeviceActionExecutor {
             DeviceCommandType.SEARCH_VIDEO->openSearch(context,"https://www.youtube.com/results?search_query=${Uri.encode(command.value)}","com.google.android.youtube","YouTube",command.value)
             DeviceCommandType.STOP->DeviceActionResult("Stopping the Live session.",stopSession=true)
             DeviceCommandType.CLARIFY->DeviceActionResult(command.value)
+            DeviceCommandType.UNDO->DeviceActionResult("Say undo while Live is active to reverse the last verified multi-step command.")
             DeviceCommandType.BLOCKED,DeviceCommandType.CONFIRM_REQUIRED->error("Handled above")
         }
     }

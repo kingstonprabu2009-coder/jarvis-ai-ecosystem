@@ -33,6 +33,8 @@ class DeviceCommandParserTest {
 
     @Test fun stopAndPermissionsAreExplicit() {
         assertEquals(DeviceCommandType.STOP, DeviceCommandParser.parse("STOP")?.single()?.type)
+        assertEquals(DeviceCommandType.UNDO, DeviceCommandParser.parse("undo")?.single()?.type)
+        assertEquals(DeviceCommandType.UNDO, DeviceCommandParser.parse("undo that")?.single()?.type)
         assertEquals("60", DeviceCommandParser.parse("brightness 60")?.single()?.value)
         assertEquals(DeviceCommandType.VOLUME_UP, DeviceCommandParser.parse("volume up")?.single()?.type)
         assertEquals(DeviceCommandType.PAUSE_MEDIA, DeviceCommandParser.parse("stop music")?.single()?.type)

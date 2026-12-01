@@ -4,7 +4,7 @@ package com.kingston.jarvis.control
 enum class DeviceCommandType {
     STOP, BACK, HOME, RECENTS, SCROLL_UP, SCROLL_DOWN, MOVE_LEFT, MOVE_RIGHT, MOVE_UP, MOVE_DOWN,
     TAP, READ_SCREEN, READ_DASHBOARD, VOLUME_UP, VOLUME_DOWN, MUTE, BRIGHTNESS, OPEN_APP,
-    OPEN_AND_PLAY, PLAY_LAST, PAUSE_MEDIA, SEARCH_WEB, SEARCH_MUSIC, SEARCH_VIDEO, BLOCKED, CONFIRM_REQUIRED, CLARIFY
+    OPEN_AND_PLAY, PLAY_LAST, PAUSE_MEDIA, SEARCH_WEB, SEARCH_MUSIC, SEARCH_VIDEO, BLOCKED, CONFIRM_REQUIRED, CLARIFY, UNDO
 }
 
 data class DeviceCommand(val type: DeviceCommandType, val value: String = "")
@@ -55,6 +55,7 @@ object DeviceCommandParser {
 
     private fun parseOne(input: String): DeviceCommand? {
         val s = input.lowercase().trim().trimEnd('.', '!', '?')
+        if (s in setOf("undo", "undo that", "undo it")) return DeviceCommand(DeviceCommandType.UNDO)
         if (s in setOf("stop", "cancel", "niruthu", "நிறுத்து")) return DeviceCommand(DeviceCommandType.STOP)
         if (s in setOf("back", "go back", "back po", "pinnaadi po", "திரும்பு")) return DeviceCommand(DeviceCommandType.BACK)
         if (s in setOf("home", "go home", "home ku po", "வீடு", "leave jarvis app", "close jarvis app", "close jarvis", "exit jarvis", "leave this app", "leave app", "exit app", "minimize app", "veliya po", "app vittu veliya po")) return DeviceCommand(DeviceCommandType.HOME)

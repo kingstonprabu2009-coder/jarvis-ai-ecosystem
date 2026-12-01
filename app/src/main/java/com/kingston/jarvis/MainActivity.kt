@@ -346,6 +346,7 @@ class MainActivity:ComponentActivity(){
     var localModelStatus by remember{mutableStateOf(localModel.status())}
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
+    val liveCommandScope=rememberCoroutineScope()
     val audioManager=remember{context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager}
     var audioInterrupted by remember{mutableStateOf(false)}
     var activeSpeechText by remember{mutableStateOf<String?>(null)}
@@ -519,6 +520,25 @@ class MainActivity:ComponentActivity(){
             liveTranscript=base+(transcript to "Thinking…")
             mode=2
             val localStarted=SystemClock.elapsedRealtime()
+            val chainedPlan=com.kingston.jarvis.control.ChainedVoiceCommandPlanner.plan(transcript)
+            val isUndo=com.kingston.jarvis.control.DeviceCommandParser.parse(transcript)?.singleOrNull()?.type==com.kingston.jarvis.control.DeviceCommandType.UNDO
+            if(chainedPlan!=null || isUndo){
+                liveCommandScope.launch {
+                    val action=if(isUndo)com.kingston.jarvis.control.VerifiedLiveCommandRunner.undo() else com.kingston.jarvis.control.VerifiedLiveCommandRunner.execute(context,chainedPlan!!)
+                    main.post {
+                        if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
+                            localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
+                            voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
+                            brainStepStatus="ON-DEVICE CONTROL: verified Live command · Accessibility checks · no screen text sent to cloud"
+                            liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"}+(transcript to action.message)).takeLast(100)
+                            saveLiveHistory(context,liveTranscript)
+                            modelLabel="VERIFIED LIVE ACTION · no Neurons used"
+                            mode=3
+                            speakLive(sessionId,action.message,replyEpoch)
+                        }
+                    }
+                }
+            }else{
             val deviceAction=DeviceActionExecutor.execute(context,transcript)
             if(deviceAction?.stopSession==true){
                 stopVoiceSession()
@@ -636,6 +656,7 @@ class MainActivity:ComponentActivity(){
                         }
                     }
                 }
+            }
             }
         }
     }
