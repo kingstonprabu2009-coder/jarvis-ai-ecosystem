@@ -23,10 +23,19 @@ data class SherpaAsrMetrics(
 )
 
 class SherpaTamilAsr(context: Context) {
+    companion object {
+        // One fair gate across activity instances prevents a timed-out old session from
+        // racing a new recognizer's load/use while its deferred native release is pending.
+        private val nativeGate = SherpaNativeCallGate()
+        private val nativeWatchdog: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { task ->
+            Thread(task, "jarvis-sherpa-native-watchdog").apply { isDaemon = true }
+        }
+    }
+
     private val appContext = context.applicationContext
     private val loader = Executors.newSingleThreadExecutor()
-    private val nativeWatchdog: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { task ->
-        Thread(task, "jarvis-sherpa-native-watchdog").apply { isDaemon = true }
+    private val nativeReleaseExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "jarvis-sherpa-native-release").apply { isDaemon = true }
     }
     @Volatile private var recognizer: OnlineRecognizer? = null
     @Volatile private var disposed = false
@@ -35,7 +44,7 @@ class SherpaTamilAsr(context: Context) {
 
     /** JNI calls cannot be safely interrupted from another thread; this watchdog bounds
      * detection and records the exact in-flight operation without corrupting the stream. */
-    private inline fun <T> nativeCall(operation: String, block: () -> T): T {
+    private fun <T> nativeCall(operation: String, block: () -> T): T = nativeGate.call {
         val startedAt = android.os.SystemClock.elapsedRealtime()
         android.util.Log.d("JarvisSherpaAsr", "native_call_begin op=$operation")
         val warning = nativeWatchdog.schedule({
@@ -45,7 +54,7 @@ class SherpaTamilAsr(context: Context) {
                 "native_call_watchdog op=$operation elapsed_ms=$elapsed; JNI call is still blocked and cannot be safely cancelled"
             )
         }, 2_000L, TimeUnit.MILLISECONDS)
-        return try {
+        try {
             block()
         } finally {
             warning.cancel(false)
@@ -149,7 +158,7 @@ class SherpaTamilAsr(context: Context) {
      * If endpoint/decode does not complete within the 3 s watchdog, retain the best
      * partial transcript already displayed in Live and reset the reusable stream.
      */
-    fun finishAndReset(stream: OnlineStream, partialTranscript: String = ""): String {
+    fun finishAndReset(stream: OnlineStream, partialTranscript: String = ""): String = nativeGate.call {
         val engine = requireNotNull(recognizer) { "Tamil ASR is not ready" }
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val partialFallback = partialTranscript.trim().ifBlank {
@@ -192,15 +201,15 @@ class SherpaTamilAsr(context: Context) {
             android.util.Log.i("JarvisSherpaAsr", "Live endpoint reached; finalization_ms=$elapsedMs")
         }
         require(finalText.isNotBlank()) { "Local Tamil ASR produced no final or partial transcript" }
-        return finalText
+        finalText
     }
 
     /** CI proof that multiple utterances can reuse one OnlineStream with decoder-only resets. */
-    fun transcribeSegmentsOnPersistentStream(segments: List<FloatArray>, sampleRate: Int = 16000): List<String> {
+    fun transcribeSegmentsOnPersistentStream(segments: List<FloatArray>, sampleRate: Int = 16000): List<String> = nativeGate.call {
         require(segments.isNotEmpty() && segments.all { it.isNotEmpty() }) { "No PCM utterance segments supplied" }
         val stream = newStream()
         try {
-            return segments.map { samples ->
+            segments.map { samples ->
                 var offset = 0
                 while (offset < samples.size) {
                     val end = minOf(offset + 320, samples.size)
@@ -216,7 +225,7 @@ class SherpaTamilAsr(context: Context) {
     }
 
     /** CI benchmark: feed a WAV's PCM samples in 20 ms chunks and measure first partial/finalization. */
-    fun transcribeSamples(samples: FloatArray, sampleRate: Int = 16000): SherpaAsrMetrics {
+    fun transcribeSamples(samples: FloatArray, sampleRate: Int = 16000): SherpaAsrMetrics = nativeGate.call {
         require(samples.isNotEmpty()) { "No PCM samples supplied" }
         val stream = newStream()
         val started = System.nanoTime()
@@ -256,19 +265,36 @@ class SherpaTamilAsr(context: Context) {
             val finalText = (completedSegments + finalSegment).filter { it.isNotBlank() }.joinToString(" ")
             val finalizationMs = (System.nanoTime() - finalStart) / 1_000_000L
             val totalMs = (System.nanoTime() - started) / 1_000_000L
-            return SherpaAsrMetrics(finalText, firstPartial, finalizationMs, totalMs, endpointSegments)
+            SherpaAsrMetrics(finalText, firstPartial, finalizationMs, totalMs, endpointSegments)
         } finally {
             nativeCall("samples.stream.release") { stream.release() }
         }
     }
 
     fun release() {
+        if (disposed) return
         disposed = true
         isReady = false
         loader.shutdownNow()
         val current = recognizer
-        recognizer = null
-        try { if (current != null) nativeCall("recognizer.release") { current.release() } } catch (_: Exception) {}
-        nativeWatchdog.shutdown()
+        if (current == null) {
+            nativeReleaseExecutor.shutdown()
+            return
+        }
+        // Activity disposal can happen after a JUnit timeout while JNI decode is still in flight.
+        // Never release ONNX Runtime state on the UI thread or concurrently with that native call.
+        // The shared gate makes this task wait until the active operation has returned.
+        nativeReleaseExecutor.execute {
+            try {
+                nativeGate.call {
+                    if (recognizer === current) recognizer = null
+                    nativeCall("recognizer.release") { current.release() }
+                }
+            } catch (error: Throwable) {
+                android.util.Log.e("JarvisSherpaAsr", "Deferred native recognizer release failed", error)
+            } finally {
+                nativeReleaseExecutor.shutdown()
+            }
+        }
     }
 }

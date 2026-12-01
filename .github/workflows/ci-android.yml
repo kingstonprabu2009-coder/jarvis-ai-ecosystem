@@ -404,7 +404,7 @@ jobs:
             echo "Previous Worker version restored and health check passed."
             exit 0
           fi
-          if ! grep -Eq 'Error in test(test01TemporaryInviteAccountLogsInAndGetsRealCloudReply|test08KnowledgeLibrarySearchSaveAndCitedAnswer|test09LiveStreamingPipelineReportsRealStageTimings)' "$LOG"; then
+          if ! grep -Eq 'Error in test(test01LocalMockInviteAccountLogsInAndGetsLocalMockReply|test01TemporaryInviteAccountLogsInAndGetsRealCloudReply|test08KnowledgeLibrarySearchSaveAndCitedAnswer|test09LiveStreamingPipelineReportsRealStageTimings)' "$LOG"; then
             echo "Emulator failure was outside login/chat/LIVE checks; deployed Worker retained."
             exit 0
           fi

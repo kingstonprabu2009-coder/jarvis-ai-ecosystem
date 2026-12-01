@@ -27,3 +27,14 @@ object SherpaDecodePolicy {
     fun selectTranscript(decoded: String, partial: String): String =
         decoded.trim().ifBlank { partial.trim() }
 }
+
+/** Serializes native sherpa/ONNX operations with teardown so a recognizer is never
+ * destroyed while decode/accept/reset is still using its native mutexes. */
+internal class SherpaNativeCallGate {
+    private val lock = java.util.concurrent.locks.ReentrantLock(true)
+
+    fun <T> call(block: () -> T): T {
+        lock.lock()
+        return try { block() } finally { lock.unlock() }
+    }
+}

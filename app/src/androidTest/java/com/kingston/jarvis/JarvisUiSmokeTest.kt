@@ -109,6 +109,75 @@ class JarvisUiSmokeTest {
         check(compose.activity.debugSherpaAsr?.isReady == true) { "App's local sherpa-onnx Tamil ASR did not become ready" }
     }
 
+    @Test fun test01LocalMockInviteAccountLogsInAndGetsLocalMockReply() {
+        val email = "ci-${System.currentTimeMillis()}@example.invalid"
+        val password = "JarvisLocalMock-${System.currentTimeMillis()}!"
+        val invite = "local-mock-one-use-invite"
+        val endpoint = LocalMockCloudServer.start()
+        check(endpoint.startsWith("http://127.0.0.1:")) { "CI backend must be the in-process loopback mock" }
+        compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
+            .edit().remove("token").remove("email").putString("endpoint", endpoint).apply()
+        compose.activityRule.scenario.recreate()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Email").performTextInput(email)
+        compose.onNodeWithText("Password · 10+ characters").performTextInput(password)
+        compose.onNodeWithText("Name · invite registration").performTextInput("JARVIS CI Temporary")
+        compose.onNodeWithText("Invite code · registration only").performTextInput(invite)
+        compose.onNodeWithText("JOIN WITH INVITE").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        saveChatScreenshot("login-local-mock-pending.png")
+        val registrationErrors = listOf(
+            "Registration failed:",
+            "That invite code is invalid or expired.",
+            "That email is already registered.",
+            "No connection. Check your internet and try again."
+        )
+        compose.waitUntil(90_000) {
+            compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty() ||
+                registrationErrors.any { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        }
+        saveChatScreenshot("login-local-mock-result.png")
+        val registrationSucceeded = compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty()
+        if (!registrationSucceeded) {
+            val visibleError = registrationErrors.firstOrNull { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() } ?: "no registration result was rendered"
+            error("Local mock account registration failed: $visibleError; credential values are suppressed")
+        }
+        compose.onNodeWithText("CHAT").performClick()
+        val prompt = "Please confirm in one short sentence that you received this local mock test message."
+        compose.onNodeWithText("Message JARVIS…").performTextInput(prompt)
+        compose.onNodeWithText("SEND").performClick()
+        compose.waitUntil(5_000) {
+            val node=compose.onNodeWithTag("chat-draft-input").fetchSemanticsNode()
+            node.config[SemanticsProperties.EditableText].text.isEmpty()
+        }
+        compose.onNodeWithText(prompt).assertIsDisplayed()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Thinking…").fetchSemanticsNodes().isNotEmpty() || compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().any { node -> node.config[SemanticsProperties.Text].any { it.text.isNotBlank() } } }
+        saveChatScreenshot("chat-message-bubble.png")
+        fun assistantReplyTexts():List<String> = compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().mapNotNull { node ->
+            node.config[SemanticsProperties.Text].joinToString(" ") { annotated -> annotated.text }.trim()
+        }
+        compose.waitUntil(125_000) {
+            assistantReplyTexts().any { it.isNotBlank() && it!="Thinking…" } &&
+                compose.onAllNodesWithText("Thinking…").fetchSemanticsNodes().isEmpty()
+        }
+        val errors = compose.onAllNodesWithText("Cloud error:", substring = true).fetchSemanticsNodes()
+        check(errors.isEmpty()) { "Local mock request failed; inspect emulator-instrumentation.log (credentials redacted)" }
+        val actualMockReply = assistantReplyTexts().firstOrNull { it.isNotBlank() && it!="Thinking…" }
+            ?: error("Local mock reply was not rendered in the JARVIS assistant bubble")
+        File(requireNotNull(compose.activity.getExternalFilesDir("ci-proof")), "chat-local-mock-reply.txt")
+            .writeText(actualMockReply + "\n")
+        saveChatScreenshot("chat-local-mock-ai-reply.png")
+        val historyPrefs=compose.activity.getSharedPreferences("jarvis_chat_history_v1",android.content.Context.MODE_PRIVATE)
+        val persistedHistory=historyPrefs.getString("messages","").orEmpty()
+        check(persistedHistory.contains(prompt)&&persistedHistory.contains(actualMockReply)){"Chat history did not persist the user prompt and actual assistant response"}
+        compose.activityRule.scenario.recreate()
+        compose.waitForIdle()
+        compose.onNodeWithText("CHAT").performClick()
+        compose.onNodeWithText(prompt).assertIsDisplayed()
+        compose.waitUntil(5_000){compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().any{node->node.config[SemanticsProperties.Text].any{it.text==actualMockReply}}}
+    }
+
+
     @Test fun test02LiveIsLandingAndSettingsShowsBuildMetadata() {
         compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         compose.onNodeWithText("CHAT").assertIsDisplayed()
@@ -359,7 +428,7 @@ class JarvisUiSmokeTest {
         return voice
     }
 
-    @Test fun test05aEnglishAndTanglishSamplesGenerateWithSingleVoice() {
+    @Test fun test05aEnglishTanglishLexiconAndLongReplyUseOneWarmVoice() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
         outputDir.mkdirs()
@@ -393,15 +462,11 @@ class JarvisUiSmokeTest {
             rows.append("mixed,${index + 1},${phrase.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
         }
         File(outputDir, "voice-samples-report.csv").appendText(rows.toString())
-        android.util.Log.i("JarvisPiperTtsTest", "Generated all 10 English and 10 Tanglish WAV samples with one Piper Rasa voice")
+        generateReviewedLexiconAndLongReply(outputDir, voice, multilingual)
+        android.util.Log.i("JarvisPiperTtsTest", "Generated all 10 English and 10 Tanglish WAV samples, 100-word/25-app lexicon groups and long reply with one warmed Piper Rasa engine")
     }
 
-    @Test fun test05bReviewedLexiconAndLongReplyGenerateAudio() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
-        outputDir.mkdirs()
-        val voice = readyPiperVoice()
-        val multilingual = MultilingualSpeechTts(voice)
+    private fun generateReviewedLexiconAndLongReply(outputDir: File, voice: PiperRasaTamilTts, multilingual: MultilingualSpeechTts) {
         val englishLexicon = com.kingston.jarvis.voice.VoiceLexiconData.englishPronunciations().entries.sortedBy { it.key }.take(100)
         val appLexicon = com.kingston.jarvis.voice.VoiceLexiconData.appNames().entries.sortedBy { it.key }
         check(englishLexicon.size == 100) { "Expected 100 reviewed English lexicon words, got ${englishLexicon.size}" }
@@ -437,216 +502,235 @@ class JarvisUiSmokeTest {
         android.util.Log.i("JarvisPiperTtsTest", "Generated 10 Tamil, 10 English, 10 Tanglish, 100-word lexicon and app-name WAV groups with one Piper Rasa voice plus a long-reply WAV")
     }
 
-    @Test fun test06SherpaTamilStreamingAsrTranscribesAndBenchmarks5Runs() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
-        outputDir.mkdirs()
+    private fun asrProofDir(): File {
+        val dir = requireNotNull(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir("ci-proof"))
+        dir.mkdirs()
+        return dir
+    }
+
+    private fun readyTestAsr(): com.kingston.jarvis.voice.SherpaTamilAsr {
+        awaitAppTamilAsr()
+        return requireNotNull(compose.activity.debugSherpaAsr).also {
+            check(it.isReady) { "App sherpa ASR is not ready" }
+        }
+    }
+
+    private fun load16kWav(file: File): FloatArray {
+        check(file.isFile && file.length() > 2_000L) { "Multilingual ASR WAV missing: ${file.name}" }
+        val wav = file.readBytes()
+        check(wav.size > 44) { "Multilingual ASR WAV is truncated: ${file.name}" }
+        val h = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN)
+        val sourceRate = h.getInt(24)
+        check(sourceRate > 0) { "Invalid WAV sample rate: ${file.name}" }
+        val count = h.getInt(40).coerceAtMost(wav.size - 44) / 2
+        val pcm16 = ByteBuffer.wrap(wav, 44, count * 2).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val source = FloatArray(pcm16.remaining()) { pcm16.get().toInt() / 32768f }
+        val targetCount = (source.size * 16000.0 / sourceRate).toInt().coerceAtLeast(1)
+        return FloatArray(targetCount) { i ->
+            val position = i * sourceRate / 16000.0
+            val left = position.toInt().coerceIn(0, source.lastIndex)
+            val right = (left + 1).coerceAtMost(source.lastIndex)
+            val fraction = (position - left).toFloat()
+            source[left] * (1f - fraction) + source[right] * fraction
+        }
+    }
+
+    private fun repeatedPcm(source: FloatArray, seconds: Int): FloatArray {
+        val target = seconds * 16_000
+        return FloatArray(target) { index -> source[index % source.size] }
+    }
+
+    private fun wordCount(text: String) = text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+
+    private fun appendLongSpeechRow(row: String) {
+        val report = File(asrProofDir(), "live-long-speech-report.csv")
+        if (!report.exists()) report.writeText("language,duration_seconds,legacy_segment_count,words_before_segmented,words_after_single_stream,word_delta,transcript_chars,automatic_endpoint_segments\n")
+        report.appendText(row + "\n")
+    }
+
+    @Test fun test06ABenchmarkFiveTamilStreamingRuns() {
+        val outputDir = asrProofDir()
         val sample = File(outputDir, "piper-rasa-male-sample.wav")
         if (!sample.isFile || sample.length() < 10_000L) {
-            val tts = PiperRasaTamilTts(context)
+            val tts = PiperRasaTamilTts(InstrumentationRegistry.getInstrumentation().targetContext)
             try { tts.synthesizeWavBlocking("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை.", sample) }
             finally { tts.release() }
         }
-        val bytes = sample.readBytes()
-        check(bytes.size > 44) { "Piper sample WAV is truncated" }
-        val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val sampleRate = header.getInt(24)
-        val dataSize = header.getInt(40).coerceAtMost(bytes.size - 44)
-        check(sampleRate == 22050) { "Unexpected Piper WAV sample rate: $sampleRate" }
-        val pcm = ByteBuffer.wrap(bytes, 44, dataSize).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-        val sourceSamples = FloatArray(pcm.remaining()) { pcm.get().toInt() / 32768f }
-        val targetCount = (sourceSamples.size * 16000.0 / sampleRate).toInt()
-        val samples = FloatArray(targetCount) { index ->
-            val position = index * sampleRate / 16000.0
-            val left = position.toInt().coerceIn(0, sourceSamples.lastIndex)
-            val right = (left + 1).coerceAtMost(sourceSamples.lastIndex)
-            val fraction = (position - left).toFloat()
-            sourceSamples[left] * (1f - fraction) + sourceSamples[right] * fraction
-        }
-        awaitAppTamilAsr()
-        val asr = requireNotNull(compose.activity.debugSherpaAsr) { "App sherpa ASR instance unavailable" }
+        check(sample.isFile && sample.length() > 44L) { "Piper sample WAV is truncated" }
+        val sampleHeader = ByteBuffer.wrap(sample.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        check(sampleHeader.getInt(24) == 22050) { "Unexpected Piper WAV sample rate: ${sampleHeader.getInt(24)}" }
+        File(outputDir, "live-long-speech-report.csv").delete()
+        val samples = load16kWav(sample)
+        val asr = readyTestAsr()
+        val phaseStarted = android.os.SystemClock.elapsedRealtime()
+        android.util.Log.i("JarvisSherpaAsrTest", "phase_begin=baseline_five_runs")
         try {
-        check(asr.isReady) { "App sherpa ASR is not ready" }
-        val samplesWithPause = samples + FloatArray(16000 * 2)
-        val metrics = (1..5).map { asr.transcribeSamples(samplesWithPause, 16000) }
-        check(metrics.all { it.transcript.isNotBlank() && it.firstPartialMs > 0L }) { "Streaming ASR did not produce partial/final text in all 5 runs" }
-        val tamilRuns = metrics.count { item -> item.transcript.any { it in '\u0B80'..'\u0BFF' } }
-        check(tamilRuns >= 4) { "Tamil-script recognition was inconsistent: $tamilRuns/5 runs (minimum 80%)" }
-        fun median(values: List<Long>): Long { val sorted = values.sorted(); return sorted[sorted.size / 2] }
-        fun p95(values: List<Long>): Long { val sorted = values.sorted(); return sorted[(kotlin.math.ceil(sorted.size * 0.95).toInt() - 1).coerceAtLeast(0)] }
-        val partial = metrics.map { it.firstPartialMs }
-        val finalization = metrics.map { it.finalizationMs }
-        val total = metrics.map { it.totalProcessingMs }
-        val audioSeconds = samples.size.toDouble() / 16000.0
-        val report = File(outputDir, "asr-benchmark.txt")
-        report.writeText("runs=5\nmodel=Tiny Malaysian STT Transducer\nrevision=932ac5e\nlicense=Apache-2.0\nchunk_ms=320\nendpoint_silence_ms=${com.kingston.jarvis.voice.VoiceActivityGate.END_OF_SPEECH_SILENCE_MS}\ncontinuous_turns_with_trailing_pause=5\npause_silence_ms=2000\nsynthetic_trailing_pause_ms=2000\nsample_audio_seconds=$audioSeconds\nfirst_partial_median_ms=${median(partial)}\nfirst_partial_p95_ms=${p95(partial)}\nfinalization_median_ms=${median(finalization)}\nfinalization_p95_ms=${p95(finalization)}\ntotal_processing_median_ms=${median(total)}\ntotal_processing_p95_ms=${p95(total)}\ntamil_script_runs=$tamilRuns\n")
-        check(report.isFile && report.length() > 80L && report.readText().contains("runs=5\n")) { "5-run local ASR benchmark report missing" }
-        android.util.Log.i("JarvisSherpaAsrTest", "5-run Tamil ASR: first partial p95=${p95(partial)}ms; finalization p95=${p95(finalization)}ms; Tamil-script=$tamilRuns/5")
-
-        fun load16kWav(file: File): FloatArray {
-            check(file.isFile && file.length() > 2_000L) { "Multilingual ASR WAV missing: ${file.name}" }
-            val wav = file.readBytes()
-            check(wav.size > 44) { "Multilingual ASR WAV is truncated: ${file.name}" }
-            val h = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN)
-            val sourceRate = h.getInt(24)
-            val count = h.getInt(40).coerceAtMost(wav.size - 44) / 2
-            val pcm16 = ByteBuffer.wrap(wav, 44, count * 2).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-            val source = FloatArray(pcm16.remaining()) { pcm16.get().toInt() / 32768f }
-            val targetCount = (source.size * 16000.0 / sourceRate).toInt().coerceAtLeast(1)
-            return FloatArray(targetCount) { i ->
-                val position = i * sourceRate / 16000.0
-                val left = position.toInt().coerceIn(0, source.lastIndex)
-                val right = (left + 1).coerceAtMost(source.lastIndex)
-                val fraction = (position - left).toFloat()
-                source[left] * (1f - fraction) + source[right] * fraction
+            val samplesWithPause = samples + FloatArray(16000 * 2)
+            val metrics = (1..5).map { run ->
+                android.util.Log.i("JarvisSherpaAsrTest", "phase=baseline run=$run/5")
+                asr.transcribeSamples(samplesWithPause, 16000)
             }
+            check(metrics.all { it.transcript.isNotBlank() && it.firstPartialMs > 0L }) { "Streaming ASR did not produce partial/final text in all 5 runs" }
+            val tamilRuns = metrics.count { item -> item.transcript.any { it in '\u0B80'..'\u0BFF' } }
+            check(tamilRuns >= 4) { "Tamil-script recognition was inconsistent: $tamilRuns/5 runs (minimum 80%)" }
+            fun median(values: List<Long>): Long { val sorted = values.sorted(); return sorted[sorted.size / 2] }
+            fun p95(values: List<Long>): Long { val sorted = values.sorted(); return sorted[(kotlin.math.ceil(sorted.size * 0.95).toInt() - 1).coerceAtLeast(0)] }
+            val partial = metrics.map { it.firstPartialMs }
+            val finalization = metrics.map { it.finalizationMs }
+            val total = metrics.map { it.totalProcessingMs }
+            val audioSeconds = samples.size.toDouble() / 16000.0
+            val report = File(outputDir, "asr-benchmark.txt")
+            report.writeText("runs=5\nmodel=Tiny Malaysian STT Transducer\nrevision=932ac5e\nlicense=Apache-2.0\nchunk_ms=320\nendpoint_silence_ms=${com.kingston.jarvis.voice.VoiceActivityGate.END_OF_SPEECH_SILENCE_MS}\ncontinuous_turns_with_trailing_pause=5\npause_silence_ms=2000\nsynthetic_trailing_pause_ms=2000\nsample_audio_seconds=$audioSeconds\nfirst_partial_median_ms=${median(partial)}\nfirst_partial_p95_ms=${p95(partial)}\nfinalization_median_ms=${median(finalization)}\nfinalization_p95_ms=${p95(finalization)}\ntotal_processing_median_ms=${median(total)}\ntotal_processing_p95_ms=${p95(total)}\ntamil_script_runs=$tamilRuns\n")
+            check(report.isFile && report.length() > 80L && report.readText().contains("runs=5\n")) { "5-run local ASR benchmark report missing" }
+            android.util.Log.i("JarvisSherpaAsrTest", "5-run Tamil ASR: first partial p95=${p95(partial)}ms; finalization p95=${p95(finalization)}ms; Tamil-script=$tamilRuns/5")
+        } finally {
+            android.util.Log.i("JarvisSherpaAsrTest", "phase_end=baseline_five_runs elapsed_ms=${android.os.SystemClock.elapsedRealtime() - phaseStarted}")
+            asr.release()
+            check(!asr.isReady) { "Sherpa recognizer remained ready after baseline test release" }
         }
-        // Piper receives reviewed Tamil-script phonetic text; the multilingual recognizer may return
-        // either the original Latin anchor or the Tamil-script pronunciation of that same word.
-        val englishAnchors = listOf("hello" to "ஹலோ", "morning" to "மார்னிங்", "name" to "நேம்", "help" to "ஹெல்ப்", "phone" to "ஃபோன்", "network" to "நெட்வொர்க்", "message" to "மெசேஜ்", "video" to "வீடியோ", "request" to "ரிக்வெஸ்ட்", "thank" to "தேங்க்")
-        val mixedAnchors = listOf("good" to "குட்", "today" to "டுடே", "help" to "ஹெல்ப்", "weather" to "வெதர்", "jarvis" to "ஜார்விஸ்", "please" to "ப்ளீஸ்", "meet" to "மீட்", "phone" to "ஃபோன்", "good" to "குட்", "tomorrow" to "டுமாரோ")
-        val multilingualRows = mutableListOf<String>()
-        var englishAnchorHits = 0
-        var mixedAnchorHits = 0
-        for (i in 1..10) {
-            val englishFile = File(outputDir, "voice-english-${i.toString().padStart(2, '0')}.wav")
-            val englishPcm = load16kWav(englishFile)
-            val englishResult = asr.transcribeSamples(englishPcm + FloatArray(16000 * 2), 16000).transcript
-            val (englishLatin,englishTamil)=englishAnchors[i - 1]
-            val englishHit = englishResult.isNotBlank() && (englishResult.lowercase().contains(englishLatin) || englishResult.contains(englishTamil))
-            if (englishHit) englishAnchorHits++
-            multilingualRows += "english,$i,$englishLatin/$englishTamil,$englishHit,${englishResult.replace(',', ' ')}"
+    }
 
-            val mixedFile = File(outputDir, "voice-mixed-${i.toString().padStart(2, '0')}.wav")
-            val mixedPcm = load16kWav(mixedFile)
-            val mixedResult = asr.transcribeSamples(mixedPcm + FloatArray(16000 * 2), 16000).transcript
-            val (mixedLatin,mixedTamil)=mixedAnchors[i - 1]
-            val mixedHit = mixedResult.isNotBlank() && (mixedResult.lowercase().contains(mixedLatin) || mixedResult.contains(mixedTamil))
-            if (mixedHit) mixedAnchorHits++
-            multilingualRows += "mixed,$i,$mixedLatin/$mixedTamil,$mixedHit,${mixedResult.replace(',', ' ')}"
-        }
-        File(outputDir, "asr-multilingual-report.csv").writeText("category,index,anchor,anchor_hit,transcript\n" + multilingualRows.joinToString("\n") + "\n")
-        android.util.Log.i("JarvisSherpaAsrTest", "Multilingual ASR anchors: English=$englishAnchorHits/10; mixed=$mixedAnchorHits/10; blank results are counted as misses")
-        check(englishAnchorHits >= 7) { "English recognition anchor coverage was $englishAnchorHits/10; expected at least 7/10" }
-        check(mixedAnchorHits >= 5) { "Tanglish/English code-switch anchor coverage was $mixedAnchorHits/10; expected at least 5/10" }
+    @Test fun test06BMultilingualEnglishAndTanglishRecognitionCorpus() {
+        val outputDir = asrProofDir()
+        val asr = readyTestAsr()
+        val started = android.os.SystemClock.elapsedRealtime()
+        android.util.Log.i("JarvisSherpaAsrTest", "phase_begin=multilingual_twenty_samples")
+        try {
+            val englishAnchors = listOf("hello" to "ஹலோ", "morning" to "மார்னிங்", "name" to "நேம்", "help" to "ஹெல்ப்", "phone" to "ஃபோன்", "network" to "நெட்வொர்க்", "message" to "மெசேஜ்", "video" to "வீடியோ", "request" to "ரிக்வெஸ்ட்", "thank" to "தேங்க்")
+            val mixedAnchors = listOf("good" to "குட்", "today" to "டுடே", "help" to "ஹெல்ப்", "weather" to "வெதர்", "jarvis" to "ஜார்விஸ்", "please" to "ப்ளீஸ்", "meet" to "மீட்", "phone" to "ஃபோன்", "good" to "குட்", "tomorrow" to "டுமாரோ")
+            val rows = mutableListOf<String>()
+            var englishAnchorHits = 0
+            var mixedAnchorHits = 0
+            for (i in 1..10) {
+                android.util.Log.i("JarvisSherpaAsrTest", "phase=multilingual sample=$i/10 language=english")
+                val englishPcm = load16kWav(File(outputDir, "voice-english-${i.toString().padStart(2, '0')}.wav"))
+                val englishResult = asr.transcribeSamples(englishPcm + FloatArray(16000 * 2), 16000).transcript
+                val (englishLatin, englishTamil) = englishAnchors[i - 1]
+                val englishHit = englishResult.isNotBlank() && (englishResult.lowercase().contains(englishLatin) || englishResult.contains(englishTamil))
+                if (englishHit) englishAnchorHits++
+                rows += "english,$i,$englishLatin/$englishTamil,$englishHit,${englishResult.replace(',', ' ')}"
 
-        // Prove that the same OnlineStream can be decoder-reset and reused for consecutive utterances.
-        val persistentParts = asr.transcribeSegmentsOnPersistentStream(
-            listOf(load16kWav(File(outputDir, "voice-tamil-01.wav")), load16kWav(File(outputDir, "voice-mixed-01.wav")))
-        )
-        check(persistentParts.size == 2 && persistentParts.all { it.isNotBlank() }) {
-            "Persistent sherpa stream did not produce both utterances after decoder resets"
+                android.util.Log.i("JarvisSherpaAsrTest", "phase=multilingual sample=$i/10 language=tanglish")
+                val mixedPcm = load16kWav(File(outputDir, "voice-mixed-${i.toString().padStart(2, '0')}.wav"))
+                val mixedResult = asr.transcribeSamples(mixedPcm + FloatArray(16000 * 2), 16000).transcript
+                val (mixedLatin, mixedTamil) = mixedAnchors[i - 1]
+                val mixedHit = mixedResult.isNotBlank() && (mixedResult.lowercase().contains(mixedLatin) || mixedResult.contains(mixedTamil))
+                if (mixedHit) mixedAnchorHits++
+                rows += "mixed,$i,$mixedLatin/$mixedTamil,$mixedHit,${mixedResult.replace(',', ' ')}"
+            }
+            File(outputDir, "asr-multilingual-report.csv").writeText("category,index,anchor,anchor_hit,transcript\n" + rows.joinToString("\n") + "\n")
+            android.util.Log.i("JarvisSherpaAsrTest", "Multilingual ASR anchors: English=$englishAnchorHits/10; mixed=$mixedAnchorHits/10; blank results are counted as misses")
+            check(englishAnchorHits >= 7) { "English recognition anchor coverage was $englishAnchorHits/10; expected at least 7/10" }
+            check(mixedAnchorHits >= 5) { "Tanglish/English code-switch anchor coverage was $mixedAnchorHits/10; expected at least 5/10" }
+        } finally {
+            android.util.Log.i("JarvisSherpaAsrTest", "phase_end=multilingual_twenty_samples elapsed_ms=${android.os.SystemClock.elapsedRealtime() - started}")
+            asr.release()
         }
+    }
 
-        fun repeatToDuration(source: FloatArray, seconds: Int): FloatArray {
-            val target = seconds * 16_000
-            return FloatArray(target) { index -> source[index % source.size] }
-        }
-        fun wordCount(text: String) = text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
-        val longRows = mutableListOf("language,duration_seconds,legacy_segment_count,words_before_segmented,words_after_single_stream,word_delta,transcript_chars,automatic_endpoint_segments")
-        listOf("tamil" to "voice-tamil-01.wav", "tanglish" to "voice-mixed-01.wav").forEach { (language, fileName) ->
+    @Test fun test06CPersistentStreamReusesDecoderAcrossTwoUtterances() {
+        val outputDir = asrProofDir()
+        val asr = readyTestAsr()
+        try {
+            val started = android.os.SystemClock.elapsedRealtime()
+            android.util.Log.i("JarvisSherpaAsrTest", "phase_begin=persistent_stream_two_utterances")
+            val persistentParts = asr.transcribeSegmentsOnPersistentStream(
+                listOf(load16kWav(File(outputDir, "voice-tamil-01.wav")), load16kWav(File(outputDir, "voice-mixed-01.wav")))
+            )
+            check(persistentParts.size == 2 && persistentParts.all { it.isNotBlank() }) {
+                "Persistent sherpa stream did not produce both utterances after decoder resets"
+            }
+            File(outputDir, "persistent-stream-report.txt").writeText("persistent_stream_segments=${persistentParts.size}\npersistent_stream_nonempty_transcripts=${persistentParts.count { it.isNotBlank() }}/2\n")
+            File(outputDir, "live-pause-report.txt").writeText(
+                "configured_pause_scenarios_ms=500,1000,1500,2000\nincomplete_phrase_minimum_ms=2500\nsimple_command_pause_ms=500\n" +
+                    "persistent_stream_segments=2\npersistent_stream_nonempty_transcripts=${persistentParts.count { it.isNotBlank() }}/2\n" +
+                    "long_speech_cases=Tamil/Tanglish x 10/20/42 seconds; 42s includes margin beyond two 20s minimum-duration endpoint windows\n" +
+                    "long_speech_method=continuous prerecorded Piper Rasa PCM; not physical microphone capture\npause_test_method=deterministic elapsed-time detector unit tests; not physical microphone capture\n"
+            )
+            android.util.Log.i("JarvisSherpaAsrTest", "phase_end=persistent_stream_two_utterances elapsed_ms=${android.os.SystemClock.elapsedRealtime() - started}")
+        } finally { asr.release() }
+    }
+
+    private fun runShortSpeechComparison(language: String, fileName: String) {
+        val outputDir = asrProofDir()
+        val asr = readyTestAsr()
+        try {
             val source = load16kWav(File(outputDir, fileName))
-            for (seconds in listOf(10, 20, 42)) {
-                val continuous = repeatToDuration(source, seconds)
+            for (seconds in listOf(10, 20)) {
+                val started = android.os.SystemClock.elapsedRealtime()
+                android.util.Log.i("JarvisSherpaAsrTest", "phase_begin=short_comparison language=$language seconds=$seconds")
+                val continuous = repeatedPcm(source, seconds)
                 val segmentSize = 160_000
                 val segmentCount = (continuous.size + segmentSize - 1) / segmentSize
                 val legacyTexts = (0 until segmentCount).map { index ->
-                    val start = index * segmentSize
-                    asr.transcribeSamples(continuous.copyOfRange(start, minOf(start + segmentSize, continuous.size)), 16000).transcript
+                    val begin = index * segmentSize
+                    asr.transcribeSamples(continuous.copyOfRange(begin, minOf(begin + segmentSize, continuous.size)), 16000).transcript
                 }
-                val persistentMetrics = asr.transcribeSamples(continuous, 16000)
-                val persistentText = persistentMetrics.transcript
+                val metrics = asr.transcribeSamples(continuous, 16000)
+                val transcript = metrics.transcript
                 val beforeWords = legacyTexts.sumOf(::wordCount)
-                val afterWords = wordCount(persistentText)
-                check(persistentText.isNotBlank()) { "$language $seconds-second continuous speech returned an empty transcript" }
-                if (seconds == 42) check(persistentMetrics.endpointSegments >= 2) {
-                    "$language 42-second continuous stream did not reset at both configured 20-second endpoints: ${persistentMetrics.endpointSegments}"
-                }
-                longRows += "$language,$seconds,${legacyTexts.size},$beforeWords,$afterWords,${afterWords-beforeWords},${persistentText.length},${persistentMetrics.endpointSegments}"
+                val afterWords = wordCount(transcript)
+                check(transcript.isNotBlank()) { "$language $seconds-second continuous speech returned an empty transcript" }
+                appendLongSpeechRow("$language,$seconds,${legacyTexts.size},$beforeWords,$afterWords,${afterWords-beforeWords},${transcript.length},${metrics.endpointSegments}")
+                android.util.Log.i("JarvisSherpaAsrTest", "phase_end=short_comparison language=$language seconds=$seconds elapsed_ms=${android.os.SystemClock.elapsedRealtime() - started}")
             }
-        }
-        File(outputDir, "live-long-speech-report.csv").writeText(longRows.joinToString("\n") + "\n")
-        File(outputDir, "live-pause-report.txt").writeText(
-            "configured_pause_scenarios_ms=500,1000,1500,2000\nincomplete_phrase_minimum_ms=2500\nsimple_command_pause_ms=500\n" +
-                "persistent_stream_segments=2\npersistent_stream_nonempty_transcripts=${persistentParts.count { it.isNotBlank() }}/2\n" +
-                "long_speech_cases=Tamil/Tanglish x 10/20/42 seconds; 42s includes margin beyond two 20s minimum-duration endpoint windows\n" +
-                "long_speech_method=continuous prerecorded Piper Rasa PCM; not physical microphone capture\npause_test_method=deterministic elapsed-time detector unit tests; not physical microphone capture\n"
-        )
-        } finally {
-            // The activity-owned recognizer is used only by this ASR test in this suite.
-            // Release native model memory before the video, knowledge and Live latency tests.
-            asr.release()
-        }
-        check(!asr.isReady) { "Sherpa recognizer remained ready after the ASR test released it" }
+        } finally { asr.release() }
     }
 
-    @Test fun test01LocalMockInviteAccountLogsInAndGetsLocalMockReply() {
-        val email = "ci-${System.currentTimeMillis()}@example.invalid"
-        val password = "JarvisLocalMock-${System.currentTimeMillis()}!"
-        val invite = "local-mock-one-use-invite"
-        val endpoint = LocalMockCloudServer.start()
-        check(endpoint.startsWith("http://127.0.0.1:")) { "CI backend must be the in-process loopback mock" }
-        compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
-            .edit().remove("token").remove("email").putString("endpoint", endpoint).apply()
-        compose.activityRule.scenario.recreate()
-        compose.waitForIdle()
+    @Test fun test06DTamilTenAndTwentySecondComparisons() = runShortSpeechComparison("tamil", "voice-tamil-01.wav")
 
-        compose.onNodeWithText("Email").performTextInput(email)
-        compose.onNodeWithText("Password · 10+ characters").performTextInput(password)
-        compose.onNodeWithText("Name · invite registration").performTextInput("JARVIS CI Temporary")
-        compose.onNodeWithText("Invite code · registration only").performTextInput(invite)
-        compose.onNodeWithText("JOIN WITH INVITE").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
-        saveChatScreenshot("login-local-mock-pending.png")
-        val registrationErrors = listOf(
-            "Registration failed:",
-            "That invite code is invalid or expired.",
-            "That email is already registered.",
-            "No connection. Check your internet and try again."
-        )
-        compose.waitUntil(90_000) {
-            compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty() ||
-                registrationErrors.any { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() }
-        }
-        saveChatScreenshot("login-local-mock-result.png")
-        val registrationSucceeded = compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty()
-        if (!registrationSucceeded) {
-            val visibleError = registrationErrors.firstOrNull { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() } ?: "no registration result was rendered"
-            error("Local mock account registration failed: $visibleError; credential values are suppressed")
-        }
-        compose.onNodeWithText("CHAT").performClick()
-        val prompt = "Please confirm in one short sentence that you received this local mock test message."
-        compose.onNodeWithText("Message JARVIS…").performTextInput(prompt)
-        compose.onNodeWithText("SEND").performClick()
-        compose.waitUntil(5_000) {
-            val node=compose.onNodeWithTag("chat-draft-input").fetchSemanticsNode()
-            node.config[SemanticsProperties.EditableText].text.isEmpty()
-        }
-        compose.onNodeWithText(prompt).assertIsDisplayed()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Thinking…").fetchSemanticsNodes().isNotEmpty() || compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().any { node -> node.config[SemanticsProperties.Text].any { it.text.isNotBlank() } } }
-        saveChatScreenshot("chat-message-bubble.png")
-        fun assistantReplyTexts():List<String> = compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().mapNotNull { node ->
-            node.config[SemanticsProperties.Text].joinToString(" ") { annotated -> annotated.text }.trim()
-        }
-        compose.waitUntil(125_000) {
-            assistantReplyTexts().any { it.isNotBlank() && it!="Thinking…" } &&
-                compose.onAllNodesWithText("Thinking…").fetchSemanticsNodes().isEmpty()
-        }
-        val errors = compose.onAllNodesWithText("Cloud error:", substring = true).fetchSemanticsNodes()
-        check(errors.isEmpty()) { "Local mock request failed; inspect emulator-instrumentation.log (credentials redacted)" }
-        val actualMockReply = assistantReplyTexts().firstOrNull { it.isNotBlank() && it!="Thinking…" }
-            ?: error("Local mock reply was not rendered in the JARVIS assistant bubble")
-        File(requireNotNull(compose.activity.getExternalFilesDir("ci-proof")), "chat-local-mock-reply.txt")
-            .writeText(actualMockReply + "\n")
-        saveChatScreenshot("chat-local-mock-ai-reply.png")
-        val historyPrefs=compose.activity.getSharedPreferences("jarvis_chat_history_v1",android.content.Context.MODE_PRIVATE)
-        val persistedHistory=historyPrefs.getString("messages","").orEmpty()
-        check(persistedHistory.contains(prompt)&&persistedHistory.contains(actualMockReply)){"Chat history did not persist the user prompt and actual assistant response"}
-        compose.activityRule.scenario.recreate()
-        compose.waitForIdle()
-        compose.onNodeWithText("CHAT").performClick()
-        compose.onNodeWithText(prompt).assertIsDisplayed()
-        compose.waitUntil(5_000){compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().any{node->node.config[SemanticsProperties.Text].any{it.text==actualMockReply}}}
+    @Test fun test06ETanglishTenAndTwentySecondComparisons() = runShortSpeechComparison("tanglish", "voice-mixed-01.wav")
+
+    private fun runFortyTwoSecondLegacySegments(language: String, fileName: String) {
+        val outputDir = asrProofDir()
+        val asr = readyTestAsr()
+        val phaseStarted = android.os.SystemClock.elapsedRealtime()
+        try {
+            val continuous = repeatedPcm(load16kWav(File(outputDir, fileName)), 42)
+            val segmentSize = 160_000
+            val segmentCount = (continuous.size + segmentSize - 1) / segmentSize
+            val transcripts = (0 until segmentCount).map { index ->
+                val segmentStarted = android.os.SystemClock.elapsedRealtime()
+                android.util.Log.i("JarvisSherpaAsrTest", "phase=legacy_42s language=$language segment=${index + 1}/$segmentCount begin")
+                val begin = index * segmentSize
+                asr.transcribeSamples(continuous.copyOfRange(begin, minOf(begin + segmentSize, continuous.size)), 16000).transcript.also {
+                    android.util.Log.i("JarvisSherpaAsrTest", "phase=legacy_42s language=$language segment=${index + 1}/$segmentCount elapsed_ms=${android.os.SystemClock.elapsedRealtime() - segmentStarted}")
+                }
+            }
+            check(transcripts.size == 5) { "$language 42-second legacy comparison must preserve all five 10-second segments; got ${transcripts.size}" }
+            File(outputDir, "live-long-$language-42-legacy.txt").writeText(transcripts.joinToString("\n"))
+            android.util.Log.i("JarvisSherpaAsrTest", "phase_end=legacy_42s language=$language segments=${transcripts.size} elapsed_ms=${android.os.SystemClock.elapsedRealtime() - phaseStarted}")
+        } finally { asr.release() }
     }
+
+    private fun runFortyTwoSecondContinuous(language: String, fileName: String) {
+        val outputDir = asrProofDir()
+        val legacyFile = File(outputDir, "live-long-$language-42-legacy.txt")
+        check(legacyFile.isFile) { "$language 42-second legacy segment report is missing" }
+        val legacyTexts = legacyFile.readText().lines()
+        check(legacyTexts.size == 5) { "$language 42-second legacy comparison is incomplete: ${legacyTexts.size}/5 segments" }
+        val asr = readyTestAsr()
+        try {
+            val started = android.os.SystemClock.elapsedRealtime()
+            android.util.Log.i("JarvisSherpaAsrTest", "phase_begin=continuous_42s language=$language")
+            val continuous = repeatedPcm(load16kWav(File(outputDir, fileName)), 42)
+            val metrics = asr.transcribeSamples(continuous, 16000)
+            val transcript = metrics.transcript
+            val beforeWords = legacyTexts.sumOf(::wordCount)
+            val afterWords = wordCount(transcript)
+            check(transcript.isNotBlank()) { "$language 42-second continuous speech returned an empty transcript" }
+            check(metrics.endpointSegments >= 2) {
+                "$language 42-second continuous stream did not reset at both configured 20-second endpoints: ${metrics.endpointSegments}"
+            }
+            appendLongSpeechRow("$language,42,${legacyTexts.size},$beforeWords,$afterWords,${afterWords-beforeWords},${transcript.length},${metrics.endpointSegments}")
+            android.util.Log.i("JarvisSherpaAsrTest", "phase_end=continuous_42s language=$language elapsed_ms=${android.os.SystemClock.elapsedRealtime() - started} endpoint_segments=${metrics.endpointSegments}")
+        } finally { asr.release() }
+    }
+
+    @Test fun test06FTamilFortyTwoSecondLegacySegments() = runFortyTwoSecondLegacySegments("tamil", "voice-tamil-01.wav")
+    @Test fun test06GTamilFortyTwoSecondContinuousEndpointReset() = runFortyTwoSecondContinuous("tamil", "voice-tamil-01.wav")
+    @Test fun test06HTanglishFortyTwoSecondLegacySegments() = runFortyTwoSecondLegacySegments("tanglish", "voice-mixed-01.wav")
+    @Test fun test06ITanglishFortyTwoSecondContinuousEndpointReset() = runFortyTwoSecondContinuous("tanglish", "voice-mixed-01.wav")
 
     @Test fun test07VideoEditorExports1080pWithSfxAndOverlays() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext

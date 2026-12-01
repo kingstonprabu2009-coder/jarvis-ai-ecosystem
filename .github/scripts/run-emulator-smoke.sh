@@ -67,7 +67,7 @@ if grep -Fq 'Cloud error:' emulator-instrumentation.log; then
   echo "Cloud error detected in instrumentation output." >&2
   TEST_STATUS=1
 fi
-if ! grep -Fq 'OK (9 tests)' emulator-instrumentation.log; then
+if ! grep -Fq 'OK (18 tests)' emulator-instrumentation.log; then
   echo "Instrumentation did not report a successful test run." >&2
   TEST_STATUS=1
 fi
@@ -86,8 +86,10 @@ if [ "$TEST_STATUS" -eq 0 ]; then
   test -s emulator-chat-screenshots/live-pipeline-latency.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/live-long-speech-report.csv || TEST_STATUS=1
   test -s emulator-chat-screenshots/live-pause-report.txt || TEST_STATUS=1
+  test -s emulator-chat-screenshots/persistent-stream-report.txt || TEST_STATUS=1
+  test -s emulator-chat-screenshots/asr-multilingual-report.csv || TEST_STATUS=1
   for language in tamil tanglish; do
-    for duration in 10 20 40; do
+    for duration in 10 20 42; do
       grep -q "^${language},${duration}," emulator-chat-screenshots/live-long-speech-report.csv || TEST_STATUS=1
     done
   done
