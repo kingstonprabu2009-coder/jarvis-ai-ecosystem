@@ -96,7 +96,14 @@ if [ "$TEST_STATUS" -eq 0 ]; then
   grep -Eq '^cloud_first_token_ms=[1-9][0-9]*$' emulator-chat-screenshots/live-pipeline-latency.txt || TEST_STATUS=1
   grep -Eq '^tts_first_audio_ms=[1-9][0-9]*$' emulator-chat-screenshots/live-pipeline-latency.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/voice-samples-report.csv || TEST_STATUS=1
+  test -s emulator-chat-screenshots/voice-lexicon-review.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/voice-long-reply.wav || TEST_STATUS=1
+  for index in $(seq -w 1 10); do
+    test -s "emulator-chat-screenshots/voice-lexicon-english-${index}.wav" || TEST_STATUS=1
+  done
+  for index in 01 02 03; do
+    test -s "emulator-chat-screenshots/voice-lexicon-apps-${index}.wav" || TEST_STATUS=1
+  done
   # test05 writes the mixed-language samples under the stable "mixed" prefix.
   for language in tamil english mixed; do
     for index in $(seq -w 1 10); do
@@ -108,7 +115,10 @@ if [ "$TEST_STATUS" -eq 0 ]; then
   test -s emulator-chat-screenshots/video-edit-export-1080p.mp4 || TEST_STATUS=1
   test -s emulator-chat-screenshots/video-edit-report.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/knowledge-library-report.txt || TEST_STATUS=1
-  for proof in orb-shape-sphere orb-shape-cube orb-shape-wave orb-shape-double-helix orb-shape-torus orb-state-idle orb-state-listening orb-state-thinking orb-state-speaking orb-state-working orb-state-error; do
+  for index in 0 1 2 3 4; do
+    test -s "emulator-chat-screenshots/orb-sphere-lock-${index}.png" || TEST_STATUS=1
+  done
+  for proof in orb-state-idle orb-state-listening orb-state-thinking orb-state-speaking orb-state-working orb-state-error; do
     test -s "emulator-chat-screenshots/${proof}.png" || TEST_STATUS=1
   done
 fi

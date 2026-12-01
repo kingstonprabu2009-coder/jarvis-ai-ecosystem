@@ -26,8 +26,15 @@ object VoiceLexiconData {
         synchronized(this) {
             if (loaded) return
             val stream = javaClass.classLoader?.getResourceAsStream("voice_lexicon.json")
-            if (stream != null) stream.bufferedReader(Charsets.UTF_8).use { loadJson(it.readText()) }
-            else loaded = true
+            if (stream != null) {
+                stream.bufferedReader(Charsets.UTF_8).use { loadJson(it.readText()) }
+            } else {
+                val sourceFile = listOf(
+                    java.io.File("src/main/assets/voice_lexicon.json"),
+                    java.io.File("app/src/main/assets/voice_lexicon.json")
+                ).firstOrNull { it.isFile }
+                if (sourceFile != null) loadJson(sourceFile.readText(Charsets.UTF_8)) else loaded = true
+            }
         }
     }
 

@@ -368,13 +368,41 @@ class JarvisUiSmokeTest {
                 check(output.isFile && output.length() > 2_000L) { "Single-voice Tanglish WAV sample ${index + 1} missing" }
                 sampleReport.append("mixed,${index + 1},${phrase.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
             }
+
+            // Every reviewed English reading and app-name pronunciation comes from the
+            // same JSON used by live correction and the selected Piper Rasa voice.
+            val englishLexicon = com.kingston.jarvis.voice.VoiceLexiconData.englishPronunciations().entries.sortedBy { it.key }.take(100)
+            val appLexicon = com.kingston.jarvis.voice.VoiceLexiconData.appNames().entries.sortedBy { it.key }
+            check(englishLexicon.size == 100) { "Expected 100 reviewed English lexicon words, got ${englishLexicon.size}" }
+            check(appLexicon.size == 25) { "Expected 25 reviewed app names, got ${appLexicon.size}" }
+            val review = StringBuilder("JARVIS voice lexicon review\nvoice=Piper Rasa Male Medium\nengine=sherpa-onnx\nEnglish word count=${englishLexicon.size}\nApp-name count=${appLexicon.size}\n\nENGLISH WORDS\n")
+            fun synthesizeLexiconGroups(entries: List<Map.Entry<String, String>>, groupSize: Int, prefix: String, category: String) {
+                entries.chunked(groupSize).forEachIndexed { groupIndex, group ->
+                    val source = group.joinToString(". ") { it.key }
+                    val spoken = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(source)
+                    check(spoken.none { it in 'A'..'Z' || it in 'a'..'z' }) { "$category lexicon left Latin text: $source -> $spoken" }
+                    group.forEach { entry ->
+                        check(spoken.contains(entry.value)) { "$category reading missing for ${entry.key}: ${entry.value}" }
+                        review.append("${entry.key}\t${entry.value}\n")
+                    }
+                    val output = File(outputDir, "$prefix-${(groupIndex + 1).toString().padStart(2, '0')}.wav")
+                    val generated = multilingual.synthesizeWavBlocking(source, output)
+                    check(output.isFile && output.length() > 2_000L && generated.durationSeconds > 0.1f) { "$category pronunciation WAV ${groupIndex + 1} missing or empty" }
+                    sampleReport.append("$category,${groupIndex + 1},${source.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
+                    review.append("WAV: ${output.name}\n\n")
+                }
+            }
+            synthesizeLexiconGroups(englishLexicon, 10, "voice-lexicon-english", "english-lexicon")
+            review.append("\nAPP NAMES\n")
+            synthesizeLexiconGroups(appLexicon, 10, "voice-lexicon-apps", "app-names")
+            File(outputDir, "voice-lexicon-review.txt").writeText(review.toString())
             File(outputDir, "voice-samples-report.csv").writeText(sampleReport.toString())
             val longSpeech = com.kingston.jarvis.voice.TamilSpeechText.forSpeech((1..130).joinToString(" ") { "வணக்கம்" })
             check(longSpeech.length > 900) { "Long reply speech text was truncated before synthesis" }
             val longWav = File(outputDir, "voice-long-reply.wav")
             val longMetrics = voice.synthesizeWavBlocking(longSpeech, longWav)
             check(longWav.isFile && longMetrics.durationSeconds > 5f) { "Long reply WAV was not synthesized completely" }
-            android.util.Log.i("JarvisPiperTtsTest", "Generated 10 Tamil, 10 English and 10 Tanglish WAV samples with one Piper Rasa voice plus a long-reply WAV")
+            android.util.Log.i("JarvisPiperTtsTest", "Generated 10 Tamil, 10 English, 10 Tanglish, 100-word lexicon and app-name WAV groups with one Piper Rasa voice plus a long-reply WAV")
             android.util.Log.i("JarvisPiperTtsTest", "Piper cold first-audio p50=${median(coldFirstAudio)}ms p95=${p95(coldFirstAudio)}ms; warm p50=${median}ms p95=${p95}ms; cached OK p50=${median(acknowledgementLatencies)}ms p95=${p95(acknowledgementLatencies)}ms; prewarm=${prewarmMs}ms")
         } } finally { /* The app-owned Piper engine is released with the activity. */ }
     }

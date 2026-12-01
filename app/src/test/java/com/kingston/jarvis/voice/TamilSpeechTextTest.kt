@@ -58,6 +58,8 @@ class TamilSpeechTextTest {
     @Test fun sharedJsonLexiconProvidesAtLeastOneHundredEnglishReadingsAndAppNames() {
         val lexicon = VoiceLexiconData.englishPronunciations() + VoiceLexiconData.appNames()
         assertTrue("Shared JSON must provide at least 100 reviewed English/app readings", lexicon.size >= 100)
+        assertTrue(VoiceLexiconData.englishPronunciations().size >= 100)
+        assertEquals(25, VoiceLexiconData.appNames().size)
         lexicon.forEach { (word, tamil) ->
             assertEquals("Missing Tamil-script reading for $word", tamil, TamilSpeechText.forSpeech(word))
         }
