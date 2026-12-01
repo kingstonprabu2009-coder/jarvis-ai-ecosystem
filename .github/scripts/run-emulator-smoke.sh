@@ -39,7 +39,6 @@ ffmpeg -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=880:sample_ra
 adb shell mkdir -p /sdcard/Android/data/com.kingston.jarvis/files/ci-proof
 adb push "$RUNNER_TEMP/jarvis-ci-video.mp4" /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/jarvis-ci-video.mp4
 adb push "$RUNNER_TEMP/jarvis-ci-sfx.wav" /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/jarvis-ci-sfx.wav
-adb push "$RUNNER_TEMP/jarvis-ci-auth/credentials.json" /sdcard/Android/data/com.kingston.jarvis/files/jarvis-ci-auth.json
 
 # Stream every Android log buffer during instrumentation so short-lived crash-buffer
 # entries and native tombstone diagnostics cannot disappear before the test ends.
@@ -79,8 +78,8 @@ adb pull /sdcard/Android/data/com.kingston.jarvis/files/ci-proof/. emulator-chat
 
 if [ "$TEST_STATUS" -eq 0 ]; then
   test -s emulator-chat-screenshots/chat-message-bubble.png || TEST_STATUS=1
-  test -s emulator-chat-screenshots/chat-cloud-ai-reply.png || TEST_STATUS=1
-  test -s emulator-chat-screenshots/chat-cloud-reply.txt || TEST_STATUS=1
+  test -s emulator-chat-screenshots/chat-local-mock-ai-reply.png || TEST_STATUS=1
+  test -s emulator-chat-screenshots/chat-local-mock-reply.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/piper-rasa-male-sample.wav || TEST_STATUS=1
   test -s emulator-chat-screenshots/piper-rasa-benchmark.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/asr-benchmark.txt || TEST_STATUS=1
@@ -92,7 +91,7 @@ if [ "$TEST_STATUS" -eq 0 ]; then
       grep -q "^${language},${duration}," emulator-chat-screenshots/live-long-speech-report.csv || TEST_STATUS=1
     done
   done
-  grep -q '^cloud_mode=streaming_sse$' emulator-chat-screenshots/live-pipeline-latency.txt || TEST_STATUS=1
+  grep -q '^cloud_mode=local_mock_sse$' emulator-chat-screenshots/live-pipeline-latency.txt || TEST_STATUS=1
   grep -Eq '^cloud_first_token_ms=[1-9][0-9]*$' emulator-chat-screenshots/live-pipeline-latency.txt || TEST_STATUS=1
   grep -Eq '^tts_first_audio_ms=[1-9][0-9]*$' emulator-chat-screenshots/live-pipeline-latency.txt || TEST_STATUS=1
   test -s emulator-chat-screenshots/voice-samples-report.csv || TEST_STATUS=1

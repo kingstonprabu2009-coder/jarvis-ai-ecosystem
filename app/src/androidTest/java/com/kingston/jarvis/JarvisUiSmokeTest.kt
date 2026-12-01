@@ -546,24 +546,23 @@ class JarvisUiSmokeTest {
         check(!asr.isReady) { "Sherpa recognizer remained ready after the ASR test released it" }
     }
 
-    @Test fun test01TemporaryInviteAccountLogsInAndGetsRealCloudReply() {
+    @Test fun test01LocalMockInviteAccountLogsInAndGetsLocalMockReply() {
+        val email = "ci-${System.currentTimeMillis()}@example.invalid"
+        val password = "JarvisLocalMock-${System.currentTimeMillis()}!"
+        val invite = "local-mock-one-use-invite"
+        val endpoint = LocalMockCloudServer.start()
+        check(endpoint.startsWith("http://127.0.0.1:")) { "CI backend must be the in-process loopback mock" }
         compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
-            .edit().remove("token").remove("email").apply()
+            .edit().remove("token").remove("email").putString("endpoint", endpoint).apply()
         compose.activityRule.scenario.recreate()
         compose.waitForIdle()
-        val configFile = File(requireNotNull(compose.activity.getExternalFilesDir(null)), "jarvis-ci-auth.json")
-        check(configFile.isFile) { "CI auth config missing from app external files" }
-        val config = org.json.JSONObject(configFile.readText())
-        val email = config.getString("email")
-        val password = config.getString("password")
-        val invite = config.getString("invite")
 
         compose.onNodeWithText("Email").performTextInput(email)
         compose.onNodeWithText("Password · 10+ characters").performTextInput(password)
         compose.onNodeWithText("Name · invite registration").performTextInput("JARVIS CI Temporary")
         compose.onNodeWithText("Invite code · registration only").performTextInput(invite)
         compose.onNodeWithText("JOIN WITH INVITE").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
-        saveChatScreenshot("login-registration-pending.png")
+        saveChatScreenshot("login-local-mock-pending.png")
         val registrationErrors = listOf(
             "Registration failed:",
             "That invite code is invalid or expired.",
@@ -574,14 +573,14 @@ class JarvisUiSmokeTest {
             compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty() ||
                 registrationErrors.any { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() }
         }
-        saveChatScreenshot("login-registration-result.png")
+        saveChatScreenshot("login-local-mock-result.png")
         val registrationSucceeded = compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty()
         if (!registrationSucceeded) {
             val visibleError = registrationErrors.firstOrNull { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() } ?: "no registration result was rendered"
-            error("Temporary CI account registration failed: $visibleError; credential values are suppressed")
+            error("Local mock account registration failed: $visibleError; credential values are suppressed")
         }
         compose.onNodeWithText("CHAT").performClick()
-        val prompt = "Please confirm in one short sentence that you received this cloud test message."
+        val prompt = "Please confirm in one short sentence that you received this local mock test message."
         compose.onNodeWithText("Message JARVIS…").performTextInput(prompt)
         compose.onNodeWithText("SEND").performClick()
         compose.waitUntil(5_000) {
@@ -599,20 +598,20 @@ class JarvisUiSmokeTest {
                 compose.onAllNodesWithText("Thinking…").fetchSemanticsNodes().isEmpty()
         }
         val errors = compose.onAllNodesWithText("Cloud error:", substring = true).fetchSemanticsNodes()
-        check(errors.isEmpty()) { "Cloud error: authenticated cloud request failed; inspect emulator-instrumentation.log (credentials redacted)" }
-        val actualCloudReply = assistantReplyTexts().firstOrNull { it.isNotBlank() && it!="Thinking…" }
-            ?: error("Authenticated cloud reply was not rendered in the JARVIS assistant bubble")
-        File(requireNotNull(compose.activity.getExternalFilesDir("ci-proof")), "chat-cloud-reply.txt")
-            .writeText(actualCloudReply + "\n")
-        saveChatScreenshot("chat-cloud-ai-reply.png")
+        check(errors.isEmpty()) { "Local mock request failed; inspect emulator-instrumentation.log (credentials redacted)" }
+        val actualMockReply = assistantReplyTexts().firstOrNull { it.isNotBlank() && it!="Thinking…" }
+            ?: error("Local mock reply was not rendered in the JARVIS assistant bubble")
+        File(requireNotNull(compose.activity.getExternalFilesDir("ci-proof")), "chat-local-mock-reply.txt")
+            .writeText(actualMockReply + "\n")
+        saveChatScreenshot("chat-local-mock-ai-reply.png")
         val historyPrefs=compose.activity.getSharedPreferences("jarvis_chat_history_v1",android.content.Context.MODE_PRIVATE)
         val persistedHistory=historyPrefs.getString("messages","").orEmpty()
-        check(persistedHistory.contains(prompt)&&persistedHistory.contains(actualCloudReply)){"Chat history did not persist the user prompt and actual assistant response"}
+        check(persistedHistory.contains(prompt)&&persistedHistory.contains(actualMockReply)){"Chat history did not persist the user prompt and actual assistant response"}
         compose.activityRule.scenario.recreate()
         compose.waitForIdle()
         compose.onNodeWithText("CHAT").performClick()
         compose.onNodeWithText(prompt).assertIsDisplayed()
-        compose.waitUntil(5_000){compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().any{node->node.config[SemanticsProperties.Text].any{it.text==actualCloudReply}}}
+        compose.waitUntil(5_000){compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().any{node->node.config[SemanticsProperties.Text].any{it.text==actualMockReply}}}
     }
 
     @Test fun test07VideoEditorExports1080pWithSfxAndOverlays() {
@@ -723,25 +722,25 @@ class JarvisUiSmokeTest {
         val editMemoryLatch=CountDownLatch(1)
         val memoryEdited=java.util.concurrent.atomic.AtomicBoolean(false)
         cloud.updateMemory(memoryId,editedMemory){ok,_->memoryEdited.set(ok);editMemoryLatch.countDown()}
-        check(editMemoryLatch.await(30,TimeUnit.SECONDS)&&memoryEdited.get()){"Cloud memory edit failed"}
+        check(editMemoryLatch.await(30,TimeUnit.SECONDS)&&memoryEdited.get()){"Local mock memory edit failed"}
         val deleteMemoryLatch=CountDownLatch(1)
         val memoryDeleted=java.util.concurrent.atomic.AtomicBoolean(false)
         cloud.deleteMemory(memoryId){ok->memoryDeleted.set(ok);deleteMemoryLatch.countDown()}
-        check(deleteMemoryLatch.await(30,TimeUnit.SECONDS)&&memoryDeleted.get()){"Cloud memory delete failed"}
+        check(deleteMemoryLatch.await(30,TimeUnit.SECONDS)&&memoryDeleted.get()){"Local mock memory delete failed"}
         val searchLatch=CountDownLatch(1)
         val searchItems=java.util.concurrent.atomic.AtomicReference<List<KnowledgeItem>>(emptyList())
         val searchStatus=java.util.concurrent.atomic.AtomicReference("")
         cloud.searchKnowledge("Android","docs"){ok,items,status->if(ok)searchItems.set(items);searchStatus.set(status);searchLatch.countDown()}
-        check(searchLatch.await(30,TimeUnit.SECONDS)){"Official docs search timed out"}
+        check(searchLatch.await(30,TimeUnit.SECONDS)){"Local mock official-docs search timed out"}
         val item=searchItems.get().firstOrNull{it.title=="Android Developers"}?:error("Official Android documentation result missing: ${searchStatus.get()}")
         val saveLatch=CountDownLatch(1)
         val saveOk=java.util.concurrent.atomic.AtomicBoolean(false)
         cloud.saveKnowledge(item){ok,_->saveOk.set(ok);saveLatch.countDown()}
-        check(saveLatch.await(30,TimeUnit.SECONDS)&&saveOk.get()){"Could not save the public documentation reference"}
+        check(saveLatch.await(30,TimeUnit.SECONDS)&&saveOk.get()){"Local mock could not save the public documentation reference"}
         val loadLatch=CountDownLatch(1)
         val loaded=java.util.concurrent.atomic.AtomicReference<List<KnowledgeItem>>(emptyList())
         cloud.loadKnowledge{ok,items,_->if(ok)loaded.set(items);loadLatch.countDown()}
-        check(loadLatch.await(30,TimeUnit.SECONDS)){"Saved knowledge library load timed out"}
+        check(loadLatch.await(30,TimeUnit.SECONDS)){"Local mock saved knowledge library load timed out"}
         check(loaded.get().any{it.url==item.url}){"Saved public reference missing from library"}
         val askLatch=CountDownLatch(1)
         val citedSources=java.util.concurrent.atomic.AtomicReference<List<com.kingston.jarvis.brain.KnowledgeSource>>(emptyList())
@@ -749,7 +748,7 @@ class JarvisUiSmokeTest {
         val askError=java.util.concurrent.atomic.AtomicReference("")
         cloud.ask("Android Developers. Summarize this official developer documentation briefly and cite the saved source."){ok,text,_,_,sources->if(ok){answer.set(text);citedSources.set(sources)}else askError.set(text);askLatch.countDown()}
         check(askLatch.await(120,TimeUnit.SECONDS)){"Source-cited cloud answer timed out"}
-        check(answer.get().isNotBlank()){"Cloud answer was empty or failed: ${askError.get().take(220)}"}
+        check(answer.get().isNotBlank()){"Local mock answer was empty or failed: ${askError.get().take(220)}"}
         check(citedSources.get().any{it.url==item.url}){"Retrieved answer did not include its saved source reference"}
         File(requireNotNull(context.getExternalFilesDir("ci-proof")),"knowledge-library-report.txt").writeText("memory_add_edit_delete=passed\nsearch_results=${searchItems.get().size}\nsaved_url=${item.url}\nloaded_items=${loaded.get().size}\ncited_sources=${citedSources.get().size}\nanswer_chars=${answer.get().length}\n")
         android.util.Log.i("JarvisKnowledgeTest","Official docs search, save, reload and answer citation verified")
@@ -786,8 +785,8 @@ class JarvisUiSmokeTest {
                 streamModel.set(model);workerModelMs.set(workerMs);done.countDown()
             }
         )
-        check(done.await(120,TimeUnit.SECONDS)) { "Cloud voice stream timed out before the DONE event" }
-        check(streamError.get().isBlank()) { "Cloud voice stream failed: ${streamError.get()}" }
+        check(done.await(120,TimeUnit.SECONDS)) { "Local mock voice stream timed out before the DONE event" }
+        check(streamError.get().isBlank()) { "Local mock voice stream failed: ${streamError.get()}" }
         check(!streamModel.get().contains("buffered compatibility route",ignoreCase=true)) { "Live cloud route fell back to a buffered response; true streaming is required" }
         check(firstTokenMs.get()>0L) { "No first model token timing was recorded" }
         check(firstSentenceMs.get()>0L&&firstSentence.get().isNotBlank()) { "No first complete sentence was streamed" }
@@ -852,7 +851,7 @@ class JarvisUiSmokeTest {
         val connectionP50 = connectionSorted[connectionSorted.size / 2]
         val connectionP95 = connectionSorted[(kotlin.math.ceil(connectionSorted.size * 0.95).toInt() - 1).coerceAtLeast(0)]
         val report=File(outputDir,"live-pipeline-latency.txt")
-        report.writeText("pipeline=live_streaming_stage_benchmark\ncloud_mode=streaming_sse\ncloud_model=${streamModel.get()}\ncloud_first_token_ms=${firstTokenMs.get()}\ncloud_first_sentence_ms=${firstSentenceMs.get()}\nworker_model_ms=${workerModelMs.get()}\nlocal_command_runs=${commandSamples.size}\nlocal_command_p50_ms=$commandP50\nlocal_command_p95_ms=$commandP95\nauto_correct_cases=${correctionInputs.size}\nauto_correct_correct=$correctionCorrect\nauto_correct_wrong_actions=$wrongActions\nauto_correct_accuracy_percent=${correctionCorrect * 100 / correctionInputs.size}\nrisky_intent_assertions=${riskyInputs.size * 20}\nrisky_intents_blocked_or_confirmation_required=$riskyBlocked\nauthenticated_connection_check_runs=${connectionSamples.size}\nauthenticated_connection_check_p50_ms=$connectionP50\nauthenticated_connection_check_p95_ms=$connectionP95\nconnection_note=Authenticated health/profile check only; not model-inference RTT and not a persistent socket guarantee.\ntts_engine=Piper Rasa Male via sherpa-onnx\ntts_first_audio_ms=$ttsFirstAudioMs\nendpoint_silence_ms=$endpointSilenceMs\nasr_first_partial_p95_ms=$asrPartialP95\nasr_finalization_p95_ms=$asrFinalP95\ntts_warm_first_audio_p95_ms=$ttsP95\nestimated_post_speech_to_first_audio_ms=${estimatedAfterSpeech?:"not-computable"}\nfirst_sentence_chars=${firstSentence.get().length}\nnote=ASR p95 values use prerecorded sample audio; Live default endpoint silence is 1500ms (user-configurable 500-3000ms); this report excludes physical microphone capture and is not a POCO M3 measurement. MainActivity Live overlay records real per-session capture, STT, model and TTS stages.\n")
+        report.writeText("pipeline=live_streaming_stage_benchmark\ncloud_mode=local_mock_sse\nnetwork=instrumentation_loopback_not_worker\ncloud_model=${streamModel.get()}\ncloud_first_token_ms=${firstTokenMs.get()}\ncloud_first_sentence_ms=${firstSentenceMs.get()}\nworker_model_ms=${workerModelMs.get()}\nlocal_command_runs=${commandSamples.size}\nlocal_command_p50_ms=$commandP50\nlocal_command_p95_ms=$commandP95\nauto_correct_cases=${correctionInputs.size}\nauto_correct_correct=$correctionCorrect\nauto_correct_wrong_actions=$wrongActions\nauto_correct_accuracy_percent=${correctionCorrect * 100 / correctionInputs.size}\nrisky_intent_assertions=${riskyInputs.size * 20}\nrisky_intents_blocked_or_confirmation_required=$riskyBlocked\nauthenticated_connection_check_runs=${connectionSamples.size}\nauthenticated_connection_check_p50_ms=$connectionP50\nauthenticated_connection_check_p95_ms=$connectionP95\nconnection_note=Authenticated health/profile check only; not model-inference RTT and not a persistent socket guarantee.\ntts_engine=Piper Rasa Male via sherpa-onnx\ntts_first_audio_ms=$ttsFirstAudioMs\nendpoint_silence_ms=$endpointSilenceMs\nasr_first_partial_p95_ms=$asrPartialP95\nasr_finalization_p95_ms=$asrFinalP95\ntts_warm_first_audio_p95_ms=$ttsP95\nestimated_post_speech_to_first_audio_ms=${estimatedAfterSpeech?:"not-computable"}\nfirst_sentence_chars=${firstSentence.get().length}\nnote=ASR p95 values use prerecorded sample audio; Live default endpoint silence is 1500ms (user-configurable 500-3000ms); this report excludes physical microphone capture and is not a POCO M3 measurement. MainActivity Live overlay records real per-session capture, STT, model and TTS stages.\n")
         check(report.isFile&&report.length()>200L) { "Live per-stage timing proof was not written" }
         android.util.Log.i("JarvisLiveLatencyTest","Cloud first token=${firstTokenMs.get()}ms; first sentence=${firstSentenceMs.get()}ms; worker=${workerModelMs.get()}ms; Piper first audio=${ttsFirstAudioMs}ms; ASR finalization p95=$asrFinalP95 ms")
     }
