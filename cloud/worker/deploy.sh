@@ -11,7 +11,7 @@ DEPLOYMENTS_JSON="$(curl --fail --silent --show-error --max-time 30 \
   -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
   -H "Content-Type: application/json" \
   "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$WORKER_NAME/deployments")"
-PREVIOUS_VERSION_ID="$(printf '%s' "$DEPLOYMENTS_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);if(j.success!==true)process.exit(2);const ds=j.result||[];const d=ds[0];const vs=d?.versions||[];const v=vs.find(x=>Number(x.percentage)>0)||vs[0];if(!v?.version_id)process.exit(3);process.stdout.write(v.version_id)})')"
+PREVIOUS_VERSION_ID="$(printf '%s' "$DEPLOYMENTS_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);if(j.success!==true)process.exit(2);const ds=j.result?.deployments||[];const d=ds[0];const vs=d?.versions||[];const v=vs.find(x=>Number(x.percentage)>0)||vs[0];if(!v?.version_id)process.exit(3);process.stdout.write(v.version_id)})')"
 test -n "$PREVIOUS_VERSION_ID" || { echo "Could not capture the current Worker version; deployment aborted."; exit 6; }
 echo "Pre-deploy Worker version: $PREVIOUS_VERSION_ID"
 echo "Pre-deploy Worker version: $PREVIOUS_VERSION_ID" >> "$GITHUB_STEP_SUMMARY"
