@@ -26,6 +26,7 @@ android {
         jniLibs.pickFirsts += "**/libc++_shared.so"
     }
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/piperRasaAssets"))
+    sourceSets.getByName("test").resources.srcDir("src/main/assets")
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))

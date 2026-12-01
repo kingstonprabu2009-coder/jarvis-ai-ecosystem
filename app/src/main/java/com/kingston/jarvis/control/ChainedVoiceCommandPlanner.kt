@@ -17,7 +17,7 @@ data class ChainedVoiceCommandPlan(
 object ChainedVoiceCommandPlanner {
     /** Recognizes the explicit YouTube/Tanglish pattern without guessing a missing song title. */
     fun plan(input: String): ChainedVoiceCommandPlan? {
-        val normalized = SpeechCommandNormalizer.normalize(input).trim().trimEnd('.', '!', '?')
+        val normalized = SpeechCommandNormalizer.normalizeCommand(input).trim().trimEnd('.', '!', '?')
         val match = Regex(
             "(?i)^(?:youtube|you tube|utube|youtub)\\s+open\\s+panni\\s+(.+?)\\s+search\\s+panni\\s+play(?:\\s+pannu)?$"
         ).matchEntire(normalized) ?: return null

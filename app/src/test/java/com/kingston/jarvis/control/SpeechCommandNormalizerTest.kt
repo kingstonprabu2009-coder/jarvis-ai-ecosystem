@@ -1,0 +1,40 @@
+package com.kingston.jarvis.control
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SpeechCommandNormalizerTest {
+    @Test fun thirtyCorrectTamilAndMixedSentencesRemainExactlyUnchanged() {
+        val correct = listOf(
+            "கேக்குதா?", "இது கேக்குதா?", "நான் நல்லா இருக்கேன்.", "நீங்கள் எப்படி இருக்கீங்க?",
+            "எனக்கு இது புரியுது.", "இப்போ என்ன செய்யலாம்?", "நாளைக்கு பேசலாம்.", "ரொம்ப நன்றி!",
+            "சரி, அப்படியே செய்.", "இது சரியான பதில்.", "யூடியூப் ஓபன் பண்ணு.", "இன்ஸ்டாகிராம் ஓபன் பண்ணு.",
+            "ஸ்பாட்டிஃபை ஓபன் பண்ணு.", "குரோம் ஓபன் பண்ணு.", "ஸ்க்ரோல் டவுன் பண்ணு.",
+            "வால்யூம் அப் பண்ணு.", "பேக் போ.", "டாஷ்போர்டு படி.", "ஜார்விஸ் பேசு.", "அந்த சேவை நல்லா இருக்கு.",
+            "நான் YouTube-ல் பாடல் தேடுகிறேன்.", "Can you hear me?", "Hello, how are you?",
+            "இன்று weather எப்படி இருக்கு?", "எனக்கு help வேணும்.", "அந்த video நல்லா இருக்கு.",
+            "நான் இப்போ வீட்டில் இருக்கேன்.", "இது என் புதிய phone.", "சத்தம் கொஞ்சம் குறை.", "மீண்டும் ஒருமுறை சொல்லு."
+        )
+        assertEquals(30, correct.size)
+        correct.forEach { sentence -> assertEquals("Correct sentence changed: $sentence", sentence, SpeechCommandNormalizer.correctForDisplay(sentence)) }
+    }
+
+    @Test fun thirtyWrongWordFormsAreCorrectedOnlyAtLexicalBoundaries() {
+        val rules = com.kingston.jarvis.voice.VoiceLexiconData.correctionRules()
+        assertEquals(30, rules.size)
+        rules.forEach { rule ->
+            assertEquals("Wrong correction for ${rule.wrong}", rule.correct, SpeechCommandNormalizer.correctForDisplay(rule.wrong))
+        }
+        assertEquals("JARVIS, கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("சார்வீஸ், கேக்குதா?"))
+        assertEquals("கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("கேக்குதா?"))
+        assertTrue(SpeechCommandNormalizer.correctForDisplay("சார்வீஸ்க்கு") == "சார்வீஸ்க்கு")
+    }
+
+    @Test fun commandCanonicalizationDoesNotChangeTheVisibleTranscript() {
+        val original = "யூடியூப் ஓபன் பண்ணு"
+        assertEquals(original, SpeechCommandNormalizer.correctForDisplay(original))
+        assertEquals("YouTube open", SpeechCommandNormalizer.normalizeCommand(original))
+        assertEquals(DeviceCommandType.OPEN_APP, DeviceCommandParser.parse(original)?.single()?.type)
+    }
+}

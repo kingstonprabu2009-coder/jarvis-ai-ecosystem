@@ -1,0 +1,1173 @@
+{
+  "version": 1,
+  "corrections": [
+    {
+      "wrong": "சார்வீஸ்",
+      "correct": "JARVIS",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "ஆர்வீஸ்",
+      "correct": "JARVIS",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "சேர்வீஸ்",
+      "correct": "JARVIS",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "ஜார்வே",
+      "correct": "ஜார்விஸ்",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "ஜார்வி",
+      "correct": "ஜார்விஸ்",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "ஜார்வஸ்",
+      "correct": "ஜார்விஸ்",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "யூடியுப்",
+      "correct": "YouTube",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "யூடியூபு",
+      "correct": "YouTube",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "யூ டியுப்",
+      "correct": "YouTube",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "யூ ட்யூப்",
+      "correct": "YouTube",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "utube",
+      "correct": "YouTube",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "youtub",
+      "correct": "YouTube",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "இன்ஸ்டாகிரம்",
+      "correct": "Instagram",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "இன்ஸ்டாக்ராம்",
+      "correct": "Instagram",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "instgram",
+      "correct": "Instagram",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "instagarm",
+      "correct": "Instagram",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "insta grm",
+      "correct": "Instagram",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "ஸ்பாட்டிபய்",
+      "correct": "Spotify",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "ஸ்பாட்டிபாய்",
+      "correct": "Spotify",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "ஸ்பாடிபை",
+      "correct": "Spotify",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "spotfy",
+      "correct": "Spotify",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "spotif",
+      "correct": "Spotify",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "குரூம்",
+      "correct": "Chrome",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "க்ரூம்",
+      "correct": "Chrome",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "chrom",
+      "correct": "Chrome",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "chorme",
+      "correct": "Chrome",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "setings",
+      "correct": "settings",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "scrol doun",
+      "correct": "scroll down",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "scrol up",
+      "correct": "scroll up",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "go bak",
+      "correct": "go back",
+      "caseInsensitive": true
+    }
+  ],
+  "thunglish_words": [
+    {
+      "word": "naan",
+      "tamil": "நான்"
+    },
+    {
+      "word": "nan",
+      "tamil": "நான்"
+    },
+    {
+      "word": "na",
+      "tamil": "நான்"
+    },
+    {
+      "word": "nee",
+      "tamil": "நீ"
+    },
+    {
+      "word": "neenga",
+      "tamil": "நீங்கள்"
+    },
+    {
+      "word": "neengal",
+      "tamil": "நீங்கள்"
+    },
+    {
+      "word": "unga",
+      "tamil": "உங்க"
+    },
+    {
+      "word": "ungal",
+      "tamil": "உங்கள்"
+    },
+    {
+      "word": "en",
+      "tamil": "என்"
+    },
+    {
+      "word": "enna",
+      "tamil": "என்ன"
+    },
+    {
+      "word": "ennaku",
+      "tamil": "எனக்கு"
+    },
+    {
+      "word": "enakku",
+      "tamil": "எனக்கு"
+    },
+    {
+      "word": "epdi",
+      "tamil": "எப்படி"
+    },
+    {
+      "word": "eppadi",
+      "tamil": "எப்படி"
+    },
+    {
+      "word": "iruka",
+      "tamil": "இருக்கா"
+    },
+    {
+      "word": "irukku",
+      "tamil": "இருக்கு"
+    },
+    {
+      "word": "irukken",
+      "tamil": "இருக்கேன்"
+    },
+    {
+      "word": "irukkinga",
+      "tamil": "இருக்கீங்க"
+    },
+    {
+      "word": "irukinga",
+      "tamil": "இருக்கீங்க"
+    },
+    {
+      "word": "sollu",
+      "tamil": "சொல்லு"
+    },
+    {
+      "word": "solu",
+      "tamil": "சொல்லு"
+    },
+    {
+      "word": "sollunga",
+      "tamil": "சொல்லுங்க"
+    },
+    {
+      "word": "solli",
+      "tamil": "சொல்லி"
+    },
+    {
+      "word": "venum",
+      "tamil": "வேணும்"
+    },
+    {
+      "word": "vendam",
+      "tamil": "வேண்டாம்"
+    },
+    {
+      "word": "pannu",
+      "tamil": "பண்ணு"
+    },
+    {
+      "word": "pannunga",
+      "tamil": "பண்ணுங்க"
+    },
+    {
+      "word": "pannuren",
+      "tamil": "பண்ணுறேன்"
+    },
+    {
+      "word": "panren",
+      "tamil": "பண்றேன்"
+    },
+    {
+      "word": "seri",
+      "tamil": "சரி"
+    },
+    {
+      "word": "sari",
+      "tamil": "சரி"
+    },
+    {
+      "word": "aama",
+      "tamil": "ஆமா"
+    },
+    {
+      "word": "ama",
+      "tamil": "ஆமா"
+    },
+    {
+      "word": "illa",
+      "tamil": "இல்ல"
+    },
+    {
+      "word": "illai",
+      "tamil": "இல்லை"
+    },
+    {
+      "word": "romba",
+      "tamil": "ரொம்ப"
+    },
+    {
+      "word": "konjam",
+      "tamil": "கொஞ்சம்"
+    },
+    {
+      "word": "ippo",
+      "tamil": "இப்போ"
+    },
+    {
+      "word": "ippa",
+      "tamil": "இப்ப"
+    },
+    {
+      "word": "innaiku",
+      "tamil": "இன்னைக்கு"
+    },
+    {
+      "word": "indru",
+      "tamil": "இன்று"
+    },
+    {
+      "word": "naalaiku",
+      "tamil": "நாளைக்கு"
+    },
+    {
+      "word": "nalai",
+      "tamil": "நாளை"
+    },
+    {
+      "word": "inga",
+      "tamil": "இங்க"
+    },
+    {
+      "word": "inge",
+      "tamil": "இங்கே"
+    },
+    {
+      "word": "anga",
+      "tamil": "அங்க"
+    },
+    {
+      "word": "ange",
+      "tamil": "அங்கே"
+    },
+    {
+      "word": "vandhu",
+      "tamil": "வந்து"
+    },
+    {
+      "word": "vanthu",
+      "tamil": "வந்து"
+    },
+    {
+      "word": "poga",
+      "tamil": "போக"
+    },
+    {
+      "word": "po",
+      "tamil": "போ"
+    },
+    {
+      "word": "paaru",
+      "tamil": "பாரு"
+    },
+    {
+      "word": "parunga",
+      "tamil": "பாருங்க"
+    },
+    {
+      "word": "nalla",
+      "tamil": "நல்ல"
+    },
+    {
+      "word": "nallaa",
+      "tamil": "நல்லா"
+    },
+    {
+      "word": "irundha",
+      "tamil": "இருந்தா"
+    },
+    {
+      "word": "irundhu",
+      "tamil": "இருந்து"
+    },
+    {
+      "word": "aachu",
+      "tamil": "ஆச்சு"
+    },
+    {
+      "word": "mudiyum",
+      "tamil": "முடியும்"
+    },
+    {
+      "word": "mudiyala",
+      "tamil": "முடியல"
+    },
+    {
+      "word": "yen",
+      "tamil": "ஏன்"
+    },
+    {
+      "word": "edhu",
+      "tamil": "எது"
+    },
+    {
+      "word": "ethu",
+      "tamil": "எது"
+    },
+    {
+      "word": "yaaru",
+      "tamil": "யாரு"
+    },
+    {
+      "word": "eppo",
+      "tamil": "எப்போ"
+    },
+    {
+      "word": "evlo",
+      "tamil": "எவ்வளவு"
+    },
+    {
+      "word": "evalavu",
+      "tamil": "எவ்வளவு"
+    },
+    {
+      "word": "unakku",
+      "tamil": "உனக்கு"
+    },
+    {
+      "word": "ungalukku",
+      "tamil": "உங்களுக்கு"
+    },
+    {
+      "word": "thanni",
+      "tamil": "தண்ணி"
+    },
+    {
+      "word": "saapdu",
+      "tamil": "சாப்பிடு"
+    },
+    {
+      "word": "sapdu",
+      "tamil": "சாப்பிடு"
+    },
+    {
+      "word": "saapten",
+      "tamil": "சாப்பிட்டேன்"
+    },
+    {
+      "word": "nandri",
+      "tamil": "நன்றி"
+    },
+    {
+      "word": "vanakkam",
+      "tamil": "வணக்கம்"
+    },
+    {
+      "word": "kadha",
+      "tamil": "கதை"
+    },
+    {
+      "word": "pesu",
+      "tamil": "பேசு"
+    },
+    {
+      "word": "pesunga",
+      "tamil": "பேசுங்க"
+    },
+    {
+      "word": "kelu",
+      "tamil": "கேளு"
+    },
+    {
+      "word": "kettu",
+      "tamil": "கேட்டு"
+    },
+    {
+      "word": "theriyum",
+      "tamil": "தெரியும்"
+    },
+    {
+      "word": "theriyala",
+      "tamil": "தெரியல"
+    },
+    {
+      "word": "puriyala",
+      "tamil": "புரியல"
+    },
+    {
+      "word": "puriyuthu",
+      "tamil": "புரியுது"
+    },
+    {
+      "word": "puriyudhu",
+      "tamil": "புரியுது"
+    },
+    {
+      "word": "idhu",
+      "tamil": "இது"
+    },
+    {
+      "word": "ithu",
+      "tamil": "இது"
+    },
+    {
+      "word": "panra",
+      "tamil": "பண்ற"
+    },
+    {
+      "word": "pannalam",
+      "tamil": "பண்ணலாம்"
+    },
+    {
+      "word": "kekudha",
+      "tamil": "கேக்குதா"
+    },
+    {
+      "word": "kekutha",
+      "tamil": "கேக்குதா"
+    },
+    {
+      "word": "satham",
+      "tamil": "சத்தம்"
+    },
+    {
+      "word": "pesariya",
+      "tamil": "பேசறியா"
+    },
+    {
+      "word": "varuma",
+      "tamil": "வருமா"
+    },
+    {
+      "word": "venam",
+      "tamil": "வேணாம்"
+    },
+    {
+      "word": "appuram",
+      "tamil": "அப்புறம்"
+    },
+    {
+      "word": "apram",
+      "tamil": "அப்புறம்"
+    },
+    {
+      "word": "nandha",
+      "tamil": "நந்தா"
+    },
+    {
+      "word": "thirumba",
+      "tamil": "திரும்ப"
+    }
+  ],
+  "english_pronunciations": [
+    {
+      "word": "hello",
+      "tamil": "ஹலோ"
+    },
+    {
+      "word": "hi",
+      "tamil": "ஹாய்"
+    },
+    {
+      "word": "hey",
+      "tamil": "ஹேய்"
+    },
+    {
+      "word": "how",
+      "tamil": "ஹவ்"
+    },
+    {
+      "word": "are",
+      "tamil": "ஆர்"
+    },
+    {
+      "word": "you",
+      "tamil": "யூ"
+    },
+    {
+      "word": "good",
+      "tamil": "குட்"
+    },
+    {
+      "word": "morning",
+      "tamil": "மார்னிங்"
+    },
+    {
+      "word": "afternoon",
+      "tamil": "ஆஃப்டர்நூன்"
+    },
+    {
+      "word": "evening",
+      "tamil": "ஈவ்னிங்"
+    },
+    {
+      "word": "night",
+      "tamil": "நைட்"
+    },
+    {
+      "word": "please",
+      "tamil": "ப்ளீஸ்"
+    },
+    {
+      "word": "thank",
+      "tamil": "தேங்க்"
+    },
+    {
+      "word": "thanks",
+      "tamil": "தேங்க்ஸ்"
+    },
+    {
+      "word": "welcome",
+      "tamil": "வெல்கம்"
+    },
+    {
+      "word": "cloud",
+      "tamil": "கிளவுட்"
+    },
+    {
+      "word": "brain",
+      "tamil": "பிரெயின்"
+    },
+    {
+      "word": "voice",
+      "tamil": "வாய்ஸ்"
+    },
+    {
+      "word": "start",
+      "tamil": "ஸ்டார்ட்"
+    },
+    {
+      "word": "stop",
+      "tamil": "ஸ்டாப்"
+    },
+    {
+      "word": "listen",
+      "tamil": "லிசன்"
+    },
+    {
+      "word": "listening",
+      "tamil": "லிசனிங்"
+    },
+    {
+      "word": "speak",
+      "tamil": "ஸ்பீக்"
+    },
+    {
+      "word": "speaking",
+      "tamil": "ஸ்பீக்கிங்"
+    },
+    {
+      "word": "reply",
+      "tamil": "ரிப்ளை"
+    },
+    {
+      "word": "answer",
+      "tamil": "ஆன்சர்"
+    },
+    {
+      "word": "help",
+      "tamil": "ஹெல்ப்"
+    },
+    {
+      "word": "internet",
+      "tamil": "இன்டர்நெட்"
+    },
+    {
+      "word": "network",
+      "tamil": "நெட்வொர்க்"
+    },
+    {
+      "word": "error",
+      "tamil": "எரர்"
+    },
+    {
+      "word": "today",
+      "tamil": "டுடே"
+    },
+    {
+      "word": "tomorrow",
+      "tamil": "டுமாரோ"
+    },
+    {
+      "word": "yes",
+      "tamil": "யெஸ்"
+    },
+    {
+      "word": "no",
+      "tamil": "நோ"
+    },
+    {
+      "word": "okay",
+      "tamil": "ஓகே"
+    },
+    {
+      "word": "ok",
+      "tamil": "ஓகே"
+    },
+    {
+      "word": "what",
+      "tamil": "வாட்"
+    },
+    {
+      "word": "need",
+      "tamil": "நீட்"
+    },
+    {
+      "word": "name",
+      "tamil": "நேம்"
+    },
+    {
+      "word": "my",
+      "tamil": "மை"
+    },
+    {
+      "word": "is",
+      "tamil": "இஸ்"
+    },
+    {
+      "word": "your",
+      "tamil": "யோர்"
+    },
+    {
+      "word": "i",
+      "tamil": "ஐ"
+    },
+    {
+      "word": "can",
+      "tamil": "கேன்"
+    },
+    {
+      "word": "do",
+      "tamil": "டூ"
+    },
+    {
+      "word": "this",
+      "tamil": "திஸ்"
+    },
+    {
+      "word": "that",
+      "tamil": "தாட்"
+    },
+    {
+      "word": "time",
+      "tamil": "டைம்"
+    },
+    {
+      "word": "number",
+      "tamil": "நம்பர்"
+    },
+    {
+      "word": "price",
+      "tamil": "பிரைஸ்"
+    },
+    {
+      "word": "rupees",
+      "tamil": "ரூபீஸ்"
+    },
+    {
+      "word": "app",
+      "tamil": "ஆப்"
+    },
+    {
+      "word": "phone",
+      "tamil": "ஃபோன்"
+    },
+    {
+      "word": "computer",
+      "tamil": "கம்ப்யூட்டர்"
+    },
+    {
+      "word": "settings",
+      "tamil": "செட்டிங்ஸ்"
+    },
+    {
+      "word": "message",
+      "tamil": "மெசேஜ்"
+    },
+    {
+      "word": "send",
+      "tamil": "செண்ட்"
+    },
+    {
+      "word": "offline",
+      "tamil": "ஆஃப்லைன்"
+    },
+    {
+      "word": "online",
+      "tamil": "ஆன்லைன்"
+    },
+    {
+      "word": "free",
+      "tamil": "ஃப்ரீ"
+    },
+    {
+      "word": "limit",
+      "tamil": "லிமிட்"
+    },
+    {
+      "word": "daily",
+      "tamil": "டெய்லி"
+    },
+    {
+      "word": "update",
+      "tamil": "அப்டேட்"
+    },
+    {
+      "word": "at",
+      "tamil": "அட்"
+    },
+    {
+      "word": "costs",
+      "tamil": "காஸ்ட்ஸ்"
+    },
+    {
+      "word": "cost",
+      "tamil": "காஸ்ட்"
+    },
+    {
+      "word": "the",
+      "tamil": "தி"
+    },
+    {
+      "word": "and",
+      "tamil": "அண்ட்"
+    },
+    {
+      "word": "for",
+      "tamil": "ஃபார்"
+    },
+    {
+      "word": "from",
+      "tamil": "ஃப்ரம்"
+    },
+    {
+      "word": "with",
+      "tamil": "வித்"
+    },
+    {
+      "word": "will",
+      "tamil": "வில்"
+    },
+    {
+      "word": "not",
+      "tamil": "நாட்"
+    },
+    {
+      "word": "tell",
+      "tamil": "டெல்"
+    },
+    {
+      "word": "me",
+      "tamil": "மீ"
+    },
+    {
+      "word": "about",
+      "tamil": "அபௌட்"
+    },
+    {
+      "word": "weather",
+      "tamil": "வெதர்"
+    },
+    {
+      "word": "news",
+      "tamil": "நியூஸ்"
+    },
+    {
+      "word": "music",
+      "tamil": "மியூசிக்"
+    },
+    {
+      "word": "video",
+      "tamil": "வீடியோ"
+    },
+    {
+      "word": "photo",
+      "tamil": "ஃபோட்டோ"
+    },
+    {
+      "word": "file",
+      "tamil": "ஃபைல்"
+    },
+    {
+      "word": "download",
+      "tamil": "டவுன்லோட்"
+    },
+    {
+      "word": "upload",
+      "tamil": "அப்லோட்"
+    },
+    {
+      "word": "connected",
+      "tamil": "கனெக்டட்"
+    },
+    {
+      "word": "connection",
+      "tamil": "கனெக்ஷன்"
+    },
+    {
+      "word": "working",
+      "tamil": "வொர்க்கிங்"
+    },
+    {
+      "word": "ready",
+      "tamil": "ரெடி"
+    },
+    {
+      "word": "done",
+      "tamil": "டன்"
+    },
+    {
+      "word": "failed",
+      "tamil": "ஃபெயில்ட்"
+    },
+    {
+      "word": "success",
+      "tamil": "சக்சஸ்"
+    },
+    {
+      "word": "have",
+      "tamil": "ஹேவ்"
+    },
+    {
+      "word": "now",
+      "tamil": "நவ்"
+    },
+    {
+      "word": "request",
+      "tamil": "ரிக்வெஸ்ட்"
+    },
+    {
+      "word": "complete",
+      "tamil": "கம்ப்ளீட்"
+    },
+    {
+      "word": "see",
+      "tamil": "சீ"
+    },
+    {
+      "word": "meet",
+      "tamil": "மீட்"
+    },
+    {
+      "word": "kingston",
+      "tamil": "கிங்ஸ்டன்"
+    },
+    {
+      "word": "uses",
+      "tamil": "யூசஸ்"
+    },
+    {
+      "word": "piper",
+      "tamil": "பைப்பர்"
+    },
+    {
+      "word": "rasa",
+      "tamil": "ரசா"
+    },
+    {
+      "word": "chatgpt",
+      "tamil": "சாட்ஜிபிடி"
+    },
+    {
+      "word": "openai",
+      "tamil": "ஓபன் ஏ ஐ"
+    },
+    {
+      "word": "cloudflare",
+      "tamil": "கிளவுட்ஃப்ளேர்"
+    },
+    {
+      "word": "github",
+      "tamil": "கிட்ஹப்"
+    },
+    {
+      "word": "termux",
+      "tamil": "டெர்மக்ஸ்"
+    },
+    {
+      "word": "poco",
+      "tamil": "போகோ"
+    },
+    {
+      "word": "xiaomi",
+      "tamil": "சியோமி"
+    },
+    {
+      "word": "meesho",
+      "tamil": "மீஷோ"
+    },
+    {
+      "word": "sherpa",
+      "tamil": "ஷெர்பா"
+    },
+    {
+      "word": "onnx",
+      "tamil": "ஓ என் என் எக்ஸ்"
+    },
+    {
+      "word": "neuron",
+      "tamil": "நியூரான்"
+    },
+    {
+      "word": "worker",
+      "tamil": "வொர்க்கர்"
+    },
+    {
+      "word": "emulator",
+      "tamil": "எமுலேட்டர்"
+    },
+    {
+      "word": "accessibility",
+      "tamil": "அக்செசிபிலிட்டி"
+    },
+    {
+      "word": "notification",
+      "tamil": "நோட்டிஃபிகேஷன்"
+    },
+    {
+      "word": "streaming",
+      "tamil": "ஸ்ட்ரீமிங்"
+    },
+    {
+      "word": "latency",
+      "tamil": "லேட்டன்சி"
+    },
+    {
+      "word": "benchmark",
+      "tamil": "பெஞ்ச்மார்க்"
+    },
+    {
+      "word": "multilingual",
+      "tamil": "மல்டிலிங்குவல்"
+    },
+    {
+      "word": "workspace",
+      "tamil": "வொர்க்ஸ்பேஸ்"
+    },
+    {
+      "word": "api",
+      "tamil": "ஏ பி ஐ"
+    },
+    {
+      "word": "https",
+      "tamil": "எச் டி டி பி எஸ்"
+    },
+    {
+      "word": "http",
+      "tamil": "எச் டி டி பி"
+    },
+    {
+      "word": "wifi",
+      "tamil": "வைஃபை"
+    },
+    {
+      "word": "gpu",
+      "tamil": "ஜி பி யூ"
+    },
+    {
+      "word": "cpu",
+      "tamil": "சி பி யூ"
+    },
+    {
+      "word": "apk",
+      "tamil": "ஏ பி கே"
+    },
+    {
+      "word": "sha256",
+      "tamil": "எஸ் எச் ஏ இருநூற்று ஐம்பத்தாறு"
+    }
+  ],
+  "app_names": [
+    {
+      "word": "JARVIS",
+      "tamil": "ஜார்விஸ்"
+    },
+    {
+      "word": "YouTube",
+      "tamil": "யூடியூப்"
+    },
+    {
+      "word": "Instagram",
+      "tamil": "இன்ஸ்டாகிராம்"
+    },
+    {
+      "word": "Spotify",
+      "tamil": "ஸ்பாட்டிஃபை"
+    },
+    {
+      "word": "Chrome",
+      "tamil": "குரோம்"
+    },
+    {
+      "word": "WhatsApp",
+      "tamil": "வாட்ஸ்அப்"
+    },
+    {
+      "word": "Google",
+      "tamil": "கூகுள்"
+    },
+    {
+      "word": "Android",
+      "tamil": "ஆண்ட்ராய்டு"
+    },
+    {
+      "word": "OpenAI",
+      "tamil": "ஓபன் ஏ ஐ"
+    },
+    {
+      "word": "ChatGPT",
+      "tamil": "சாட்ஜிபிடி"
+    },
+    {
+      "word": "Cloudflare",
+      "tamil": "கிளவுட்ஃப்ளேர்"
+    },
+    {
+      "word": "GitHub",
+      "tamil": "கிட்ஹப்"
+    },
+    {
+      "word": "Termux",
+      "tamil": "டெர்மக்ஸ்"
+    },
+    {
+      "word": "POCO",
+      "tamil": "போகோ"
+    },
+    {
+      "word": "Meesho",
+      "tamil": "மீஷோ"
+    },
+    {
+      "word": "Sketchware",
+      "tamil": "ஸ்கெட்ச்வேர்"
+    },
+    {
+      "word": "Gemini",
+      "tamil": "ஜெமினி"
+    },
+    {
+      "word": "Kling",
+      "tamil": "க்ளிங்"
+    },
+    {
+      "word": "CapCut",
+      "tamil": "கேப்கட்"
+    },
+    {
+      "word": "Telegram",
+      "tamil": "டெலிகிராம்"
+    },
+    {
+      "word": "Facebook",
+      "tamil": "ஃபேஸ்புக்"
+    },
+    {
+      "word": "TikTok",
+      "tamil": "டிக்டாக்"
+    },
+    {
+      "word": "Firefox",
+      "tamil": "ஃபயர்ஃபாக்ஸ்"
+    },
+    {
+      "word": "Gmail",
+      "tamil": "ஜிமெயில்"
+    },
+    {
+      "word": "Maps",
+      "tamil": "மேப்ஸ்"
+    }
+  ]
+}

@@ -26,14 +26,11 @@ object TamilSpeechText {
     )
 
     /** Corrects the common Tamil ASR rendering of the product name before commands/history are handled. */
-    fun normalizeAsrTranscript(input:String):String = input
-        .replace(Regex("(?<![\\p{L}\\p{M}])ஜார்வே(?![\\p{L}\\p{M}])"),"ஜார்விஸ்")
-        .replace(Regex("(?<![\\p{L}\\p{M}])ஜார்வி(?![\\p{L}\\p{M}])"),"ஜார்விஸ்")
-        .replace(Regex("(?<![\\p{L}\\p{M}])ஜார்வஸ்(?![\\p{L}\\p{M}])"),"ஜார்விஸ்")
+    fun normalizeAsrTranscript(input:String):String = com.kingston.jarvis.control.SpeechCommandNormalizer.correctForDisplay(input)
 
     /** Public token helpers for the multilingual router; display/subtitle text is never modified. */
-    fun isTamilTransliteration(token: String): Boolean = tamilWords.containsKey(token.lowercase().trim())
-    fun toTamilToken(token: String): String = tamilWords[token.lowercase().trim()] ?: token
+    fun isTamilTransliteration(token: String): Boolean = tamilWords.containsKey(token.lowercase().trim()) || VoiceLexiconData.thunglishWords().containsKey(token.lowercase().trim())
+    fun toTamilToken(token: String): String = tamilWords[token.lowercase().trim()] ?: VoiceLexiconData.thunglishWords()[token.lowercase().trim()] ?: token
 
     // Explicit readings for names and technical terms commonly spoken by JARVIS.
     // Unknown words are not silently guessed; extend this reviewed lexicon from pronunciation tests.
@@ -97,7 +94,7 @@ object TamilSpeechText {
         text = text.replace(Regex("\\bJARVIS\\b"), "ஜார்விஸ்").replace(Regex("\\bOK\\b"), "ஓகே")
         text = text.replace(Regex("\\b[A-Z]{2,5}\\b")) { token ->
             val key = token.value.lowercase()
-            englishPronunciationOverrides[key] ?: englishWords[key] ?: run {
+            englishPronunciationOverrides[key] ?: VoiceLexiconData.englishPronunciations()[key] ?: VoiceLexiconData.appNames()[key] ?: englishWords[key] ?: run {
                 val letters = mapOf('A' to "ஏ", 'B' to "பி", 'C' to "சி", 'D' to "டி", 'E' to "ஈ", 'F' to "எஃப்", 'G' to "ஜி", 'H' to "எச்", 'I' to "ஐ", 'J' to "ஜே", 'K' to "கே", 'L' to "எல்", 'M' to "எம்", 'N' to "என்", 'O' to "ஓ", 'P' to "பி", 'Q' to "க்யூ", 'R' to "ஆர்", 'S' to "எஸ்", 'T' to "டி", 'U' to "யூ", 'V' to "வி", 'W' to "டபிள்யூ", 'X' to "எக்ஸ்", 'Y' to "வை", 'Z' to "ஸெட்")
                 token.value.mapNotNull { letters[it] }.joinToString(" ")
             }
@@ -105,7 +102,7 @@ object TamilSpeechText {
         text = text.replace(Regex("[^\\p{L}\\p{M}\\s.,!?;:]"), " ")
         text = text.split(Regex("\\s+")).filter { it.isNotBlank() }.joinToString(" ") { token ->
             val key = token.lowercase().trim('.', ',', '!', '?', ';', ':', '\'', '’', '/')
-            val mapped = tamilWords[key] ?: englishPronunciationOverrides[key] ?: englishWords[key]
+            val mapped = tamilWords[key] ?: VoiceLexiconData.thunglishWords()[key] ?: englishPronunciationOverrides[key] ?: VoiceLexiconData.englishPronunciations()[key] ?: VoiceLexiconData.appNames()[key] ?: englishWords[key]
             if (mapped == null) token else token.replace(Regex("^[.,!?;:'’/]+|[.,!?;:'’/]+$"), "")
                 .let { mapped + token.takeLastWhile { c -> c in ".,!?:;/'’" } }
         }.replace(Regex("\\s+([.,!?;:])"), "$1").trim()

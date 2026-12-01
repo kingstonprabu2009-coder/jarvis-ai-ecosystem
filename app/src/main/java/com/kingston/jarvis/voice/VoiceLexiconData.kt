@@ -1,0 +1,57 @@
+package com.kingston.jarvis.voice
+
+/** Loads the single reviewed JSON lexicon shared by speech correction and Tamil-script TTS. */
+object VoiceLexiconData {
+    data class Correction(val wrong: String, val correct: String, val caseInsensitive: Boolean)
+    @Volatile private var loaded = false
+    @Volatile private var corrections: List<Correction> = emptyList()
+    @Volatile private var thunglish: Map<String, String> = emptyMap()
+    @Volatile private var english: Map<String, String> = emptyMap()
+    @Volatile private var apps: Map<String, String> = emptyMap()
+
+    @Synchronized fun loadJson(json: String) {
+        corrections = objects(json, "corrections").mapNotNull { row ->
+            val wrong = row["wrong"].orEmpty()
+            val correct = row["correct"].orEmpty()
+            if (wrong.isBlank() || correct.isBlank()) null else Correction(wrong, correct, row["caseInsensitive"] != "false")
+        }.sortedByDescending { it.wrong.length }
+        thunglish = wordMap(json, "thunglish_words")
+        english = wordMap(json, "english_pronunciations")
+        apps = wordMap(json, "app_names")
+        loaded = true
+    }
+
+    fun ensureLoaded() {
+        if (loaded) return
+        synchronized(this) {
+            if (loaded) return
+            val stream = javaClass.classLoader?.getResourceAsStream("voice_lexicon.json")
+            if (stream != null) stream.bufferedReader(Charsets.UTF_8).use { loadJson(it.readText()) }
+            else loaded = true
+        }
+    }
+
+    fun correctionRules(): List<Correction> { ensureLoaded(); return corrections }
+    fun thunglishWords(): Map<String, String> { ensureLoaded(); return thunglish }
+    fun englishPronunciations(): Map<String, String> { ensureLoaded(); return english }
+    fun appNames(): Map<String, String> { ensureLoaded(); return apps }
+
+    private fun wordMap(json: String, section: String): Map<String, String> = objects(json, section).mapNotNull { row ->
+        val word = row["word"]?.lowercase()?.trim().orEmpty()
+        val tamil = row["tamil"].orEmpty()
+        if (word.isBlank() || tamil.isBlank()) null else word to tamil
+    }.toMap()
+
+    private fun objects(json: String, section: String): List<Map<String, String>> {
+        val body = Regex("\\\"${Regex.escape(section)}\\\"\\s*:\\s*\\[(.*?)]", setOf(RegexOption.DOT_MATCHES_ALL))
+            .find(json)?.groupValues?.get(1) ?: return emptyList()
+        return Regex("\\{([^{}]*)}").findAll(body).map { match ->
+            val fields = mutableMapOf<String, String>()
+            Regex("\"([A-Za-z]+)\"\\s*:\\s*\"([^\"]*)\"")
+                .findAll(match.groupValues[1]).forEach { field -> fields[field.groupValues[1]] = field.groupValues[2] }
+            Regex("\"caseInsensitive\"\\s*:\\s*(true|false)")
+                .find(match.groupValues[1])?.let { fields["caseInsensitive"] = it.groupValues[1] }
+            fields
+        }.toList()
+    }
+}

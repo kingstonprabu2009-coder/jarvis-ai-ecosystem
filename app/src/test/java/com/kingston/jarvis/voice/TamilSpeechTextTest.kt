@@ -50,6 +50,24 @@ class TamilSpeechTextTest {
         assertEquals("ஜார்விஸ், வணக்கம்",TamilSpeechText.normalizeAsrTranscript("ஜார்வே, வணக்கம்"))
         assertEquals("ஜார்விஸ் பேசு",TamilSpeechText.normalizeAsrTranscript("ஜார்வி பேசு"))
         assertEquals("ஜார்விஸ்",TamilSpeechText.normalizeAsrTranscript("ஜார்வஸ்"))
+        assertEquals("JARVIS பேசு",TamilSpeechText.normalizeAsrTranscript("சார்வீஸ் பேசு"))
+        assertEquals("JARVIS பேசு",TamilSpeechText.normalizeAsrTranscript("ஆர்வீஸ் பேசு"))
+        assertEquals("JARVIS பேசு",TamilSpeechText.normalizeAsrTranscript("சேர்வீஸ் பேசு"))
+    }
+
+    @Test fun sharedJsonLexiconProvidesAtLeastOneHundredEnglishReadingsAndAppNames() {
+        val lexicon = VoiceLexiconData.englishPronunciations() + VoiceLexiconData.appNames()
+        assertTrue("Shared JSON must provide at least 100 reviewed English/app readings", lexicon.size >= 100)
+        lexicon.forEach { (word, tamil) ->
+            assertEquals("Missing Tamil-script reading for $word", tamil, TamilSpeechText.forSpeech(word))
+        }
+    }
+
+    @Test fun sharedJsonThunglishWordsFeedTheSameTamilSpeechConverter() {
+        val words = VoiceLexiconData.thunglishWords()
+        assertTrue(words.size >= 90)
+        assertEquals("கேக்குதா", words["kekudha"])
+        assertEquals("கேக்குதா", TamilSpeechText.forSpeech("kekudha"))
     }
 
     @Test fun bracketedTranslationsAndEmojiAreNotSpoken() {

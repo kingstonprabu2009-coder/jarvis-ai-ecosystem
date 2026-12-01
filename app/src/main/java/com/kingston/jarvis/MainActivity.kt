@@ -57,6 +57,7 @@ import com.kingston.jarvis.brain.BrainTaskStore
 import com.kingston.jarvis.brain.PromptLibraryEntry
 import com.kingston.jarvis.brain.PromptLibraryStore
 import com.kingston.jarvis.control.DeviceActionExecutor
+import com.kingston.jarvis.control.SpeechCommandNormalizer
 import com.kingston.jarvis.brain.LocalModelManager
 import com.kingston.jarvis.media.VideoEditor
 import com.kingston.jarvis.media.VideoExportResult
@@ -514,10 +515,11 @@ class MainActivity:ComponentActivity(){
         }
     }
     val submitTranscript:(Int,TranscriptCapture,String)->Unit = { sessionId, capture, detail ->
-        val transcript=capture.text
+        val transcript=SpeechCommandNormalizer.correctForDisplay(capture.text)
+        val correctedCapture=capture.copy(text=transcript)
         val audioSeconds=capture.audioSeconds
         if(liveSessionActive && liveSessionId==sessionId) {
-            liveUtteranceJoiner.beginReply(capture)
+            liveUtteranceJoiner.beginReply(correctedCapture)
             responseInFlight=true
             val replyEpoch=liveReplyGeneration.incrementAndGet()
             liveStageTimings="STT first partial ${capture.firstPartialMs}ms · capture ${capture.captureMs}ms · finalization ${capture.finalizationMs}ms"

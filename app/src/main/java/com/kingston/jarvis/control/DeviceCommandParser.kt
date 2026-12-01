@@ -11,7 +11,7 @@ data class DeviceCommand(val type: DeviceCommandType, val value: String = "")
 
 object DeviceCommandParser {
     fun parse(input: String): List<DeviceCommand>? {
-        val raw = SpeechCommandNormalizer.normalize(input)
+        val raw = SpeechCommandNormalizer.normalizeCommand(input)
         if (raw.isEmpty()) return null
         if (raw.equals("stop", true) || raw.equals("jarvis stop", true) || raw.equals("jarvis, stop", true)) {
             return listOf(DeviceCommand(DeviceCommandType.STOP))
