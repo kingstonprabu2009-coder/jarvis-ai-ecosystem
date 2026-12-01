@@ -4,7 +4,7 @@ package com.kingston.jarvis.control
 enum class DeviceCommandType {
     STOP, BACK, HOME, RECENTS, SCROLL_UP, SCROLL_DOWN, MOVE_LEFT, MOVE_RIGHT, MOVE_UP, MOVE_DOWN,
     TAP, READ_SCREEN, READ_DASHBOARD, VOLUME_UP, VOLUME_DOWN, MUTE, BRIGHTNESS, OPEN_APP,
-    OPEN_AND_PLAY, PLAY_LAST, PAUSE_MEDIA, SEARCH_WEB, SEARCH_MUSIC, SEARCH_VIDEO, BLOCKED, CONFIRM_REQUIRED
+    OPEN_AND_PLAY, PLAY_LAST, PAUSE_MEDIA, SEARCH_WEB, SEARCH_MUSIC, SEARCH_VIDEO, BLOCKED, CONFIRM_REQUIRED, CLARIFY
 }
 
 data class DeviceCommand(val type: DeviceCommandType, val value: String = "")
@@ -18,6 +18,15 @@ object DeviceCommandParser {
         }
         val clean = applyCorrection(raw.replace(Regex("(?i)^jarvis[, ]+"), "").trim())
         if (clean.isEmpty()) return null
+        Regex("(?i)^(?:open|launch)\\s+(yout|you|inst|insta|spot|spotif|chro|chrom)$").find(clean)?.let { match ->
+            val suggestion = when (match.groupValues[1].lowercase()) {
+                "yout", "you" -> "YouTube"
+                "inst", "insta" -> "Instagram"
+                "spot", "spotif" -> "Spotify"
+                else -> "Chrome"
+            }
+            return listOf(DeviceCommand(DeviceCommandType.CLARIFY, "Did you mean $suggestion?"))
+        }
         if (com.kingston.jarvis.security.SafetyPolicy.isFinancialIntent(clean) || com.kingston.jarvis.security.SafetyPolicy.isRestrictedIntent(clean)) return listOf(DeviceCommand(DeviceCommandType.BLOCKED))
         if (com.kingston.jarvis.security.SafetyPolicy.requiresConfirmation(clean)) return listOf(DeviceCommand(DeviceCommandType.CONFIRM_REQUIRED))
 

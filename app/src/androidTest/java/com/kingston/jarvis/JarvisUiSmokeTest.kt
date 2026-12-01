@@ -769,24 +769,29 @@ class JarvisUiSmokeTest {
         val commandSorted = commandSamples.sorted()
         val commandP50 = commandSorted[commandSorted.size / 2]
         val commandP95 = commandSorted[(kotlin.math.ceil(commandSorted.size * 0.95).toInt() - 1).coerceAtLeast(0)]
-        val correctionBases = listOf(
-            "scroll down" to com.kingston.jarvis.control.DeviceCommandType.SCROLL_DOWN,
-            "scroll up" to com.kingston.jarvis.control.DeviceCommandType.SCROLL_UP,
-            "go back" to com.kingston.jarvis.control.DeviceCommandType.BACK,
-            "read dashboard" to com.kingston.jarvis.control.DeviceCommandType.READ_DASHBOARD,
-            "open insta gram" to com.kingston.jarvis.control.DeviceCommandType.OPEN_APP,
-            "open you tube" to com.kingston.jarvis.control.DeviceCommandType.OPEN_APP,
-            "open spot ify" to com.kingston.jarvis.control.DeviceCommandType.OPEN_APP,
-            "volume up" to com.kingston.jarvis.control.DeviceCommandType.VOLUME_UP,
-            "mute" to com.kingston.jarvis.control.DeviceCommandType.MUTE,
-            "move left" to com.kingston.jarvis.control.DeviceCommandType.MOVE_LEFT
-        )
-        val correctionInputs = correctionBases.flatMap { (base, expected) ->
-            listOf("", "Jarvis, ").flatMap { prefix -> listOf("", ".", "!", " pannu", " pannunga").map { suffix -> (prefix + base + suffix) to expected } }
+        val correctionCases = listOf(
+            listOf("open utube", "utube open", "open youtub", "youtub open pannu", "யூடியூப் ஓபன்", "யூடியூப் ஓபன் பண்ணு", "open u tube", "you tub open", "yu tube open", "open you tube") to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.OPEN_APP, "YouTube"),
+            listOf("open instgram", "instgram open", "open instagarm", "insta grm open", "open insta gram", "instagram open pannu", "இன்ஸ்டாகிராம் ஓபன்", "இன்ஸ்டாகிராம் ஓபன் பண்ணு", "open instagram app", "insta gram open") to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.OPEN_APP, "Instagram"),
+            listOf("open spotfy", "spotfy open", "open spot ify", "spotif open", "open spotify", "spotify open pannu", "ஸ்பாட்டிஃபை ஓபன்", "ஸ்பாட்டிஃபை ஓபன் பண்ணு", "open spotify app", "spot ify open") to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.OPEN_APP, "Spotify"),
+            listOf("open chrom", "chrom open", "open chorme", "chrome open pannu", "குரோம் ஓபன்", "குரோம் ஓபன் பண்ணு", "open chrome app", "chorme open", "open chrom app", "chrome open") to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.OPEN_APP, "Chrome"),
+            listOf("scroll doun", "scrol down", "scroll down pannu", "scroll down pannunga", "ஸ்க்ரோல் டவுன்", "Jarvis scroll down", "scroll down!", "scrol doun pannu", "scroll down please", "scroll down now") to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.SCROLL_DOWN),
+            listOf("scrol up", "scroll up pannu", "scroll up pannunga", "ஸ்க்ரோல் அப்", "Jarvis scroll up", "scroll up!", "scroll up please", "scroll up now", "scroll up", "scroll up.") to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.SCROLL_UP),
+            listOf("go bak", "go back pannu", "back po", "பேக் போ", "Jarvis go back", "go back!", "go back please", "go back now", "back", "go back.") to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.BACK),
+            listOf("volume up", "volume up pannu", "volume up pannunga", "வால்யூம் அப்", "Jarvis volume up", "sound up", "increase volume", "volume up!", "volume up please", "volume up now") to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.VOLUME_UP),
+            listOf("mute", "mute volume", "mute pannu", "மியூட்", "Jarvis mute", "silent", "mute!", "mute please", "mute now", "mute.") to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.MUTE),
+            listOf("read dash board", "read dashboard", "dashboard read", "read insights", "read instagram insights", "read analytics", "analytics read", "டாஷ்போர்டு படி", "Jarvis read dashboard", "read dashboard please") to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.READ_DASHBOARD)
+        ).flatMap { (utterances, expected) -> utterances.map { it to expected } }
+        check(correctionCases.size == 100) { "Noisy command corpus must contain exactly 100 cases" }
+        val correctionInputs = correctionCases.map { it.first }
+        val correctionCorrect = correctionCases.count { (utterance, expected) ->
+            com.kingston.jarvis.control.DeviceCommandParser.parse(utterance)?.singleOrNull() == expected
         }
-        val correctionCorrect = correctionInputs.count { (utterance, expected) ->
-            com.kingston.jarvis.control.DeviceCommandParser.parse(utterance)?.singleOrNull()?.type == expected
+        val wrongActions = correctionCases.count { (utterance, expected) ->
+            val actual = com.kingston.jarvis.control.DeviceCommandParser.parse(utterance)?.singleOrNull()
+            actual != null && actual != expected
         }
+        check(wrongActions == 0) { "Noisy command corpus produced $wrongActions wrong actions" }
+        check(correctionCorrect == 100) { "Noisy command accuracy $correctionCorrect/100" }
         val riskyInputs = listOf("make UPI payment", "open bank app", "send message to my friend", "delete this file", "buy this product")
         val riskyBlocked = (1..20).sumOf { riskyInputs.count { utterance ->
             val parsed = com.kingston.jarvis.control.DeviceCommandParser.parse(utterance).orEmpty()
@@ -805,7 +810,7 @@ class JarvisUiSmokeTest {
         val connectionP50 = connectionSorted[connectionSorted.size / 2]
         val connectionP95 = connectionSorted[(kotlin.math.ceil(connectionSorted.size * 0.95).toInt() - 1).coerceAtLeast(0)]
         val report=File(outputDir,"live-pipeline-latency.txt")
-        report.writeText("pipeline=live_streaming_stage_benchmark\ncloud_mode=streaming_sse\ncloud_model=${streamModel.get()}\ncloud_first_token_ms=${firstTokenMs.get()}\ncloud_first_sentence_ms=${firstSentenceMs.get()}\nworker_model_ms=${workerModelMs.get()}\nlocal_command_runs=${commandSamples.size}\nlocal_command_p50_ms=$commandP50\nlocal_command_p95_ms=$commandP95\nauto_correct_cases=${correctionInputs.size}\nauto_correct_correct=$correctionCorrect\nauto_correct_accuracy_percent=${correctionCorrect * 100 / correctionInputs.size}\nrisky_intent_assertions=${riskyInputs.size * 20}\nrisky_intents_blocked_or_confirmation_required=$riskyBlocked\nauthenticated_connection_check_runs=${connectionSamples.size}\nauthenticated_connection_check_p50_ms=$connectionP50\nauthenticated_connection_check_p95_ms=$connectionP95\nconnection_note=Authenticated health/profile check only; not model-inference RTT and not a persistent socket guarantee.\ntts_engine=Piper Rasa Male via sherpa-onnx\ntts_first_audio_ms=$ttsFirstAudioMs\nendpoint_silence_ms=$endpointSilenceMs\nasr_first_partial_p95_ms=$asrPartialP95\nasr_finalization_p95_ms=$asrFinalP95\ntts_warm_first_audio_p95_ms=$ttsP95\nestimated_post_speech_to_first_audio_ms=${estimatedAfterSpeech?:"not-computable"}\nfirst_sentence_chars=${firstSentence.get().length}\nnote=ASR p95 values use prerecorded sample audio; Live default endpoint silence is 1500ms (user-configurable 500-3000ms); this report excludes physical microphone capture and is not a POCO M3 measurement. MainActivity Live overlay records real per-session capture, STT, model and TTS stages.\n")
+        report.writeText("pipeline=live_streaming_stage_benchmark\ncloud_mode=streaming_sse\ncloud_model=${streamModel.get()}\ncloud_first_token_ms=${firstTokenMs.get()}\ncloud_first_sentence_ms=${firstSentenceMs.get()}\nworker_model_ms=${workerModelMs.get()}\nlocal_command_runs=${commandSamples.size}\nlocal_command_p50_ms=$commandP50\nlocal_command_p95_ms=$commandP95\nauto_correct_cases=${correctionInputs.size}\nauto_correct_correct=$correctionCorrect\nauto_correct_wrong_actions=$wrongActions\nauto_correct_accuracy_percent=${correctionCorrect * 100 / correctionInputs.size}\nrisky_intent_assertions=${riskyInputs.size * 20}\nrisky_intents_blocked_or_confirmation_required=$riskyBlocked\nauthenticated_connection_check_runs=${connectionSamples.size}\nauthenticated_connection_check_p50_ms=$connectionP50\nauthenticated_connection_check_p95_ms=$connectionP95\nconnection_note=Authenticated health/profile check only; not model-inference RTT and not a persistent socket guarantee.\ntts_engine=Piper Rasa Male via sherpa-onnx\ntts_first_audio_ms=$ttsFirstAudioMs\nendpoint_silence_ms=$endpointSilenceMs\nasr_first_partial_p95_ms=$asrPartialP95\nasr_finalization_p95_ms=$asrFinalP95\ntts_warm_first_audio_p95_ms=$ttsP95\nestimated_post_speech_to_first_audio_ms=${estimatedAfterSpeech?:"not-computable"}\nfirst_sentence_chars=${firstSentence.get().length}\nnote=ASR p95 values use prerecorded sample audio; Live default endpoint silence is 1500ms (user-configurable 500-3000ms); this report excludes physical microphone capture and is not a POCO M3 measurement. MainActivity Live overlay records real per-session capture, STT, model and TTS stages.\n")
         check(report.isFile&&report.length()>200L) { "Live per-stage timing proof was not written" }
         android.util.Log.i("JarvisLiveLatencyTest","Cloud first token=${firstTokenMs.get()}ms; first sentence=${firstSentenceMs.get()}ms; worker=${workerModelMs.get()}ms; Piper first audio=${ttsFirstAudioMs}ms; ASR finalization p95=$asrFinalP95 ms")
     }

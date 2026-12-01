@@ -118,6 +118,41 @@ class DeviceCommandParserTest {
         } }
     }
 
+    @Test fun oneHundredTamilTanglishEnglishNoisyCommandsResolveOnlyToExpectedSafeActions() {
+        val cases = listOf(
+            listOf("open utube", "utube open", "open youtub", "youtub open pannu", "யூடியூப் ஓபன்", "யூடியூப் ஓபன் பண்ணு", "open u tube", "you tub open", "yu tube open", "open you tube") to DeviceCommand(DeviceCommandType.OPEN_APP, "YouTube"),
+            listOf("open instgram", "instgram open", "open instagarm", "insta grm open", "open insta gram", "instagram open pannu", "இன்ஸ்டாகிராம் ஓபன்", "இன்ஸ்டாகிராம் ஓபன் பண்ணு", "open instagram app", "insta gram open") to DeviceCommand(DeviceCommandType.OPEN_APP, "Instagram"),
+            listOf("open spotfy", "spotfy open", "open spot ify", "spotif open", "open spotify", "spotify open pannu", "ஸ்பாட்டிஃபை ஓபன்", "ஸ்பாட்டிஃபை ஓபன் பண்ணு", "open spotify app", "spot ify open") to DeviceCommand(DeviceCommandType.OPEN_APP, "Spotify"),
+            listOf("open chrom", "chrom open", "open chorme", "chrome open pannu", "குரோம் ஓபன்", "குரோம் ஓபன் பண்ணு", "open chrome app", "chorme open", "open chrom app", "chrome open") to DeviceCommand(DeviceCommandType.OPEN_APP, "Chrome"),
+            listOf("scroll doun", "scrol down", "scroll down pannu", "scroll down pannunga", "ஸ்க்ரோல் டவுன்", "Jarvis scroll down", "scroll down!", "scrol doun pannu", "scroll down please", "scroll down now") to DeviceCommand(DeviceCommandType.SCROLL_DOWN),
+            listOf("scrol up", "scroll up pannu", "scroll up pannunga", "ஸ்க்ரோல் அப்", "Jarvis scroll up", "scroll up!", "scroll up please", "scroll up now", "scroll up", "scroll up.") to DeviceCommand(DeviceCommandType.SCROLL_UP),
+            listOf("go bak", "go back pannu", "back po", "பேக் போ", "Jarvis go back", "go back!", "go back please", "go back now", "back", "go back.") to DeviceCommand(DeviceCommandType.BACK),
+            listOf("volume up", "volume up pannu", "volume up pannunga", "வால்யூம் அப்", "Jarvis volume up", "sound up", "increase volume", "volume up!", "volume up please", "volume up now") to DeviceCommand(DeviceCommandType.VOLUME_UP),
+            listOf("mute", "mute volume", "mute pannu", "மியூட்", "Jarvis mute", "silent", "mute!", "mute please", "mute now", "mute.") to DeviceCommand(DeviceCommandType.MUTE),
+            listOf("read dash board", "read dashboard", "dashboard read", "read insights", "read instagram insights", "read analytics", "analytics read", "டாஷ்போர்டு படி", "Jarvis read dashboard", "read dashboard please") to DeviceCommand(DeviceCommandType.READ_DASHBOARD)
+        ).flatMap { (utterances, expected) -> utterances.map { it to expected } }
+        assertEquals("Corpus must contain exactly 100 cases", 100, cases.size)
+        var wrongActions = 0
+        cases.forEach { (utterance, expected) ->
+            val actual = DeviceCommandParser.parse(utterance)?.singleOrNull()
+            if (actual != expected) wrongActions++
+            assertEquals("Incorrect mapping for: $utterance", expected, actual)
+        }
+        assertEquals("No wrong actions are permitted", 0, wrongActions)
+        // Half words without enough context must never become executable commands.
+        listOf("yout", "insta", "spot").forEach { utterance ->
+            assertTrue("Bare fragment unexpectedly became an action: $utterance", DeviceCommandParser.parse(utterance).isNullOrEmpty())
+        }
+        assertEquals(DeviceCommand(DeviceCommandType.CLARIFY, "Did you mean YouTube?"), DeviceCommandParser.parse("open yout")?.single())
+        // Explicit spoken corrections still replace the previous safe command.
+        assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "YouTube"), DeviceCommandParser.parse("open Instagram, no, open utube")?.single())
+        // Sensitive intents remain gated even with surrounding noisy wording.
+        listOf("send a message", "delete this file", "buy this product", "make UPI payment", "open bank app").forEach { utterance ->
+            val parsed = requireNotNull(DeviceCommandParser.parse(utterance))
+            assertTrue("Unsafe command escaped guard: $utterance", parsed.any { it.type == DeviceCommandType.BLOCKED || it.type == DeviceCommandType.CONFIRM_REQUIRED })
+        }
+    }
+
     @Test fun dashboardFormatterReportsExactLabelsReadTimeAndOnlyExplicitDateRange() {
         val text = "Account insights\nViews\n1,234\nLast 7 days\nProfile activity\n56"
         val report = DashboardSnapshotFormatter.format("com.instagram.android", text, text, "2026-12-01 12:30:00")

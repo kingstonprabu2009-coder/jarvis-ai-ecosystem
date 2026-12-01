@@ -24,6 +24,7 @@ object DeviceActionExecutor {
 
     fun execute(context:Context,input:String):DeviceActionResult? {
         val commands=DeviceCommandParser.parse(input)?:return null
+        commands.firstOrNull { it.type == DeviceCommandType.CLARIFY }?.let { return DeviceActionResult(it.value) }
         when(DeviceActionSafetyGate.evaluate(commands)) {
             DeviceActionGateDecision.STOP -> {cancelPendingActions();return DeviceActionResult("Stopping the Live session.",stopSession=true)}
             DeviceActionGateDecision.BLOCKED -> return DeviceActionResult("Blocked by JARVIS safety policy.")
@@ -120,6 +121,7 @@ object DeviceActionExecutor {
             DeviceCommandType.SEARCH_MUSIC->openSearch(context,"https://open.spotify.com/search/${Uri.encode(command.value)}","com.spotify.music","Spotify",command.value)
             DeviceCommandType.SEARCH_VIDEO->openSearch(context,"https://www.youtube.com/results?search_query=${Uri.encode(command.value)}","com.google.android.youtube","YouTube",command.value)
             DeviceCommandType.STOP->DeviceActionResult("Stopping the Live session.",stopSession=true)
+            DeviceCommandType.CLARIFY->DeviceActionResult(command.value)
             DeviceCommandType.BLOCKED,DeviceCommandType.CONFIRM_REQUIRED->error("Handled above")
         }
     }
