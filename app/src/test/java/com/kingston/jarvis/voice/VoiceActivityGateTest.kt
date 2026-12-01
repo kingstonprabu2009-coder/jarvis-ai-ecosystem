@@ -51,4 +51,34 @@ class VoiceActivityGateTest {
         assertEquals(500L, VoiceActivityGate.effectiveSilenceMs("normal sentence", 100L))
         assertEquals(3_000L, VoiceActivityGate.effectiveSilenceMs("normal sentence", 5_000L))
     }
+    @Test fun pauseSliderUsesQuarterSecondStepsAndMigratesOldHalfSecondDefaultOnce() {
+        assertEquals(0.5f, VoiceActivityGate.quantizePauseSeconds(0.51f), 0.0001f)
+        assertEquals(0.75f, VoiceActivityGate.quantizePauseSeconds(0.74f), 0.0001f)
+        assertEquals(1.5f, VoiceActivityGate.quantizePauseSeconds(1.62f), 0.0001f)
+        assertEquals(3.0f, VoiceActivityGate.quantizePauseSeconds(3.2f), 0.0001f)
+        assertEquals(1.5f, VoiceActivityGate.migratePauseSeconds(0.5f, false), 0.0001f)
+        assertEquals(0.5f, VoiceActivityGate.migratePauseSeconds(0.5f, true), 0.0001f)
+        assertEquals(2.0f, VoiceActivityGate.migratePauseSeconds(2.0f, false), 0.0001f)
+    }
+
+    @Test fun finalizationWatchdogExpiresAtThreeSecondsAndUsesPartialText() {
+        val started = 10_000L
+        assertFalse(com.kingston.jarvis.voice.SherpaDecodePolicy.watchdogExpired(started, 12_999L))
+        assertTrue(com.kingston.jarvis.voice.SherpaDecodePolicy.watchdogExpired(started, 13_000L))
+        assertEquals("recognized partial", com.kingston.jarvis.voice.SherpaDecodePolicy.selectTranscript("", " recognized partial "))
+        assertEquals("complete final", com.kingston.jarvis.voice.SherpaDecodePolicy.selectTranscript(" complete final ", "partial"))
+    }
+
+    @Test fun sherpaDecodeDrainStopsAtThePerChunkIterationLimit() {
+        var decodeCalls = 0
+        val result = com.kingston.jarvis.voice.SherpaDecodePolicy.drainReady(
+            isReady = { true },
+            decode = { decodeCalls++ },
+            maxIterations = 2,
+        )
+        assertEquals(2, decodeCalls)
+        assertEquals(2, result.iterations)
+        assertTrue(result.limitReached)
+    }
+
 }

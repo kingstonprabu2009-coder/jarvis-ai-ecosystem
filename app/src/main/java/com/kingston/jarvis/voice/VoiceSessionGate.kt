@@ -1,5 +1,7 @@
 package com.kingston.jarvis.voice
 
+import kotlin.math.roundToInt
+
 /** Small, synchronized session gate shared by capture, cloud, playback and STOP callbacks. */
 enum class VoiceStage { STOPPED, LISTENING, THINKING, SPEAKING, RECOVERING }
 
@@ -77,6 +79,16 @@ object VoiceActivityGate {
     const val MIN_CONFIGURABLE_SILENCE_MS = 500L
     const val MAX_CONFIGURABLE_SILENCE_MS = 3_000L
     const val END_OF_SPEECH_SILENCE_MS = DEFAULT_END_OF_SPEECH_SILENCE_MS
+
+    /** Migrate the old persisted 0.5 s default once; preserve all other user choices. */
+    fun migratePauseSeconds(storedSeconds: Float?, alreadyMigrated: Boolean): Float {
+        val stored = storedSeconds?.coerceIn(0.5f, 3.0f) ?: 1.5f
+        return if (!alreadyMigrated && storedSeconds != null && storedSeconds <= 0.5f) 1.5f else stored
+    }
+
+    /** Snap the Settings slider to quarter-second increments. */
+    fun quantizePauseSeconds(value: Float): Float =
+        ((value.coerceIn(0.5f, 3.0f) * 4f).roundToInt() / 4f).coerceIn(0.5f, 3.0f)
 
     /** RMS level is normalized and amplified by the capture path; this rejects quiet room noise. */
     fun isSpeech(level: Float): Boolean = level >= 0.025f

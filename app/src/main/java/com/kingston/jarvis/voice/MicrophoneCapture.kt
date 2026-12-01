@@ -202,7 +202,7 @@ class MicrophoneCapture {
                     if (ended) {
                         val captureMs = (now - utteranceStartedMs).coerceAtLeast(0L)
                         val finalizeStarted = SystemClock.elapsedRealtimeNanos()
-                        val finalText = asr.finishAndReset(stream)
+                        val finalText = asr.finishAndReset(stream, lastPartial)
                         val finalizationMs = (SystemClock.elapsedRealtimeNanos() - finalizeStarted) / 1_000_000L
                         val audioSeconds = sampleCount.toDouble() / sampleRate
                         android.util.Log.i("JarvisLiveMic", "Utterance finalized; persistent stream reset; chars=${finalText.length} audio_s=${"%.2f".format(audioSeconds)}")

@@ -184,7 +184,14 @@ class MainActivity:ComponentActivity(){
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
     val voicePrefs=remember{context.getSharedPreferences("jarvis_voice_prefs_v1",android.content.Context.MODE_PRIVATE)}
     var speechSpeed by remember{mutableStateOf(SpeechSpeed.clamp(voicePrefs.getFloat("speech_speed",SpeechSpeed.DEFAULT)))}
-    var livePauseSeconds by remember{mutableFloatStateOf(voicePrefs.getFloat("live_pause_seconds",1.5f).coerceIn(0.5f,3.0f))}
+    val initialLivePauseSeconds=remember(voicePrefs){
+        val alreadyMigrated=voicePrefs.getBoolean("live_pause_default_migrated_1_5",false)
+        val stored=if(voicePrefs.contains("live_pause_seconds"))voicePrefs.getFloat("live_pause_seconds",1.5f) else null
+        val migrated=com.kingston.jarvis.voice.VoiceActivityGate.migratePauseSeconds(stored,alreadyMigrated)
+        voicePrefs.edit().putFloat("live_pause_seconds",migrated).putBoolean("live_pause_default_migrated_1_5",true).apply()
+        migrated
+    }
+    var livePauseSeconds by remember{mutableFloatStateOf(initialLivePauseSeconds)}
     val livePauseMs=remember{java.util.concurrent.atomic.AtomicLong((livePauseSeconds*1000f).toLong())}
     var batterySaver by remember{mutableStateOf(settingsPrefs.getBoolean("battery_saver",false))}
     var soundsOn by remember{mutableStateOf(settingsPrefs.getBoolean("sounds",true))}
@@ -1261,15 +1268,15 @@ class MainActivity:ComponentActivity(){
                         Slider(
                             value=livePauseSeconds,
                             onValueChange={value->
-                                livePauseSeconds=((value*10f).toInt()/10f).coerceIn(0.5f,3.0f)
+                                livePauseSeconds=com.kingston.jarvis.voice.VoiceActivityGate.quantizePauseSeconds(value)
                                 livePauseMs.set((livePauseSeconds*1000f).toLong())
                                 voicePrefs.edit().putFloat("live_pause_seconds",livePauseSeconds).apply()
                             },
                             valueRange=0.5f..3.0f,
-                            steps=24,
+                            steps=9,
                             modifier=Modifier.fillMaxWidth().testTag("live-pause-slider")
                         )
-                        Text("Default 1.5 s · incomplete phrases wait at least 2.5 s · complete simple commands can finish at 0.5 s",color=muted,fontSize=9.sp)
+                        Text("Default 1.5 s · 0.25 s slider steps · 3 s finalization watchdog uses partial text if endpoint stalls",color=muted,fontSize=9.sp)
                         Text("Warm engine: ${if(ttsWarmReady) "READY" else "LOADING"} · $ttsWarmStatus",color=muted,fontSize=9.sp)
                         Text("Language",color=cyan,fontSize=14.sp)
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}

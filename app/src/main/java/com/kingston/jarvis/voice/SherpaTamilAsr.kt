@@ -64,7 +64,13 @@ class SherpaTamilAsr(context: Context) {
                 val warmStream = loaded.createStream()
                 try {
                     warmStream.acceptWaveform(FloatArray(3200), 16000)
-                    while (loaded.isReady(warmStream)) loaded.decode(warmStream)
+                    val warmDrain = SherpaDecodePolicy.drainReady(
+                        isReady = { loaded.isReady(warmStream) },
+                        decode = { loaded.decode(warmStream) },
+                    )
+                    if (warmDrain.limitReached) android.util.Log.w(
+                        "JarvisSherpaAsr", "Warmup decode budget reached; remaining encoder frames deferred"
+                    )
                 } finally { warmStream.release() }
                 android.util.Log.i("JarvisSherpaAsr", "Tiny Malaysian streaming ASR model loaded and decoder warmed successfully")
                 if (disposed) {
@@ -86,7 +92,13 @@ class SherpaTamilAsr(context: Context) {
     fun accept(stream: OnlineStream, samples: FloatArray, sampleRate: Int = 16000) = stream.acceptWaveform(samples, sampleRate)
     fun decodeReady(stream: OnlineStream) {
         val engine = requireNotNull(recognizer) { "Tamil ASR is not ready" }
-        while (engine.isReady(stream)) engine.decode(stream)
+        val result = SherpaDecodePolicy.drainReady(
+            isReady = { engine.isReady(stream) },
+            decode = { engine.decode(stream) },
+        )
+        if (result.limitReached) android.util.Log.w(
+            "JarvisSherpaAsr", "Per-chunk decode budget reached; iterations=${result.iterations}"
+        )
     }
     fun text(stream: OnlineStream): String = TamilSpeechText.normalizeAsrTranscript(requireNotNull(recognizer).getResult(stream).text)
     fun isEndpoint(stream: OnlineStream): Boolean = requireNotNull(recognizer).isEndpoint(stream)
@@ -96,27 +108,54 @@ class SherpaTamilAsr(context: Context) {
         decodeReady(stream)
     }
 
-    /** Finalize at an endpoint and reset the same OnlineStream for the next Live utterance. */
-    fun finishAndReset(stream: OnlineStream): String {
+    /**
+     * Finalize at end silence, but never wait indefinitely for sherpa endpointing.
+     * If endpoint/decode does not complete within the 3 s watchdog, retain the best
+     * partial transcript already displayed in Live and reset the reusable stream.
+     */
+    fun finishAndReset(stream: OnlineStream, partialTranscript: String = ""): String {
         val engine = requireNotNull(recognizer) { "Tamil ASR is not ready" }
-        val finalText = try {
-            // InputFinished() permanently forbids further AcceptWaveform() calls on this
-            // OnlineStream in sherpa-onnx 2.0.3. Live sessions reuse the stream, so feed
-            // trailing silence in the same 20 ms frames as live audio, up to 2 s, and reset
-            // only after the recognizer confirms its configured endpoint.
-            val silenceFrame = FloatArray(320)
-            var trailingSilenceSamples = 0
-            while (!engine.isEndpoint(stream) && trailingSilenceSamples < 32_000) {
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        val partialFallback = partialTranscript.trim().ifBlank {
+            runCatching { text(stream).trim() }.getOrDefault("")
+        }
+        var decodedText = ""
+        var endpointReached = false
+        try {
+            val silenceFrame = FloatArray(320) // 20 ms at 16 kHz
+            var silenceFrames = 0
+            while (!endpointReached && silenceFrames < 150 && !SherpaDecodePolicy.watchdogExpired(
+                    startedAt, android.os.SystemClock.elapsedRealtime()
+                )) {
+                val frameStartedAt = android.os.SystemClock.elapsedRealtime()
                 stream.acceptWaveform(silenceFrame, 16000)
                 decodeReady(stream)
-                trailingSilenceSamples += silenceFrame.size
+                silenceFrames++
+                endpointReached = engine.isEndpoint(stream)
+                if (!endpointReached) {
+                    val frameElapsed = android.os.SystemClock.elapsedRealtime() - frameStartedAt
+                    if (frameElapsed < 20L) android.os.SystemClock.sleep(20L - frameElapsed)
+                }
             }
-            check(engine.isEndpoint(stream)) { "Local Tamil ASR did not reach an endpoint after 2 s of trailing silence" }
-            text(stream).trim()
+            decodedText = runCatching { text(stream).trim() }.getOrDefault("")
+        } catch (error: Exception) {
+            android.util.Log.w("JarvisSherpaAsr", "Finalization stopped; retaining partial transcript", error)
         } finally {
-            engine.reset(stream)
+            runCatching { engine.reset(stream) }.onFailure {
+                android.util.Log.e("JarvisSherpaAsr", "Could not reset Live stream after finalization", it)
+            }
         }
-        require(finalText.isNotBlank()) { "Local Tamil ASR returned an empty transcript" }
+        val finalText = SherpaDecodePolicy.selectTranscript(decodedText, partialFallback)
+        val elapsedMs = android.os.SystemClock.elapsedRealtime() - startedAt
+        if (!endpointReached || elapsedMs >= SherpaDecodePolicy.FINALIZATION_WATCHDOG_MS) {
+            android.util.Log.w(
+                "JarvisSherpaAsr",
+                "Finalization fallback; partial_used=${decodedText.isBlank()} endpoint=$endpointReached silence_frames=$silenceFrames elapsed_ms=$elapsedMs"
+            )
+        } else {
+            android.util.Log.i("JarvisSherpaAsr", "Live endpoint reached; finalization_ms=$elapsedMs")
+        }
+        require(finalText.isNotBlank()) { "Local Tamil ASR produced no final or partial transcript" }
         return finalText
     }
 
