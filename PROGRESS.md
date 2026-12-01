@@ -867,3 +867,9 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - Added an exact single-token lexicon lookup at the start of `TamilSpeechText.forSpeech`, before general number/acronym normalization. It uses the existing shared JSON mappings and preserves trailing punctuation; no lexicon entries or test assertions were removed or changed.
 - `git diff --check` passed. No local Gradle tests were run. One full CI validation rerun is dispatched after this scoped fix; all unit/emulator/signature/WAV proofs remain pending that run.
 - No phone launch, cloud deployment, data ingestion, D1 query or D1 deletion.
+
+### Run 46645783031 — one noisy-command corpus failure and scoped alias fix — 1 Dec 2026
+- The run compiled the debug app and Android-test APKs and executed 87 JVM unit tests; exactly one failed: `DeviceCommandParserTest.oneHundredTamilTanglishEnglishNoisyCommandsResolveOnlyToExpectedSafeActions` at its per-utterance assertion. The failing job log identifies the assertion line but does not print the utterance/value.
+- Source inspection identified the missing normalization alias `you tub`: the 100-case corpus includes `you tub open`, while the command normalizer recognized `you tube` but not the shortened `you tub`. Extended only that existing YouTube alias regex to accept `you tub` (and its full `you tube` form). No tests or thresholds were weakened.
+- `android-emulator-tests`, signing and release-proof jobs were skipped after the unit-test failure. The cloud deploy, RAG ingest and cleanup jobs were skipped; no production D1 access or cloud deployment occurred in this run.
+- `git diff --check` and the one follow-up full CI validation are pending this fix. No phone launch.

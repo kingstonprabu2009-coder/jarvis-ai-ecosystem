@@ -36,7 +36,7 @@ object SpeechCommandNormalizer {
             .replace("திறந்து", "open")
             .replace("திற", "open")
             .replace(Regex("(?i)\\b(?:insta[ -]?gramm?|insta grm)\\b"), "Instagram")
-            .replace(Regex("(?i)\\b(?:you[ -]?tube|u[ -]?tube|yu tube)\\b"), "YouTube")
+            .replace(Regex("(?i)\\b(?:you[ -]?tub(?:e)?|u[ -]?tube|yu tube)\\b"), "YouTube")
             .replace(Regex("(?i)\\b(?:spot ify)\\b"), "Spotify")
             .replace(Regex("(?i)\\b(?:scrol down|scroll doun)\\b"), "scroll down")
             .replace(Regex("(?i)\\bscrol up\\b"), "scroll up")
