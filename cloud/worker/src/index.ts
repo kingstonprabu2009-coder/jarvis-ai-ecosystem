@@ -65,6 +65,13 @@ function allowedCorsOrigin(req:Request,env:Env):string|null {
  return configured&&requested===configured?requested:null;
 }
 function safeError(value:any,max=180){return String(value?.message||value).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)\s*([=:])\s*[^\s,;]+/gi,"$1$2[redacted]").replace(/\b[A-Za-z0-9_-]{48,}\b/g,"[redacted]").slice(0,max);}
+async function runWorkersAiStream(env:Env,model:string,inputs:Record<string,unknown>):Promise<ReadableStream<Uint8Array>>{
+ const run=env.AI.run as unknown as (this:Env["AI"],model:string,inputs:Record<string,unknown>)=>Promise<unknown>;
+ // Keep the AI binding as `this`; detaching AI.run can lose the Workers binding context.
+ const value=await run.call(env.AI,model,inputs);
+ if(!value||typeof (value as ReadableStream<Uint8Array>).getReader!=="function")throw new Error("Workers AI did not return a readable stream");
+ return value as ReadableStream<Uint8Array>;
+}
 async function sha(value:string){const b=await crypto.subtle.digest("SHA-256",encoder.encode(value));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");}
 function b64(b:ArrayBuffer){return btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");}
 const PBKDF2_ITERATIONS=100000; // Cloudflare Workers WebCrypto rejects values above 100,000.
@@ -340,7 +347,25 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
    const u=out?.usage||{},pi=Number(u.prompt_tokens??u.input_tokens),po=Number(u.completion_tokens??u.output_tokens),hasTokens=Number.isFinite(pi)&&pi>=0&&Number.isFinite(po)&&po>=0;
    const inputTokens=hasTokens?Math.ceil(pi):estimatedInput,outputTokens=hasTokens?Math.ceil(po):Math.min(maxTokens,Math.max(1,Math.ceil(answer.length/3))),n=Number(u.neurons),actual=Number.isFinite(n)&&n>0?Math.ceil(n):Math.max(1,Math.ceil((inputTokens*rates.input+outputTokens*rates.output)/1000000));
    await settleDailyNeurons(env,"__account__",day,reserved,actual,0,inputTokens,outputTokens,hasTokens?0:1);
-   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},self_check:{success:true,check:"non-empty model response"}});
+   const streamPrompt="Reply exactly with the word READY.",streamSystem="You are JARVIS. Reply with one short word.",streamMaxTokens=24;
+   const streamEstimatedInput=Math.max(1,Math.ceil(encoder.encode(streamSystem+streamPrompt).length/2));
+   const streamReserved=Math.max(1,Math.ceil((streamEstimatedInput*rates.input+streamMaxTokens*rates.output)/1000000)+2);
+   if(!await reserveDailyNeurons(env,"__account__",day,streamReserved,limit))return await dailyNeuronLimitResponse(env,"__account__",day,limit,"account");
+   let streamReader:ReadableStreamDefaultReader<Uint8Array>|null=null;
+   try{
+    const upstream=await runWorkersAiStream(env,model,{messages:[{role:"system",content:streamSystem},{role:"user",content:streamPrompt}],max_tokens:streamMaxTokens,temperature:0,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},stream:true});
+    streamReader=upstream.getReader();
+    const decoder=new TextDecoder();let buffer="",streamAnswer="",streamUsage:any={};
+    const consume=(record:string)=>{const data=record.split(/\r?\n/).filter(line=>line.startsWith("data:")).map(line=>line.slice(5).trim()).join("\n");if(!data||data==="[DONE]")return;let item:any;try{item=JSON.parse(data);}catch{return;}const delta=item?.choices?.[0]?.delta?.content??item?.response??item?.result?.response??"";if(typeof delta==="string")streamAnswer+=delta;if(item?.usage&&typeof item.usage==="object")streamUsage=item.usage;};
+    while(true){const part=await streamReader.read();if(part.done)break;buffer+=decoder.decode(part.value,{stream:true});if(buffer.length>64000)throw new Error("stream_probe_response_too_large");const records=buffer.split(/\r?\n\r?\n/);buffer=records.pop()||"";for(const record of records)consume(record);}
+    buffer+=decoder.decode();if(buffer.trim())consume(buffer);
+    if(!streamAnswer.trim())throw new Error("Workers AI SSE stream returned no text deltas");
+    const streamInput=Number(streamUsage.prompt_tokens??streamUsage.input_tokens),streamOutput=Number(streamUsage.completion_tokens??streamUsage.output_tokens),streamHasUsage=Number.isFinite(streamInput)&&streamInput>=0&&Number.isFinite(streamOutput)&&streamOutput>=0;
+    const billedInput=streamHasUsage?Math.ceil(streamInput):streamEstimatedInput,billedOutput=streamHasUsage?Math.ceil(streamOutput):Math.min(streamMaxTokens,Math.max(1,Math.ceil(streamAnswer.length/3))),reportedNeurons=Number(streamUsage.neurons),streamActual=Number.isFinite(reportedNeurons)&&reportedNeurons>0?Math.ceil(reportedNeurons):Math.max(1,Math.ceil((billedInput*rates.input+billedOutput*rates.output)/1000000));
+    await settleDailyNeurons(env,"__account__",day,streamReserved,streamActual,0,billedInput,billedOutput,streamHasUsage?0:1);
+    streamReader.releaseLock();streamReader=null;
+   }catch(streamError:any){try{await streamReader?.cancel();}catch{}await releaseDailyNeurons(env,"__account__",day,streamReserved);const detail=safeError(streamError,240);return json({status:"cloud_error",error_code:"MODEL_STREAM_SMOKE_TEST_FAILED",message:"Worker deployed but streaming inference failed; no streaming reply was generated.",model,upstream_error:detail},503);}
+   return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model},self_check:{success:true,check:"non-empty model response"},stream_self_check:{success:true,check:"Workers AI SSE stream returned text deltas"}});
   }catch(e:any){await releaseDailyNeurons(env,"__account__",day,reserved);const detail=String(e?.message||e).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)[=: ]+[^\s,;]+/gi,"$1=[redacted]").slice(0,300);return json({status:"cloud_error",error_code:"MODEL_SMOKE_TEST_FAILED",message:"Worker deployed but model inference failed; no reply was generated.",model,upstream_error:detail},503);}
  }
  if(path==="/internal/auth-self-test"&&method==="POST"){
@@ -481,10 +506,7 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   try{
    // Cloudflare Workers AI documents stream:true as a ReadableStream of SSE deltas.
    // The pinned Workers types currently model the synchronous result, so validate the runtime shape explicitly.
-   const runWorkersAi=env.AI.run as unknown as (model:string,inputs:Record<string,unknown>)=>Promise<unknown>;
-   const rawStream=await runWorkersAi(model,{messages:[{role:"system",content:systemPrompt},{role:"user",content:userMessage}],max_tokens:outputBudget,temperature:0.2,chat_template_kwargs:{enable_thinking:false},stream:true});
-   if(!rawStream||typeof (rawStream as ReadableStream<Uint8Array>).getReader!=="function")throw new Error("Workers AI did not return a readable stream");
-   upstream=rawStream as ReadableStream<Uint8Array>;
+   upstream=await runWorkersAiStream(env,model,{messages:[{role:"system",content:systemPrompt},{role:"user",content:userMessage}],max_tokens:outputBudget,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},stream:true});
   }catch(e:any){
    await releaseSharedDailyNeurons(env,uid,usageDay,reservedNeurons);
    return json({status:"cloud_error",error:"Cloud streaming could not start. No reply was generated.",detail:safeError(e,160)},503);

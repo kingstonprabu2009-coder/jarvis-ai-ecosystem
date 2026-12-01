@@ -71,6 +71,10 @@ def test_brain_retrieval_falls_back_to_saved_public_sources():
 
 def test_voice_stream_route_uses_workers_ai_sse_and_settles_neuron_budget():
     assert 'path==="/v1/brain/ask/stream"' in SOURCE
+    assert 'runWorkersAiStream(env,model' in SOURCE
+    assert 'run.call(env.AI,model,inputs)' in SOURCE
+    assert 'stream_self_check:{success:true' in SOURCE
+    assert 'MODEL_STREAM_SMOKE_TEST_FAILED' in SOURCE
     assert 'stream:true' in SOURCE
     assert 'event: "+event' in SOURCE
     assert 'emit("delta",{text:delta})' in SOURCE
