@@ -48,6 +48,16 @@ class DeviceCommandParserTest {
         assertEquals(DeviceCommandType.CONFIRM_REQUIRED, DeviceCommandParser.parse("buy this product")?.single()?.type)
     }
 
+    @Test fun callSendDeleteAndPurchaseNeverExecuteWithoutExplicitConfirmation() {
+        val protectedUtterances = listOf(
+            "call my friend", "dial my mother", "send a message", "delete this file",
+            "buy this product", "purchase this item"
+        )
+        protectedUtterances.forEach { utterance ->
+            assertEquals("Must ask confirmation for: $utterance", DeviceCommandType.CONFIRM_REQUIRED, DeviceCommandParser.parse(utterance)?.single()?.type)
+        }
+    }
+
     @Test fun wholeChainPreflightPreventsPartialExecutionBeforeConfirmationOrBlock() {
         val confirmationChain = listOf(DeviceCommand(DeviceCommandType.OPEN_APP, "Spotify"), DeviceCommand(DeviceCommandType.CONFIRM_REQUIRED))
         assertEquals(DeviceActionGateDecision.CONFIRM_REQUIRED, DeviceActionSafetyGate.evaluate(confirmationChain))

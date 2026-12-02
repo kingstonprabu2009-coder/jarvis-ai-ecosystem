@@ -47,6 +47,23 @@ object VoiceLexiconData {
     fun appNames(): Map<String, String> { ensureLoaded(); return apps }
     fun wakeWordAliases(): List<WakeWordAlias> { ensureLoaded(); return wakeWords }
 
+    /** Tamil-script contextual bias terms derived only from the single reviewed lexicon JSON. */
+    fun sherpaHotwordPhrases(): List<String> {
+        ensureLoaded()
+        val candidates = buildList {
+            addAll(wakeWords.map { it.word })
+            addAll(corrections.map { it.correct })
+            addAll(apps.values)
+            addAll(thunglish.values.take(32))
+            addAll(english.values.take(16))
+            add("கேக்குதா")
+        }
+        return candidates.map { it.trim() }
+            .filter { phrase -> phrase.any { it in '\u0B80'..'\u0BFF' } }
+            .distinct()
+            .take(120)
+    }
+
     private fun wordMap(json: String, section: String): Map<String, String> = objects(json, section).mapNotNull { row ->
         val word = row["word"]?.lowercase()?.trim().orEmpty()
         val tamil = row["tamil"].orEmpty()

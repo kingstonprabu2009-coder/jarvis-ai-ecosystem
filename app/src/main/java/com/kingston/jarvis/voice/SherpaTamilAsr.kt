@@ -13,7 +13,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
-/** Local streaming Tamil/Tanglish ASR. Model: Tiny Malaysian STT Transducer, Apache-2.0. */
+/** Local streaming Tamil/Tanglish ASR. Model: multilingual Tiny Malaysian transducer with Tamil support, Apache-2.0. */
 data class SherpaAsrMetrics(
     val transcript: String,
     val firstPartialMs: Long,
@@ -85,6 +85,7 @@ class SherpaTamilAsr(context: Context) {
                         // The pinned encoder metadata declares zipformer2r and exposes query_head_dims/value_head_dims.
                         // sherpa-onnx 2.0.3 routes this through its Zipformer2 transducer loader.
                         modelType = "zipformer2",
+                        modelingUnit = "cjkchar",
                     ),
                     endpointConfig = EndpointConfig(
                         rule1 = EndpointRule(false, 0.7f, 0.0f),
@@ -92,14 +93,16 @@ class SherpaTamilAsr(context: Context) {
                         rule3 = EndpointRule(false, 0.0f, 20.0f),
                     ),
                     enableEndpoint = true,
-                    decodingMethod = "greedy_search",
+                    decodingMethod = "modified_beam_search",
                     maxActivePaths = 4,
+                    hotwordsScore = 1.5f,
                 )
-                android.util.Log.i("JarvisSherpaAsr", "Loading Tiny Malaysian streaming encoder as zipformer2 with sherpa-onnx 2.0.3")
+                val hotwordText = SherpaHotwordText.forStreamingRecognizer()
+                android.util.Log.i("JarvisSherpaAsr", "Loading multilingual Tamil-capable Tiny Malaysian zipformer2 with modified beam search; hotword_phrases=${VoiceLexiconData.sherpaHotwordPhrases().size}, score=1.5")
                 val loaded = nativeCall("recognizer.create") { OnlineRecognizer(assetManager = appContext.assets, config = config) }
                 // Exercise feature extraction + decoder once on silence while loading, so the first
                 // real utterance does not pay the native runtime's lazy initialization cost.
-                val warmStream = nativeCall("warm.stream.create") { loaded.createStream() }
+                val warmStream = nativeCall("warm.stream.create") { loaded.createStream(hotwordText) }
                 try {
                     nativeCall("warm.acceptWaveform") { warmStream.acceptWaveform(FloatArray(3200), 16000) }
                     val warmDrain = SherpaDecodePolicy.drainReady(
@@ -127,7 +130,7 @@ class SherpaTamilAsr(context: Context) {
     }
 
     fun newStream(): OnlineStream = nativeCall("stream.create") {
-        requireNotNull(recognizer) { "Tamil ASR is not ready" }.createStream()
+        requireNotNull(recognizer) { "Tamil ASR is not ready" }.createStream(SherpaHotwordText.forStreamingRecognizer())
     }
     fun accept(stream: OnlineStream, samples: FloatArray, sampleRate: Int = 16000) =
         nativeCall("stream.acceptWaveform.samples=${samples.size}") { stream.acceptWaveform(samples, sampleRate) }

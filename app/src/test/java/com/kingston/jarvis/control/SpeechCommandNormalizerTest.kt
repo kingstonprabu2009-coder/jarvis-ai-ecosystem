@@ -55,6 +55,25 @@ class SpeechCommandNormalizerTest {
         assertEquals("JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("JarviS கேக்குதா?"))
     }
 
+
+    @Test fun sherpaHotwordsComeFromTheSingleLexiconAndKeepCommonTamilWords() {
+        val phrases = com.kingston.jarvis.voice.VoiceLexiconData.sherpaHotwordPhrases()
+        assertTrue("JARVIS Tamil pronunciation missing", phrases.contains("ஜார்விஸ்"))
+        assertTrue("YouTube Tamil pronunciation missing", phrases.contains("யூடியூப்"))
+        assertTrue("Instagram Tamil pronunciation missing", phrases.contains("இன்ஸ்டாகிராம்"))
+        assertTrue("User's exact common word missing", phrases.contains("கேக்குதா"))
+        assertTrue("Hotword list unexpectedly empty", phrases.size >= 50)
+        assertTrue("Hotwords must stay in Tamil script", phrases.all { phrase -> phrase.any { it in '\u0B80'..'\u0BFF' } })
+        val encoded = com.kingston.jarvis.voice.SherpaHotwordText.forStreamingRecognizer(phrases)
+        assertTrue("Sherpa hotword phrases were not separated", encoded.contains("/"))
+        assertTrue("Tamil grapheme input was not token separated", encoded.contains("ஜ ா ர ் வ ி ஸ ்"))
+    }
+
+    @Test fun correctAsrTranscriptLeavesKekuthaaUnchanged() {
+        assertEquals("கேக்குதா?", com.kingston.jarvis.voice.TamilSpeechText.normalizeAsrTranscript("கேக்குதா?"))
+        assertEquals("இது கேக்குதா?", com.kingston.jarvis.voice.TamilSpeechText.normalizeAsrTranscript("இது கேக்குதா?"))
+    }
+
     @Test fun commandCanonicalizationDoesNotChangeTheVisibleTranscript() {
         val original = "யூடியூப் ஓபன் பண்ணு"
         assertEquals(original, SpeechCommandNormalizer.correctForDisplay(original))
