@@ -22,17 +22,20 @@
     {
       "wrong": "ஜார்வே",
       "correct": "ஜார்விஸ்",
-      "caseInsensitive": true
+      "caseInsensitive": true,
+      "scope": "wake_word"
     },
     {
       "wrong": "ஜார்வி",
       "correct": "ஜார்விஸ்",
-      "caseInsensitive": true
+      "caseInsensitive": true,
+      "scope": "wake_word"
     },
     {
       "wrong": "ஜார்வஸ்",
       "correct": "ஜார்விஸ்",
-      "caseInsensitive": true
+      "caseInsensitive": true,
+      "scope": "wake_word"
     },
     {
       "wrong": "யூடியுப்",
@@ -1221,6 +1224,22 @@
     {
       "word": "சேதாவி",
       "script": "tamil"
+    },
+    {
+      "word": "ஜாரி",
+      "script": "tamil"
+    },
+    {
+      "word": "ஜார்வி",
+      "script": "tamil"
+    },
+    {
+      "word": "Jarvi",
+      "script": "latin"
+    },
+    {
+      "word": "Jarvy",
+      "script": "latin"
     }
   ]
 }

@@ -26,7 +26,10 @@ object WakeWordNormalizer {
     private fun matches(raw: String, aliases: List<VoiceLexiconData.WakeWordAlias>): Boolean {
         val value = normalizeToken(raw)
         if (value.isBlank()) return false
-        val known = aliases.map { normalizeToken(it.word) }.toSet() + latinSeeds
+        // The complete Tamil spelling is correct speech, not a fuzzy alias for its truncated form.
+        if (value == normalizeToken("ஜார்விஸ்")) return false
+        val scopedCorrections = VoiceLexiconData.correctionRules().filter { it.wakeWordOnly }.map { normalizeToken(it.wrong) }
+        val known = aliases.map { normalizeToken(it.word) }.toSet() + scopedCorrections + latinSeeds
         if (value in known) return true
         if (value.all { it.code < 128 }) return known.filter { it.all { c -> c.code < 128 } }.any { levenshtein(value, it) <= 1 }
         return known.filter { it.any { c -> c.code > 127 } }.any { levenshtein(value, it) <= 1 }

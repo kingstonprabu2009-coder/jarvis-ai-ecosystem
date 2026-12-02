@@ -32,13 +32,19 @@ class SpeechCommandNormalizerTest {
     }
 
     @Test fun wakeWordAliasesAreFuzzyAndRestrictedToTheFirstTwoWords() {
-        val wrongWakeWords = listOf("Dari", "Zaris", "Kami", "சார்வீஸ்", "ஆர்வீஸ்", "சேர்வீஸ்", "சேதாவி")
+        val wrongWakeWords = listOf("Dari", "Zaris", "Kami", "சார்வீஸ்", "ஆர்வீஸ்", "சேர்வீஸ்", "சேதாவி", "ஜாரி", "ஜார்வி", "Jarvi", "Jarvy")
         wrongWakeWords.forEach { alias ->
             assertEquals("JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("$alias கேக்குதா?"))
         }
         assertEquals("Hey JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("Hey சேதாவி கேக்குதா?"))
+        assertEquals("Hey JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("Hey Jarvi கேக்குதா?"))
+        assertEquals("Hello JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("Hello Jarvy கேக்குதா?"))
         assertEquals("நான் Dari சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் Dari சொன்னேன்"))
         assertEquals("நான் சார்வீஸ் சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் சார்வீஸ் சொன்னேன்"))
+        assertEquals("நான் ஜார்வி சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் ஜார்வி சொன்னேன்"))
+        assertEquals("நான் Jarvi சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் Jarvi சொன்னேன்"))
+        assertEquals("ஜார்விஸ் பேசு", SpeechCommandNormalizer.correctForDisplay("ஜார்விஸ் பேசு"))
+        assertEquals("ஜார்விஸ்", SpeechCommandNormalizer.correctForDisplay("ஜார்விஸ்"))
         assertEquals("கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("கேக்குதா?"))
         assertEquals("JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("JarviS கேக்குதா?"))
     }
