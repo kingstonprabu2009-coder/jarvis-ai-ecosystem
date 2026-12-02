@@ -3,6 +3,7 @@ package com.kingston.jarvis.voice
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.SystemClock
 import android.media.MediaRecorder
 import java.io.ByteArrayOutputStream
@@ -111,6 +112,8 @@ class MicrophoneCapture {
         asr: SherpaTamilAsr,
         configuredSilenceMs: () -> Long = { VoiceActivityGate.DEFAULT_END_OF_SPEECH_SILENCE_MS },
         onSpeechStarted: () -> Unit = {},
+        ttsCaptureSnapshot: () -> TtsCaptureSnapshot = { TtsCaptureSnapshot() },
+        onBargeInDecision: (BargeInDecision) -> Unit = {},
         onPartialTranscript: (String) -> Unit = {},
         onAmplitude: (Float) -> Unit = {},
         onUtterance: (Result<TranscriptCapture>) -> Unit,
@@ -124,7 +127,13 @@ class MicrophoneCapture {
         executor.execute {
             var recorder: AudioRecord? = null
             var echoCanceler: AcousticEchoCanceler? = null
+            var noiseSuppressor: NoiseSuppressor? = null
             var utteranceStartedMs = 0L
+            var ttsCandidateStartedAtMs = 0L
+            var candidateVoicedMs = 0L
+            var candidateDuringTts = false
+            var candidateTtsText = ""
+            var speechStartNotified = false
             var firstPartialMs = -1L
             var sampleCount = 0L
             var lastPartial = ""
@@ -137,7 +146,7 @@ class MicrophoneCapture {
                 val min = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 check(min > 0) { "AudioRecord unsupported: getMinBufferSize=$min" }
                 recorder = AudioRecord(
-                    MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO,
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION, sampleRate, AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT, maxOf(min, sampleRate * 2)
                 )
                 activeRecorder = recorder
@@ -145,6 +154,10 @@ class MicrophoneCapture {
                 echoCanceler = runCatching {
                     if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(recorder.audioSessionId)?.also { it.enabled = true } else null
                 }.getOrNull()
+                noiseSuppressor = runCatching {
+                    if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(recorder.audioSessionId)?.also { it.enabled = true } else null
+                }.getOrNull()
+                android.util.Log.i("JarvisLiveMic", "VOICE_COMMUNICATION source; AEC=${echoCanceler?.enabled == true}; NS=${noiseSuppressor?.enabled == true}")
                 val stream = synchronized(this@MicrophoneCapture) {
                     liveSessionStream ?: asr.newStream().also { liveSessionStream = it }
                 }
@@ -180,7 +193,13 @@ class MicrophoneCapture {
                         firstPartialMs = -1L
                         sampleCount = 0L
                         lastPartial = ""
-                        onSpeechStarted()
+                        val tts = ttsCaptureSnapshot()
+                        candidateDuringTts = tts.active && tts.startedAtMs > 0L
+                        ttsCandidateStartedAtMs = if (tts.active) tts.startedAtMs else 0L
+                        candidateTtsText = tts.spokenText
+                        candidateVoicedMs = if (VoiceActivityGate.isSpeech(level)) (count * 1000L / sampleRate) else 0L
+                        speechStartNotified = !candidateDuringTts
+                        if (speechStartNotified) onSpeechStarted()
                         // 80 ms pre-roll preserves the initial consonant/syllable at turn start.
                         while (preRoll.isNotEmpty()) {
                             val frame = preRoll.removeFirst()
@@ -188,10 +207,13 @@ class MicrophoneCapture {
                             asr.accept(stream, frame, sampleRate)
                             asr.decodeReady(stream)
                         }
-                    } else if (wasSpeech && VoiceActivityGate.isSpeech(level)) {
-                        sampleCount += count
-                        asr.accept(stream, floats, sampleRate)
-                        asr.decodeReady(stream)
+                    } else if (wasSpeech) {
+                        if (VoiceActivityGate.isSpeech(level)) {
+                            candidateVoicedMs += count * 1000L / sampleRate
+                            sampleCount += count
+                            asr.accept(stream, floats, sampleRate)
+                            asr.decodeReady(stream)
+                        }
                     }
                     val partial = asr.text(stream).trim()
                     if (partial.isNotBlank() && partial != lastPartial) {
@@ -199,19 +221,40 @@ class MicrophoneCapture {
                         if (firstPartialMs < 0L) firstPartialMs = (SystemClock.elapsedRealtime() - utteranceStartedMs).coerceAtLeast(0L)
                         onPartialTranscript(partial)
                     }
+                    if (candidateDuringTts && !speechStartNotified) {
+                        val tts = ttsCaptureSnapshot()
+                        if (tts.active && tts.spokenText.isNotBlank()) candidateTtsText = tts.spokenText
+                        val decision = BargeInDecisionPolicy.evaluate(now, ttsCandidateStartedAtMs, candidateVoicedMs, partial, candidateTtsText)
+                        if (decision.accepted) {
+                            speechStartNotified = true
+                            onBargeInDecision(decision)
+                            onSpeechStarted()
+                        } else if (ended) {
+                            onBargeInDecision(decision)
+                        }
+                    }
                     if (ended) {
                         val captureMs = (now - utteranceStartedMs).coerceAtLeast(0L)
                         val finalizeStarted = SystemClock.elapsedRealtimeNanos()
                         val finalText = asr.finishAndReset(stream, lastPartial)
                         val finalizationMs = (SystemClock.elapsedRealtimeNanos() - finalizeStarted) / 1_000_000L
                         val audioSeconds = sampleCount.toDouble() / sampleRate
-                        android.util.Log.i("JarvisLiveMic", "Utterance finalized; persistent stream reset; chars=${finalText.length} audio_s=${"%.2f".format(audioSeconds)}")
-                        onUtterance(Result.success(TranscriptCapture(finalText, audioSeconds, firstPartialMs, captureMs, finalizationMs)))
+                        if (!candidateDuringTts || speechStartNotified) {
+                            android.util.Log.i("JarvisLiveMic", "Utterance finalized; persistent stream reset; chars=${finalText.length} audio_s=${"%.2f".format(audioSeconds)}")
+                            onUtterance(Result.success(TranscriptCapture(finalText, audioSeconds, firstPartialMs, captureMs, finalizationMs)))
+                        } else {
+                            android.util.Log.i("JarvisLiveMic", "Ignored TTS echo candidate; voiced_ms=$candidateVoicedMs chars=${finalText.length}")
+                        }
                         detector = VoiceActivityGate.EndOfSpeechDetector(configuredSilenceMs)
                         firstPartialMs = -1L
                         sampleCount = 0L
                         lastPartial = ""
                         preRoll.clear()
+                        candidateDuringTts = false
+                        ttsCandidateStartedAtMs = 0L
+                        candidateVoicedMs = 0L
+                        candidateTtsText = ""
+                        speechStartNotified = false
                     }
                 }
             } catch (error: Exception) {
@@ -221,6 +264,7 @@ class MicrophoneCapture {
                 try { recorder?.stop() } catch (_: Exception) {}
                 try { recorder?.release() } catch (_: Exception) {}
                 try { echoCanceler?.release() } catch (_: Exception) {}
+                try { noiseSuppressor?.release() } catch (_: Exception) {}
                 if (activeRecorder === recorder) activeRecorder = null
                 isLiveSessionRunning = false
                 synchronized(this@MicrophoneCapture) {

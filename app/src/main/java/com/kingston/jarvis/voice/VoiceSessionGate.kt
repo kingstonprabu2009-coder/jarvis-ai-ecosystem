@@ -65,6 +65,9 @@ object VoiceActivityGate {
     /** RMS level is normalized and amplified by the capture path; this rejects quiet room noise. */
     fun isSpeech(level: Float): Boolean = level >= 0.025f
 
+    /** Tiny ASR fragments are ignored unless the local parser recognizes a command. */
+    fun shouldIgnoreShortUtterance(text: String, knownCommand: Boolean): Boolean = text.trim().length < 3 && !knownCommand
+
     fun effectiveSilenceMs(transcript: String, configuredMs: Long): Long {
         val base = configuredMs.coerceIn(MIN_CONFIGURABLE_SILENCE_MS, MAX_CONFIGURABLE_SILENCE_MS)
         val normalized = transcript.trim().lowercase()

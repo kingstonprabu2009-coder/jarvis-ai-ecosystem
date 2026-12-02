@@ -67,6 +67,13 @@ class VoiceActivityGateTest {
         assertEquals("complete final", com.kingston.jarvis.voice.SherpaDecodePolicy.selectTranscript(" complete final ", "partial"))
     }
 
+    @Test fun tinyUtterancesAreIgnoredUnlessTheyAreKnownCommands() {
+        assertTrue(VoiceActivityGate.shouldIgnoreShortUtterance(" a ", false))
+        assertTrue(VoiceActivityGate.shouldIgnoreShortUtterance("hi", false))
+        assertFalse(VoiceActivityGate.shouldIgnoreShortUtterance("go", true))
+        assertFalse(VoiceActivityGate.shouldIgnoreShortUtterance("open", false))
+    }
+
     @Test fun sherpaDecodeDrainStopsAtThePerChunkIterationLimit() {
         var decodeCalls = 0
         val result = com.kingston.jarvis.voice.SherpaDecodePolicy.drainReady(

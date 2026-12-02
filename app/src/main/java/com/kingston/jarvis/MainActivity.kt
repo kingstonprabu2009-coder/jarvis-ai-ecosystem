@@ -3,6 +3,7 @@ package com.kingston.jarvis
 import android.net.Uri
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.Manifest
@@ -109,7 +110,7 @@ private val green=Color(0xFF59E6B5)
 private fun loadChatHistory(context:android.content.Context):List<Pair<String,String>> = try {
     val raw=context.getSharedPreferences("jarvis_chat_history_v1",android.content.Context.MODE_PRIVATE).getString("messages","[]")?:"[]"
     val a=JSONArray(raw)
-    buildList { for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue;val response=o.optString("jarvis");add(o.optString("user") to if(response=="Thinking…")"Request interrupted before a cloud response. Please resend." else response)} }
+    buildList { for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue;val response=o.optString("jarvis");add(o.optString("user") to if(response=="Thinking…"||response=="thinking…")"Request interrupted before a cloud response. Please resend." else response)} }
 } catch(_:Exception){emptyList()}
 
 private fun saveChatHistory(context:android.content.Context,items:List<Pair<String,String>>){
@@ -358,7 +359,7 @@ class MainActivity:ComponentActivity(){
     val main=remember{Handler(Looper.getMainLooper())}
     val logVoiceEvent: (String,String)->Unit = remember(main) { { event, detail -> LiveDiagnosticsLog.record(event, detail); main.post { diagnosticsText = LiveDiagnosticsLog.snapshot() } } }
     fun showLiveReplyFailure(userText:String, reason:String) {
-        val items=liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"}.toMutableList()
+        val items=liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}.toMutableList()
         val index=items.indexOfLast{it.first==userText}
         val failure=userText to "reply failed: $reason"
         if(index>=0) items[index]=failure else items.add(failure)
@@ -367,6 +368,29 @@ class MainActivity:ComponentActivity(){
     }
     val liveCommandScope=rememberCoroutineScope()
     val audioManager=remember{context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager}
+    val ttsCaptureState=remember{java.util.concurrent.atomic.AtomicReference(com.kingston.jarvis.voice.TtsCaptureSnapshot())}
+    val activeLiveSpeechStream=remember{java.util.concurrent.atomic.AtomicReference<com.kingston.jarvis.voice.MultilingualSpeechTts.StreamingSession?>(null)}
+    fun logLiveAudioRoute(stage:String) {
+        val route=if(Build.VERSION.SDK_INT>=31) audioManager.communicationDevice?.let { "${it.type}:${it.productName}" } ?: "none" else "legacy_sco=${audioManager.isBluetoothScoOn}; speaker=${audioManager.isSpeakerphoneOn}"
+        logVoiceEvent("audio_route", "$stage mode=${audioManager.mode} route=$route")
+    }
+    fun requestLiveAudioRoute() {
+        audioManager.mode=AudioManager.MODE_IN_COMMUNICATION
+        if(Build.VERSION.SDK_INT>=31) {
+            val bluetooth=audioManager.availableCommunicationDevices.firstOrNull { it.type==AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type==AudioDeviceInfo.TYPE_BLE_HEADSET }
+            if(bluetooth!=null) audioManager.setCommunicationDevice(bluetooth)
+        } else if(audioManager.isBluetoothScoAvailableOffCall) {
+            @Suppress("DEPRECATION") audioManager.startBluetoothSco()
+        }
+        logLiveAudioRoute("Live microphone route selected")
+    }
+    fun releaseLiveAudioRoute() {
+        if(Build.VERSION.SDK_INT>=31) audioManager.clearCommunicationDevice() else {
+            @Suppress("DEPRECATION") audioManager.stopBluetoothSco()
+        }
+        audioManager.mode=AudioManager.MODE_NORMAL
+        logLiveAudioRoute("Live route released")
+    }
     var audioInterrupted by remember{mutableStateOf(false)}
     var activeSpeechText by remember{mutableStateOf<String?>(null)}
     var interruptedStage by remember{mutableStateOf<VoiceStage?>(null)}
@@ -382,6 +406,8 @@ class MainActivity:ComponentActivity(){
                             audioInterrupted=true
                             interruptedStage=voiceSessionGate.currentStage()
                             if(interruptedStage==VoiceStage.SPEAKING)multilingualTts.stopSpeaking()
+                            ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
+                            logLiveAudioRoute("audio focus lost")
                             micStepStatus="MIC PAUSED · phone call or another audio interruption"
                         }
                     }
@@ -437,7 +463,10 @@ class MainActivity:ComponentActivity(){
         liveReplyGeneration.incrementAndGet()
         cloud.cancelVoiceRequests()
         multilingualTts.stopSpeaking()
+        ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
+        activeLiveSpeechStream.getAndSet(null)?.cancel()
         activeSpeechText=null
+        releaseLiveAudioRoute()
         audioInterrupted=false
         interruptedStage=null
         audioManager.abandonAudioFocusRequest(audioFocusRequest)
@@ -499,12 +528,16 @@ class MainActivity:ComponentActivity(){
         ttsStepStatus="TTS: Piper Rasa single voice · offline"
         multilingualTts.setSpeechSpeed(speechSpeed)
         multilingualTts.speak(speechText,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{
+            ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,SystemClock.elapsedRealtime(),speechText))
+            logLiveAudioRoute("single TTS active")
             if(replyEpoch==null || replyEpoch==liveReplyGeneration.get()) {
                 ttsFirstAudioMs=latency
                 val total=if(liveTurnStartedMs>0L)SystemClock.elapsedRealtime()-liveTurnStartedMs else -1L
                 liveStageTimings=(liveStageTimings+" · TTS first audio ${latency}ms"+(if(total>=0L)" · total-to-audio ${total}ms" else "" )).take(700)
             }
         }}){status->main.post{
+            ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
+            logLiveAudioRoute("single TTS ended")
             if(liveSessionActive && liveSessionId==sessionId && !audioInterrupted && (replyEpoch==null || replyEpoch==liveReplyGeneration.get())){
                 activeSpeechText=null
                 responseInFlight=false
@@ -548,7 +581,7 @@ class MainActivity:ComponentActivity(){
             logVoiceEvent("finalise", "chars=${transcript.length} ms=${capture.finalizationMs}")
             sttStepStatus="STT OK: $detail"
             val base=if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript.dropLast(1) else liveTranscript
-            liveTranscript=base+(transcript to "Thinking…")
+            liveTranscript=base+(transcript to "thinking…")
             mode=2
             val localStarted=SystemClock.elapsedRealtime()
             val chainedPlan=com.kingston.jarvis.control.ChainedVoiceCommandPlanner.plan(transcript)
@@ -561,7 +594,7 @@ class MainActivity:ComponentActivity(){
                             localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
                             voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
                             brainStepStatus="ON-DEVICE CONTROL: verified Live command · Accessibility checks · no screen text sent to cloud"
-                            liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"}+(transcript to action.message)).takeLast(100)
+                            liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to action.message)).takeLast(100)
                             saveLiveHistory(context,liveTranscript)
                             modelLabel="VERIFIED LIVE ACTION · no Neurons used"
                             mode=3
@@ -579,7 +612,7 @@ class MainActivity:ComponentActivity(){
                     localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
                     voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
                     brainStepStatus=if(deviceAction!=null)"ON-DEVICE CONTROL: handled locally · no screen text sent to cloud" else "LOCAL COMMAND: answered offline · no cloud request"
-                    liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"}+(transcript to localAnswer)).takeLast(100)
+                    liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to localAnswer)).takeLast(100)
                     if(deviceAction?.sensitive!=true)saveLiveHistory(context,liveTranscript)
                     modelLabel=if(deviceAction!=null)"ON-DEVICE ACTION · no Neurons used" else "LOCAL FAST PATH · no Neurons used"
                     mode=3
@@ -599,19 +632,32 @@ class MainActivity:ComponentActivity(){
                     multilingualTts.speakAcknowledgement(
                         onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},
                         onFirstAudio={latency->main.post{
+                            ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,SystemClock.elapsedRealtime(),"ஓகே"))
+                            logLiveAudioRoute("acknowledgement TTS active")
                             if(liveSessionActive && liveSessionId==sessionId){
                                 if(replyEpoch==liveReplyGeneration.get()) {
                                     liveStageTimings=(liveStageTimings+" · cached OK first audio ${latency}ms").take(700)
                                     ttsStepStatus="TTS: OK acknowledged · streaming answer"
                                 }
                             }
-                        }}
+                        }},
+                        callback={status->main.post{ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot());logLiveAudioRoute("acknowledgement TTS ended")}}
                     )
                     logVoiceEvent("tts_start", "stream queued")
+                    val speechStreamRef=java.util.concurrent.atomic.AtomicReference<com.kingston.jarvis.voice.MultilingualSpeechTts.StreamingSession?>(null)
                     val speechStream=multilingualTts.beginStreaming(
                         onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},
+                        onSpeechText={spoken->
+                            val previous=ttsCaptureState.get()
+                            if(spoken.isBlank()) ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
+                            else ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,previous.startedAtMs,spoken))
+                        },
                         onFirstAudio={latency->main.post{
+
                             logVoiceEvent("tts_start", "first audio ${latency}ms")
+                            val currentTts=ttsCaptureState.get()
+                            ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,SystemClock.elapsedRealtime(),currentTts.spokenText))
+                            logLiveAudioRoute("streamed TTS active")
                             if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
                                 voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
                                 logVoiceEvent("state", "SPEAKING")
@@ -624,6 +670,9 @@ class MainActivity:ComponentActivity(){
                         }},
                         onComplete={main.post{
                             logVoiceEvent("tts_end", "stream complete")
+                            ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
+                            speechStreamRef.get()?.let{activeLiveSpeechStream.compareAndSet(it,null)}
+                            logLiveAudioRoute("streamed TTS ended")
                             if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
                                 activeSpeechText=null
                                 responseInFlight=false
@@ -638,6 +687,8 @@ class MainActivity:ComponentActivity(){
                         }},
                         onError={failure->main.post{
                             logVoiceEvent("tts_end", "failed: $failure")
+                            ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
+                            speechStreamRef.get()?.let{activeLiveSpeechStream.compareAndSet(it,null)}
                             if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
                                 activeSpeechText=null
                                 responseInFlight=false
@@ -650,6 +701,8 @@ class MainActivity:ComponentActivity(){
                             }
                         }}
                     )
+                    speechStreamRef.set(speechStream)
+                    activeLiveSpeechStream.set(speechStream)
                     val replyDeadline=Runnable {
                         if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get() && !firstDeltaReceived.get()) {
                             val reason="No SSE reply delta received within 8 seconds after finalise"
@@ -671,19 +724,21 @@ class MainActivity:ComponentActivity(){
                     main.postDelayed(replyDeadline,8000L)
                     cloud.askVoiceStream(transcript,audioSeconds,onDelta={delta->
                         if(firstDeltaReceived.compareAndSet(false,true)) { main.removeCallbacks(replyDeadline); logVoiceEvent("reply", "first SSE delta") }
-                        if(replyEpoch==liveReplyGeneration.get() && liveSessionActive && liveSessionId==sessionId) {
-                        if(firstModelTokenMs<0L){
+                        if(liveSessionActive && liveSessionId==sessionId) {
+                        if(firstModelTokenMs<0L && replyEpoch==liveReplyGeneration.get()){
                             firstModelTokenMs=SystemClock.elapsedRealtime()-cloudStarted
                             val firstToken=firstModelTokenMs
                             main.post{if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get())liveStageTimings=(liveStageTimings+" · first model token ${firstToken}ms").take(700)}
                         }
                         speechStream.append(delta)
                         main.post{
-                            if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
+                            if(liveSessionActive && liveSessionId==sessionId){
                                 streamedReply.append(delta)
-                                activeSpeechText=streamedReply.toString()
-                                val current=if(liveTranscript.lastOrNull()?.first==transcript)liveTranscript.dropLast(1) else liveTranscript
-                                liveTranscript=(current+(transcript to streamedReply.toString())).takeLast(100)
+                                if(replyEpoch==liveReplyGeneration.get()) activeSpeechText=streamedReply.toString()
+                                val items=liveTranscript.toMutableList()
+                                val index=items.indexOfLast{it.first==transcript && it.second!="Listening…"}
+                                if(index>=0) items[index]=transcript to streamedReply.toString() else items.add(transcript to streamedReply.toString())
+                                liveTranscript=items.takeLast(100)
                             }
                         }
                         }
@@ -691,7 +746,7 @@ class MainActivity:ComponentActivity(){
                         val roundTrip=SystemClock.elapsedRealtime()-cloudStarted
                         main.post{
                             main.removeCallbacks(replyDeadline)
-                            if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
+                            if(liveSessionActive && liveSessionId==sessionId){
                                 cloudRoundTripMs=roundTrip
                                 cloudWorkerMs=workerModelMs.takeIf{it>=0L}
                                 liveStageTimings=(liveStageTimings+" · cloud stream complete ${roundTrip}ms"+(if(workerModelMs>=0L)" · Worker model ${workerModelMs}ms" else " · Worker model unreported")).take(700)
@@ -709,14 +764,25 @@ class MainActivity:ComponentActivity(){
                                 }else{
                                     logVoiceEvent("reply", "complete ${roundTrip}ms")
                                     brainStepStatus="CLOUD BRAIN STREAM OK: $model · ${roundTrip} ms"
-                                    val current=if(liveTranscript.lastOrNull()?.first==transcript)liveTranscript.dropLast(1) else liveTranscript
-                                    liveTranscript=(current+(transcript to answer)).takeLast(100)
+                                    val items=liveTranscript.toMutableList()
+                                    val index=items.indexOfLast{it.first==transcript && it.second!="Listening…"}
+                                    if(index>=0) items[index]=transcript to answer else items.add(transcript to answer)
+                                    liveTranscript=items.takeLast(100)
                                     saveLiveHistory(context,liveTranscript)
                                     modelLabel="STREAMING MODEL RESPONSE · $model"
-                                    activeSpeechText=answer
-                                    if(streamedReply.isBlank()) { streamedReply.append(answer); speechStream.append(answer) }
-                                    mode=3
-                                    speechStream.finish()
+                                    if(replyEpoch==liveReplyGeneration.get()) activeSpeechText=answer
+                                    if(streamedReply.isBlank()) {
+                                        streamedReply.append(answer)
+                                        val items=liveTranscript.toMutableList()
+                                        val index=items.indexOfLast{it.first==transcript && it.second!="Listening…"}
+                                        if(index>=0) items[index]=transcript to answer else items.add(transcript to answer)
+                                        liveTranscript=items.takeLast(100)
+                                    }
+                                    if(replyEpoch==liveReplyGeneration.get()) {
+                                        mode=3
+                                        if(!speechStream.isCancelled) speechStream.finish()
+                                        else { responseInFlight=false; liveUtteranceJoiner.finishReply(); retryListening(sessionId,350L) }
+                                    }
                                 }
                             }else speechStream.cancel()
                         }
@@ -738,6 +804,7 @@ class MainActivity:ComponentActivity(){
                 return@capture
             }
             audioInterrupted=false
+            requestLiveAudioRoute()
             voiceSessionGate.transition(sessionId, VoiceStage.LISTENING)
             logVoiceEvent("state", "LISTENING")
             val granted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
@@ -756,23 +823,23 @@ class MainActivity:ComponentActivity(){
                     if (!micCapture.isLiveSessionRunning) micCapture.startLiveSession(
                         asr=sherpaAsr,
                         configuredSilenceMs={livePauseMs.get()},
+                        ttsCaptureSnapshot={ttsCaptureState.get()},
+                        onBargeInDecision={decision->main.post{logVoiceEvent("barge_in", "ms_since_tts=${decision.msSinceTtsStart} voiced_ms=${decision.voicedMs} partial_chars=${decision.partialChars} matches_own_tts=${decision.matchesOwnTts} decision=${decision.reason}")}},
                         onSpeechStarted={main.post{
                             if(liveSessionActive && liveSessionId==sessionId){
                                 liveTurnStartedMs=SystemClock.elapsedRealtime()
                                 voiceSessionGate.transition(sessionId,VoiceStage.LISTENING)
                                 mode=1
                                 micStepStatus="MIC: Listening · 16 kHz persistent session"
-                                if(responseInFlight && liveUtteranceJoiner.onSpeechResumed()){
-                                    liveReplyGeneration.incrementAndGet()
-                                    responseInFlight=false
-                                    cloud.cancelVoiceRequests()
+                                if(responseInFlight){
+                                    activeLiveSpeechStream.getAndSet(null)?.cancel()
                                     multilingualTts.stopSpeaking()
-                                    logVoiceEvent("tts_end", "cancelled by resumed speech")
+                                    ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
+                                    logVoiceEvent("tts_end", "audio interrupted by sustained user speech; reply text stream continues")
                                     activeSpeechText=null
-                                    micStepStatus="MIC: New speech detected · previous reply cancelled; joining transcript"
-                                    brainStepStatus="CLOUD BRAIN: Waiting for the complete joined request"
-                                    ttsStepStatus="TTS: Cancelled because speech resumed"
-                                    audioOutputStatus="AUDIO OUTPUT: Listening for the rest of your request"
+                                    micStepStatus="MIC: Sustained user speech · TTS audio interrupted; reply text continues"
+                                    ttsStepStatus="TTS: Audio interrupted by user; text reply remains active"
+                                    audioOutputStatus="AUDIO OUTPUT: Listening; reply text continues"
                                     mode=1
                                 }
                             }
@@ -788,10 +855,17 @@ class MainActivity:ComponentActivity(){
                     ){captured->main.post{
                         if(liveSessionActive && liveSessionId==sessionId) captured.fold(
                             onSuccess={result->
-                                logVoiceEvent("finalise", "chars=${result.text.length} ms=${result.finalizationMs}")
                                 val joined=liveUtteranceJoiner.joinNext(result)
-                                micStepStatus="MIC: Captured ${(joined.audioSeconds*10).toInt()/10.0}s · persistent session stream"
-                                submitTranscript(sessionId,joined,"sherpa-onnx persistent Live stream · 16 kHz")
+                                val corrected=com.kingston.jarvis.control.SpeechCommandNormalizer.correctForDisplay(joined.text)
+                                val knownCommand=com.kingston.jarvis.control.DeviceCommandParser.parse(corrected)?.isNotEmpty()==true || com.kingston.jarvis.voice.LocalCommandRouter.answer(corrected)!=null
+                                if(com.kingston.jarvis.voice.VoiceActivityGate.shouldIgnoreShortUtterance(corrected,knownCommand)){
+                                    logVoiceEvent("ignored", "too short · chars=${corrected.trim().length}")
+                                    if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
+                                    retryListening(sessionId,250L)
+                                }else{
+                                    micStepStatus="MIC: Captured ${(joined.audioSeconds*10).toInt()/10.0}s · persistent session stream"
+                                    submitTranscript(sessionId,joined,"sherpa-onnx persistent Live stream · 16 kHz")
+                                }
                             },
                             onFailure={error->
                                 responseInFlight=false

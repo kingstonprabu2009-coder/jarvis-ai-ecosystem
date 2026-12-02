@@ -23,14 +23,15 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
         }
     }
 
-    fun beginStreaming(onAmplitude: (Float) -> Unit = {}, onFirstAudio: (Long) -> Unit = {}, onComplete: () -> Unit, onError: (String) -> Unit): StreamingSession {
+    fun beginStreaming(onAmplitude: (Float) -> Unit = {}, onFirstAudio: (Long) -> Unit = {}, onSpeechText: (String) -> Unit = {}, onComplete: () -> Unit, onError: (String) -> Unit): StreamingSession {
         activeStreamingSession?.cancel()
-        return StreamingSession(onAmplitude, onFirstAudio, onComplete, onError).also { activeStreamingSession = it }
+        return StreamingSession(onAmplitude, onFirstAudio, onSpeechText, onComplete, onError).also { activeStreamingSession = it }
     }
 
     inner class StreamingSession internal constructor(
         private val onAmplitude: (Float) -> Unit,
         private val onFirstAudio: (Long) -> Unit,
+        private val onSpeechText: (String) -> Unit,
         private val onComplete: () -> Unit,
         private val onError: (String) -> Unit,
     ) {
@@ -43,6 +44,9 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
         private var completed = false
         private var firstAudioReported = false
         private var readableSentenceCount = 0
+        @Volatile private var currentSentence = ""
+        val isCancelled: Boolean get() = synchronized(lock) { cancelled }
+        fun currentSpeechText(): String = currentSentence
 
         fun append(delta: String) {
             synchronized(lock) { if (cancelled || finished || completed) return; sentenceBuffer.append(delta).forEach(queued::addLast) }
@@ -65,8 +69,10 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
                 if (queued.isNotEmpty()) { next = queued.removeFirst(); speaking = true }
                 else if (finished) { completed = true; notifyComplete = true }
             }
-            if (notifyComplete) { if (activeStreamingSession === this) activeStreamingSession = null; if (readableSentenceCount == 0) onError("TTS produced no readable speech text.") else onComplete(); return }
+            if (notifyComplete) { currentSentence = ""; onSpeechText(""); if (activeStreamingSession === this) activeStreamingSession = null; if (readableSentenceCount == 0) onError("TTS produced no readable speech text.") else onComplete(); return }
             val sentence = next ?: return
+            currentSentence = sentence
+            onSpeechText(sentence)
             val speechText = TamilSpeechText.forSpeech(sentence)
             if (speechText.isBlank()) { synchronized(lock) { speaking = false }; pump(); return }
             synchronized(lock) { readableSentenceCount++ }
