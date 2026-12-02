@@ -52,19 +52,21 @@ cleanup_logcat() {
 trap cleanup_logcat EXIT
 
 # Keep the existing 15-minute hard cap for every invocation, but split the
-# ordered suite into three deterministic batches. The prior full suite took
-# 894s against one 900s cap, leaving ~6s of margin. Separate UI, ASR and media
-# batches prevent ordinary emulator scheduling variance from cutting off test07.
-# Tests/assertions are unchanged; 06F/06G and 06H/06I stay together because the
-# continuous tests consume the matching legacy reports.
+# 18-test suite into three deterministic batches. The prior full suite took
+# 894s against one 900s cap, leaving ~6s of margin. Keep test01 with authenticated
+# UI and cloud-session consumers; keep 06F/06G and 06H/06I together because the
+# continuous tests consume their matching legacy reports. Test07 has its own batch.
 INSTRUMENTATION_CLASS='com.kingston.jarvis.JarvisUiSmokeTest'
 run_instrumentation_batch() {
   local label="$1" methods="$2" expected="$3"
   local batch_log="emulator-instrumentation-${label}.log"
+  # AndroidJUnitRunner requires Class#method for EVERY comma-separated selector.
+  # A single Class#method1,method2 makes method2 look like a class name.
+  local selector="${INSTRUMENTATION_CLASS}#${methods//,/,${INSTRUMENTATION_CLASS}#}"
   echo "Starting instrumentation batch ${label}: expected ${expected} tests"
   set +e
   timeout --signal=TERM --kill-after=20s 15m adb shell am instrument -w -r \
-    -e class "${INSTRUMENTATION_CLASS}#${methods}" \
+    -e class "$selector" \
     com.kingston.jarvis.test/androidx.test.runner.AndroidJUnitRunner \
     2>&1 | tee "$batch_log" | tee -a emulator-instrumentation.log
   local command_status=${PIPESTATUS[0]}
@@ -77,9 +79,12 @@ run_instrumentation_batch() {
 }
 
 TEST_STATUS=0
-run_instrumentation_batch ui \
-  'test02LiveIsLandingAndSettingsShowsBuildMetadata,test03BackgroundServicePersistsAndNotificationCanStopIt,test04OrbStaysSphereAndRendersEveryVoiceState,test05TamilEnglishAndMixedVoicesGenerateSampleAudio,test05aEnglishTanglishLexiconAndLongReplyUseOneWarmVoice' \
-  5 || TEST_STATUS=1
+# test01 creates the in-process mock server and persists the authenticated session.
+# Tests 02-05a require that login (they assert the authenticated LIVE landing), while
+# tests08/09 also consume the same in-process server/session. Keep all eight together.
+run_instrumentation_batch auth-ui \
+  'test01LocalMockInviteAccountLogsInAndGetsLocalMockReply,test02LiveIsLandingAndSettingsShowsBuildMetadata,test03BackgroundServicePersistsAndNotificationCanStopIt,test04OrbStaysSphereAndRendersEveryVoiceState,test05TamilEnglishAndMixedVoicesGenerateSampleAudio,test05aEnglishTanglishLexiconAndLongReplyUseOneWarmVoice,test08KnowledgeLibrarySearchSaveAndCitedAnswer,test09LiveStreamingPipelineReportsRealStageTimings' \
+  8 || TEST_STATUS=1
 if [[ "$TEST_STATUS" -eq 0 ]]; then
   run_instrumentation_batch speech \
     'test06ABenchmarkFiveTamilStreamingRuns,test06BMultilingualEnglishAndTanglishRecognitionCorpus,test06CPersistentStreamReusesDecoderAcrossTwoUtterances,test06DTamilTenAndTwentySecondComparisons,test06ETanglishTenAndTwentySecondComparisons,test06FTamilFortyTwoSecondLegacySegments,test06GTamilFortyTwoSecondContinuousEndpointReset,test06HTanglishFortyTwoSecondLegacySegments,test06ITanglishFortyTwoSecondContinuousEndpointReset' \
@@ -87,8 +92,8 @@ if [[ "$TEST_STATUS" -eq 0 ]]; then
 fi
 if [[ "$TEST_STATUS" -eq 0 ]]; then
   run_instrumentation_batch media \
-    'test01LocalMockInviteAccountLogsInAndGetsLocalMockReply,test07VideoEditorExports1080pWithSfxAndOverlays,test08KnowledgeLibrarySearchSaveAndCitedAnswer,test09LiveStreamingPipelineReportsRealStageTimings' \
-    4 || TEST_STATUS=1
+    'test07VideoEditorExports1080pWithSfxAndOverlays' \
+    1 || TEST_STATUS=1
 fi
 # Stop the live capture, then explicitly snapshot the crash buffer and process exit
 # history (Android 11+) before the emulator action tears the device down.
@@ -102,8 +107,8 @@ if grep -Fq 'Cloud error:' emulator-instrumentation.log; then
   echo "Cloud error detected in instrumentation output." >&2
   TEST_STATUS=1
 fi
-if ! grep -Fq 'OK (5 tests)' emulator-instrumentation-ui.log || ! grep -Fq 'OK (9 tests)' emulator-instrumentation-speech.log || ! grep -Fq 'OK (4 tests)' emulator-instrumentation-media.log; then
-  echo "Instrumentation did not report all successful batches (5 + 9 + 4 tests)." >&2
+if ! grep -Fq 'OK (8 tests)' emulator-instrumentation-auth-ui.log || ! grep -Fq 'OK (9 tests)' emulator-instrumentation-speech.log || ! grep -Fq 'OK (1 test)' emulator-instrumentation-media.log; then
+  echo "Instrumentation did not report all successful batches (8 + 9 + 1 tests)." >&2
   TEST_STATUS=1
 fi
 

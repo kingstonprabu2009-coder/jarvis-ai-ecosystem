@@ -363,7 +363,7 @@ jobs:
                   if code and current:
                       statuses[current] = int(code.group(1))
           names = {1: "STARTED", 0: "PASSED", -1: "ERROR", -2: "FAILED"}
-          lines = ["## Emulator instrumentation summary", "", "Per-test last status code (1=start, 0=pass, -1=error, -2=fail):"]
+          lines = ["## Emulator instrumentation summary", "", "Batches: auth-ui (test01-05a + test08-09, 8); speech (test06A-06I, 9); media (test07, 1).", "", "Per-test last status code (1=start, 0=pass, -1=error, -2=fail):"]
           if statuses:
               compact = "; ".join(f"{test}={code}({names.get(code, 'UNKNOWN')})" for test, code in statuses.items())
               lines.append(f"- {compact}")
@@ -397,7 +397,7 @@ jobs:
           name: JARVIS-emulator-proof
           path: |
             emulator-instrumentation.log
-            emulator-instrumentation-ui.log
+            emulator-instrumentation-auth-ui.log
             emulator-instrumentation-speech.log
             emulator-instrumentation-media.log
             emulator-logcat.txt
