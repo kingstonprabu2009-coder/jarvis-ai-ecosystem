@@ -224,7 +224,8 @@ jobs:
           name: JARVIS-release-APK
           path: app/build/outputs/apk/release/jarvis-release.apk
           if-no-files-found: error
-          retention-days: 90
+          # The signed APK is ~174 MB; keep it briefly to avoid exhausting Actions storage.
+          retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
           name: JARVIS-test-reports
@@ -232,7 +233,7 @@ jobs:
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 7
 
   android-emulator-tests:
     needs: [android-build, deploy-cloud-brain]
@@ -409,7 +410,7 @@ jobs:
             emulator-chat-screenshots/*.csv
             ${{ runner.temp }}/jarvis-ci-cleanup.txt
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 3
 
   rollback-cloud-on-emulator-chat-failure:
     needs: [deploy-cloud-brain, android-emulator-tests]
