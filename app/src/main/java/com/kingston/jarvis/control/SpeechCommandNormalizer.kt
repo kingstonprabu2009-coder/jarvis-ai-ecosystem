@@ -12,7 +12,7 @@ object SpeechCommandNormalizer {
     fun normalize(input: String): String = correctForDisplay(input)
 
     private fun compiledCorrectionRules(): List<CompiledCorrection> {
-        val rules = VoiceLexiconData.correctionRules()
+        val rules = VoiceLexiconData.correctionRules().filterNot { it.wakeWordOnly }
         if (cachedRuleSource == rules) return cachedCompiledRules
         return synchronized(this) {
             if (cachedRuleSource != rules) {
@@ -30,7 +30,7 @@ object SpeechCommandNormalizer {
     }
 
     fun correctForDisplay(input: String): String {
-        var value = input
+        var value = WakeWordNormalizer.normalize(input)
         compiledCorrectionRules().forEach { rule ->
             value = rule.pattern.replace(value, rule.replacement)
         }

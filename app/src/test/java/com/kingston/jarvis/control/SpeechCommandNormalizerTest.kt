@@ -31,6 +31,18 @@ class SpeechCommandNormalizerTest {
         assertTrue(SpeechCommandNormalizer.correctForDisplay("சார்வீஸ்க்கு") == "சார்வீஸ்க்கு")
     }
 
+    @Test fun wakeWordAliasesAreFuzzyAndRestrictedToTheFirstTwoWords() {
+        val wrongWakeWords = listOf("Dari", "Zaris", "Kami", "சார்வீஸ்", "ஆர்வீஸ்", "சேர்வீஸ்", "சேதாவி")
+        wrongWakeWords.forEach { alias ->
+            assertEquals("JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("$alias கேக்குதா?"))
+        }
+        assertEquals("Hey JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("Hey சேதாவி கேக்குதா?"))
+        assertEquals("நான் Dari சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் Dari சொன்னேன்"))
+        assertEquals("நான் சார்வீஸ் சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் சார்வீஸ் சொன்னேன்"))
+        assertEquals("கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("கேக்குதா?"))
+        assertEquals("JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("JarviS கேக்குதா?"))
+    }
+
     @Test fun commandCanonicalizationDoesNotChangeTheVisibleTranscript() {
         val original = "யூடியூப் ஓபன் பண்ணு"
         assertEquals(original, SpeechCommandNormalizer.correctForDisplay(original))

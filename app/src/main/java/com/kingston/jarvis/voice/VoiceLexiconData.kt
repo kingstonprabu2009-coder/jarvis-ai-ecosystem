@@ -2,22 +2,25 @@ package com.kingston.jarvis.voice
 
 /** Loads the single reviewed JSON lexicon shared by speech correction and Tamil-script TTS. */
 object VoiceLexiconData {
-    data class Correction(val wrong: String, val correct: String, val caseInsensitive: Boolean)
+    data class Correction(val wrong: String, val correct: String, val caseInsensitive: Boolean, val wakeWordOnly: Boolean)
+    data class WakeWordAlias(val word: String, val script: String)
     @Volatile private var loaded = false
     @Volatile private var corrections: List<Correction> = emptyList()
     @Volatile private var thunglish: Map<String, String> = emptyMap()
     @Volatile private var english: Map<String, String> = emptyMap()
     @Volatile private var apps: Map<String, String> = emptyMap()
+    @Volatile private var wakeWords: List<WakeWordAlias> = emptyList()
 
     @Synchronized fun loadJson(json: String) {
         corrections = objects(json, "corrections").mapNotNull { row ->
             val wrong = row["wrong"].orEmpty()
             val correct = row["correct"].orEmpty()
-            if (wrong.isBlank() || correct.isBlank()) null else Correction(wrong, correct, row["caseInsensitive"] != "false")
+            if (wrong.isBlank() || correct.isBlank()) null else Correction(wrong, correct, row["caseInsensitive"] != "false", row["scope"] == "wake_word")
         }.sortedByDescending { it.wrong.length }
         thunglish = wordMap(json, "thunglish_words")
         english = wordMap(json, "english_pronunciations")
         apps = wordMap(json, "app_names")
+        wakeWords = objects(json, "wake_words").mapNotNull { row -> row["word"]?.takeIf { it.isNotBlank() }?.let { WakeWordAlias(it, row["script"].orEmpty()) } }
         loaded = true
     }
 
@@ -42,6 +45,7 @@ object VoiceLexiconData {
     fun thunglishWords(): Map<String, String> { ensureLoaded(); return thunglish }
     fun englishPronunciations(): Map<String, String> { ensureLoaded(); return english }
     fun appNames(): Map<String, String> { ensureLoaded(); return apps }
+    fun wakeWordAliases(): List<WakeWordAlias> { ensureLoaded(); return wakeWords }
 
     private fun wordMap(json: String, section: String): Map<String, String> = objects(json, section).mapNotNull { row ->
         val word = row["word"]?.lowercase()?.trim().orEmpty()
@@ -58,6 +62,8 @@ object VoiceLexiconData {
                 .findAll(match.groupValues[1]).forEach { field -> fields[field.groupValues[1]] = field.groupValues[2] }
             Regex("\"caseInsensitive\"\\s*:\\s*(true|false)")
                 .find(match.groupValues[1])?.let { fields["caseInsensitive"] = it.groupValues[1] }
+            Regex("\"scope\"\\s*:\\s*\"([^\"]*)\"")
+                .find(match.groupValues[1])?.let { fields["scope"] = it.groupValues[1] }
             fields
         }.toList()
     }

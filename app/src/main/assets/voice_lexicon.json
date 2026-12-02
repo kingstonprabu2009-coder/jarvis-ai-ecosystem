@@ -4,17 +4,20 @@
     {
       "wrong": "சார்வீஸ்",
       "correct": "JARVIS",
-      "caseInsensitive": true
+      "caseInsensitive": true,
+      "scope": "wake_word"
     },
     {
       "wrong": "ஆர்வீஸ்",
       "correct": "JARVIS",
-      "caseInsensitive": true
+      "caseInsensitive": true,
+      "scope": "wake_word"
     },
     {
       "wrong": "சேர்வீஸ்",
       "correct": "JARVIS",
-      "caseInsensitive": true
+      "caseInsensitive": true,
+      "scope": "wake_word"
     },
     {
       "wrong": "ஜார்வே",
@@ -1188,6 +1191,36 @@
     {
       "word": "Maps",
       "tamil": "மேப்ஸ்"
+    }
+  ],
+  "wake_words": [
+    {
+      "word": "Dari",
+      "script": "latin"
+    },
+    {
+      "word": "Zaris",
+      "script": "latin"
+    },
+    {
+      "word": "Kami",
+      "script": "latin"
+    },
+    {
+      "word": "சார்வீஸ்",
+      "script": "tamil"
+    },
+    {
+      "word": "ஆர்வீஸ்",
+      "script": "tamil"
+    },
+    {
+      "word": "சேர்வீஸ்",
+      "script": "tamil"
+    },
+    {
+      "word": "சேதாவி",
+      "script": "tamil"
     }
   ]
 }
