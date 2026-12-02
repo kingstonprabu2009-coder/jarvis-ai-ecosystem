@@ -3,7 +3,9 @@ package com.kingston.jarvis.brain
 import android.content.Context
 import org.json.JSONObject
 import org.json.JSONArray
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URI
 import java.util.concurrent.Executors
@@ -35,6 +37,14 @@ class CloudBrainClient(context: Context) {
     fun role()=prefs.getString("role","user").orEmpty()
     fun isAdmin()=role()=="admin"||role()=="owner"
     fun logout(){prefs.edit().remove("token").remove("role").remove("email").apply()}
+    /** Health-only status ping; never reads account/memory tables or invokes Workers AI. */
+    fun checkHealth(callback:(Boolean,String)->Unit){
+        executor.execute { try {
+            val health=request("/health","GET",null,false)
+            if(health.optString("status")!="ok") throw IllegalStateException("Health endpoint did not return status=ok")
+            callback(true,"HEALTH OK · ${health.optString("model","Cloud model unavailable")}")
+        } catch(e:Exception) { callback(false,"HEALTH FAILED · ${e.message?:"Connection failed"}") } }
+    }
     fun check(callback:(Boolean,String)->Unit){
         executor.execute { try {
             val health=request("/health","GET",null,false)
@@ -77,44 +87,92 @@ class CloudBrainClient(context: Context) {
             callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"),r.optLong("worker_model_time_ms",-1L))
         }catch(e:Exception){if(voiceRequestCurrent(epoch)) callback(false,e.message?:"Cloud error","",null,-1L)} }
     }
-    /** Streams Workers AI text deltas so the first complete sentence can be spoken immediately. */
-    fun askVoiceStream(prompt:String,audioSeconds:Double=0.0,onDelta:(String)->Unit,callback:(Boolean,String,String,JSONObject?,Long)->Unit){
+    /** Streams SSE with one automatic retry if no first delta arrives before its deadline. */
+    fun askVoiceStream(
+        prompt:String,
+        audioSeconds:Double=0.0,
+        firstDeltaTimeoutMs:Long=8_000L,
+        onDelta:(String)->Unit,
+        onRetry:(Int,String)->Unit = { _, _ -> },
+        callback:(Boolean,String,String,JSONObject?,Long)->Unit,
+    ){
         val epoch=voiceGeneration
         voiceExecutor.execute {
-            var connection:HttpURLConnection?=null
-            try {
-                if(!voiceRequestCurrent(epoch)) return@execute
-                val auth=token();if(auth.isBlank())throw IllegalStateException("Sign in to the cloud brain in Settings first.")
-                val conn=URL(endpoint()+"/v1/brain/ask/stream").openConnection() as HttpURLConnection
-                connection=conn
-                synchronized(voiceLock){if(!voiceRequestCurrent(epoch))throw CancellationException("Voice session stopped");activeVoiceConnection=conn}
-                conn.requestMethod="POST";conn.connectTimeout=9000;conn.readTimeout=120000;conn.doOutput=true;conn.useCaches=false
-                conn.setRequestProperty("Accept","text/event-stream");conn.setRequestProperty("Content-Type","application/json; charset=utf-8");conn.setRequestProperty("Authorization","Bearer $auth")
-                val bytes=JSONObject().put("prompt",prompt).put("audio_seconds",audioSeconds.coerceIn(0.0,60.0)).toString().toByteArray(Charsets.UTF_8)
-                conn.setFixedLengthStreamingMode(bytes.size);conn.outputStream.use{it.write(bytes)}
-                val code=conn.responseCode
-                if(code==404||code==405){
-                    throw IllegalStateException("Live streaming endpoint is unavailable (HTTP $code). Buffered fallback is disabled; the current Cloud Worker must be deployed for true SSE streaming.")
-                }
-                if(code !in 200..299){val body=conn.errorStream?.bufferedReader()?.use{it.readText()}?:"{}";val error=runCatching{JSONObject(body)}.getOrDefault(JSONObject());val reason=error.optString("limit_message").ifBlank{error.optString("answer",error.optString("error","Request rejected"))};throw IllegalStateException("HTTP $code: $reason")}
-                var event="";val data=StringBuilder();var answer="";var model="Cloud model";var workerModelMs=-1L;var completed=false
-                fun dispatch(){
-                    if(data.isEmpty())return
-                    val payload=data.toString().trim();data.setLength(0)
-                    when(event){
-                        "delta"->{val delta=JSONObject(payload).optString("text");if(delta.isNotEmpty()&&voiceRequestCurrent(epoch)){answer+=delta;onDelta(delta)}}
-                        "done"->{val result=JSONObject(payload);answer=result.optString("answer",answer).ifBlank{answer};model=result.optString("model",model);workerModelMs=result.optLong("worker_model_time_ms",-1L);completed=true}
-                        "error"->throw IllegalStateException(JSONObject(payload).optString("message","Cloud stream failed"))
+            var lastError="Cloud streaming failed"
+            for(attempt in 0..1){
+                var connection:HttpURLConnection?=null
+                var firstDelta=false
+                val attemptStarted=System.nanoTime()/1_000_000L
+                try {
+                    if(!voiceRequestCurrent(epoch)) return@execute
+                    val auth=token();if(auth.isBlank())throw IllegalStateException("Sign in to the cloud brain in Settings first.")
+                    val conn=URL(endpoint()+"/v1/brain/ask/stream").openConnection() as HttpURLConnection
+                    connection=conn
+                    synchronized(voiceLock){if(!voiceRequestCurrent(epoch))throw CancellationException("Voice session stopped");activeVoiceConnection=conn}
+                    val deadline=firstDeltaTimeoutMs.coerceIn(1_000L,60_000L)
+                    conn.requestMethod="POST";conn.connectTimeout=minOf(9_000L,deadline).toInt();conn.readTimeout=deadline.toInt();conn.doOutput=true;conn.useCaches=false
+                    conn.setRequestProperty("Accept","text/event-stream");conn.setRequestProperty("Content-Type","application/json; charset=utf-8");conn.setRequestProperty("Authorization","Bearer $auth")
+                    val bytes=JSONObject().put("prompt",prompt).put("audio_seconds",audioSeconds.coerceIn(0.0,60.0)).toString().toByteArray(Charsets.UTF_8)
+                    conn.setFixedLengthStreamingMode(bytes.size);conn.outputStream.use{it.write(bytes)}
+                    val code=conn.responseCode
+                    if(code==404||code==405) throw IllegalStateException("Live streaming endpoint is unavailable (HTTP $code). Buffered fallback is disabled; the current Cloud Worker must support true SSE streaming.")
+                    if(code !in 200..299){
+                        val body=conn.errorStream?.bufferedReader()?.use{it.readText()}?:"{}"
+                        val error=runCatching{JSONObject(body)}.getOrDefault(JSONObject())
+                        val reason=error.optString("limit_message").ifBlank{error.optString("answer",error.optString("error","Request rejected"))}
+                        if(code>=500) throw IOException("HTTP $code: $reason")
+                        throw IllegalStateException("HTTP $code: $reason")
                     }
-                    event=""
+                    var event="";val data=StringBuilder();var answer="";var model="Cloud model";var workerModelMs=-1L;var completed=false
+                    fun dispatch(){
+                        if(data.isEmpty())return
+                        val payload=data.toString().trim();data.setLength(0)
+                        when(event){
+                            "delta"->{
+                                val delta=JSONObject(payload).optString("text")
+                                if(delta.isNotEmpty()&&voiceRequestCurrent(epoch)){
+                                    if(!firstDelta){firstDelta=true;conn.readTimeout=120_000}
+                                    answer+=delta;onDelta(delta)
+                                }
+                            }
+                            "done"->{val result=JSONObject(payload);answer=result.optString("answer",answer).ifBlank{answer};model=result.optString("model",model);workerModelMs=result.optLong("worker_model_time_ms",-1L);completed=true}
+                            "error"->throw IllegalStateException(JSONObject(payload).optString("message","Cloud stream failed"))
+                        }
+                        event=""
+                    }
+                    conn.inputStream.bufferedReader(Charsets.UTF_8).use{reader->
+                        while(voiceRequestCurrent(epoch)){
+                            if(!firstDelta){
+                                val remaining=deadline-(System.nanoTime()/1_000_000L-attemptStarted)
+                                if(remaining<=0L)throw SocketTimeoutException("No SSE first delta within ${deadline}ms")
+                                conn.readTimeout=remaining.toInt().coerceAtLeast(1)
+                            } else conn.readTimeout=120_000
+                            val line=reader.readLine()?:break
+                            if(line.isEmpty())dispatch() else if(line.startsWith("event:"))event=line.substringAfter(':').trim() else if(line.startsWith("data:")){if(data.isNotEmpty())data.append('\n');data.append(line.substringAfter(':').trimStart())}
+                        }
+                    }
+                    if(data.isNotEmpty())dispatch()
+                    if(!voiceRequestCurrent(epoch))return@execute
+                    if(!firstDelta)throw SocketTimeoutException("SSE ended before the first reply delta")
+                    if(!completed||answer.isBlank())throw IOException("SSE ended without a non-empty done event; no complete answer arrived.")
+                    callback(true,answer,model,null,workerModelMs)
+                    return@execute
+                }catch(error:Exception){
+                    if(!voiceRequestCurrent(epoch))return@execute
+                    lastError=error.message?:"Cloud streaming failed"
+                    val transientBeforeFirstDelta=!firstDelta && (error is SocketTimeoutException || error is IOException)
+                    if(attempt==0 && transientBeforeFirstDelta){
+                        onRetry(1,lastError)
+                        continue
+                    }
+                    callback(false,lastError,"",null,-1L)
+                    return@execute
+                }finally{
+                    synchronized(voiceLock){if(activeVoiceConnection===connection)activeVoiceConnection=null}
+                    connection?.disconnect()
                 }
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use{reader->while(voiceRequestCurrent(epoch)){val line=reader.readLine()?:break;if(line.isEmpty())dispatch() else if(line.startsWith("event:"))event=line.substringAfter(':').trim() else if(line.startsWith("data:")){if(data.isNotEmpty())data.append('\n');data.append(line.substringAfter(':').trimStart())}}}
-                if(data.isNotEmpty())dispatch()
-                if(!voiceRequestCurrent(epoch))return@execute
-                if(!completed||answer.isBlank())throw IllegalStateException("SSE ended without a non-empty done event; no complete answer arrived.")
-                callback(true,answer,model,null,workerModelMs)
-            }catch(error:Exception){if(voiceRequestCurrent(epoch))callback(false,error.message?:"Cloud streaming failed","",null,-1L)}
-            finally{synchronized(voiceLock){if(activeVoiceConnection===connection)activeVoiceConnection=null};connection?.disconnect()}
+            }
+            callback(false,lastError,"",null,-1L)
         }
     }
 

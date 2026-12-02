@@ -350,6 +350,7 @@ class MainActivity:ComponentActivity(){
     var liveStageTimings by remember{mutableStateOf("not measured")}
     var liveTurnStartedMs by remember{mutableLongStateOf(0L)}
     val liveReplyGeneration=remember{java.util.concurrent.atomic.AtomicLong(0L)}
+    val lastCloudRequestMs=remember{java.util.concurrent.atomic.AtomicLong(0L)}
     var responseInFlight by remember{mutableStateOf(false)}
     var diagnosticsText by remember(context){LiveDiagnosticsLog.initialize(context);mutableStateOf(LiveDiagnosticsLog.snapshot())}
     val liveUtteranceJoiner=remember{com.kingston.jarvis.voice.LiveUtteranceJoiner()}
@@ -618,13 +619,12 @@ class MainActivity:ComponentActivity(){
                     mode=3
                     speakLive(sessionId,localAnswer,replyEpoch)
                 }else{
-                    brainStepStatus="CLOUD BRAIN: Streaming authenticated reply…"
+                    brainStepStatus="CLOUD BRAIN: JARVIS thinking…"
                     ttsStepStatus="TTS: Waiting for the first complete streamed sentence"
                     audioOutputStatus="AUDIO OUTPUT: Streaming reply to the selected Piper voice"
                     val cloudStarted=SystemClock.elapsedRealtime()
                     logVoiceEvent("endpoint", "POST /v1/brain/ask/stream")
                     logVoiceEvent("send", "chars=${transcript.length}")
-                    val firstDeltaReceived=java.util.concurrent.atomic.AtomicBoolean(false)
                     var firstModelTokenMs=-1L
                     val streamedReply=StringBuilder()
                     // Queue the cached acknowledgement before any model sentence. The single
@@ -703,27 +703,16 @@ class MainActivity:ComponentActivity(){
                     )
                     speechStreamRef.set(speechStream)
                     activeLiveSpeechStream.set(speechStream)
-                    val replyDeadline=Runnable {
-                        if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get() && !firstDeltaReceived.get()) {
-                            val reason="No SSE reply delta received within 8 seconds after finalise"
-                            logVoiceEvent("error", reason)
-                            cloud.cancelVoiceRequests()
-                            speechStream.cancel()
-                            logVoiceEvent("tts_end", "cancelled by reply timeout")
-                            responseInFlight=false
-                            liveUtteranceJoiner.finishReply()
-                            brainStepStatus="CLOUD BRAIN: $reason"
-                            ttsStepStatus="TTS: Not started · cloud reply timed out"
-                            audioOutputStatus="AUDIO OUTPUT: Not started"
-                            showLiveReplyFailure(transcript,reason)
-                            mode=5
-                            voiceSessionGate.transition(sessionId,VoiceStage.RECOVERING)
-                            retryListening(sessionId,0L)
-                        }
-                    }
-                    main.postDelayed(replyDeadline,8000L)
-                    cloud.askVoiceStream(transcript,audioSeconds,onDelta={delta->
-                        if(firstDeltaReceived.compareAndSet(false,true)) { main.removeCallbacks(replyDeadline); logVoiceEvent("reply", "first SSE delta") }
+                    val previousCloudRequestMs=lastCloudRequestMs.getAndSet(cloudStarted)
+                    val firstDeltaTimeoutMs=com.kingston.jarvis.voice.VoiceActivityGate.firstDeltaDeadlineMs(cloudStarted,previousCloudRequestMs)
+                    logVoiceEvent("reply_deadline", "first_delta_ms=$firstDeltaTimeoutMs · one automatic retry")
+                    val firstDeltaReceived=java.util.concurrent.atomic.AtomicBoolean(false)
+                    cloud.askVoiceStream(
+                        prompt=transcript,
+                        audioSeconds=audioSeconds,
+                        firstDeltaTimeoutMs=firstDeltaTimeoutMs,
+                        onDelta={delta->
+                        if(firstDeltaReceived.compareAndSet(false,true)) logVoiceEvent("reply", "first SSE delta")
                         if(liveSessionActive && liveSessionId==sessionId) {
                         if(firstModelTokenMs<0L && replyEpoch==liveReplyGeneration.get()){
                             firstModelTokenMs=SystemClock.elapsedRealtime()-cloudStarted
@@ -742,10 +731,14 @@ class MainActivity:ComponentActivity(){
                             }
                         }
                         }
-                    }){brainOk,answer,model,_,workerModelMs->
+                    },
+                    onRetry={attempt,reason->
+                        logVoiceEvent("retry", "attempt=$attempt · first delta timeout · $reason")
+                        main.post{if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get())brainStepStatus="CLOUD BRAIN: JARVIS thinking… · retrying once"}
+                    },
+                    callback={brainOk,answer,model,_,workerModelMs->
                         val roundTrip=SystemClock.elapsedRealtime()-cloudStarted
                         main.post{
-                            main.removeCallbacks(replyDeadline)
                             if(liveSessionActive && liveSessionId==sessionId){
                                 cloudRoundTripMs=roundTrip
                                 cloudWorkerMs=workerModelMs.takeIf{it>=0L}
@@ -753,6 +746,7 @@ class MainActivity:ComponentActivity(){
                                 if(!brainOk){
                                     logVoiceEvent("error", answer)
                                     speechStream.cancel()
+                                    activeLiveSpeechStream.compareAndSet(speechStream,null)
                                     logVoiceEvent("tts_end", "cancelled by cloud error")
                                     activeSpeechText=null
                                     brainStepStatus="CLOUD BRAIN STREAM FAILED: $answer"
@@ -786,7 +780,7 @@ class MainActivity:ComponentActivity(){
                                 }
                             }else speechStream.cancel()
                         }
-                    }
+                    })
                 }
             }
             }
@@ -970,7 +964,7 @@ class MainActivity:ComponentActivity(){
     LaunchedEffect(tab,authenticated){
         if(authenticated && endpoint.isNotBlank()) {
             while(tab=="LIVE") {
-                cloud.check{ok,status->main.post{
+                cloud.checkHealth{ok,status->main.post{
                     connectionStatus=status
                     cloudStatus=if(ok)"CLOUD CONNECTED" else if(status.contains("SESSION INVALID"))"SESSION INVALID" else if(status.contains("SIGNED OUT"))"SIGNED OUT" else "CONNECTION ERROR"
                 }}

@@ -68,6 +68,10 @@ object VoiceActivityGate {
     /** Tiny ASR fragments are ignored unless the local parser recognizes a command. */
     fun shouldIgnoreShortUtterance(text: String, knownCommand: Boolean): Boolean = text.trim().length < 3 && !knownCommand
 
+    /** A cold first request or a request after five idle minutes gets a longer first-delta window. */
+    fun firstDeltaDeadlineMs(nowMs: Long, previousRequestMs: Long): Long =
+        if (previousRequestMs <= 0L || nowMs - previousRequestMs > 300_000L) 20_000L else 8_000L
+
     fun effectiveSilenceMs(transcript: String, configuredMs: Long): Long {
         val base = configuredMs.coerceIn(MIN_CONFIGURABLE_SILENCE_MS, MAX_CONFIGURABLE_SILENCE_MS)
         val normalized = transcript.trim().lowercase()

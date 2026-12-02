@@ -74,6 +74,12 @@ class VoiceActivityGateTest {
         assertFalse(VoiceActivityGate.shouldIgnoreShortUtterance("open", false))
     }
 
+    @Test fun firstReplyAndFiveMinuteIdleUseTwentySecondsOtherwiseEight() {
+        assertEquals(20_000L, VoiceActivityGate.firstDeltaDeadlineMs(10_000L, 0L))
+        assertEquals(20_000L, VoiceActivityGate.firstDeltaDeadlineMs(400_001L, 100_000L))
+        assertEquals(8_000L, VoiceActivityGate.firstDeltaDeadlineMs(300_000L, 100_000L))
+    }
+
     @Test fun sherpaDecodeDrainStopsAtThePerChunkIterationLimit() {
         var decodeCalls = 0
         val result = com.kingston.jarvis.voice.SherpaDecodePolicy.drainReady(
