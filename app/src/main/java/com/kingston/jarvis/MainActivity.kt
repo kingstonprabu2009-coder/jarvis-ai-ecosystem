@@ -852,7 +852,7 @@ class MainActivity:ComponentActivity(){
                                 val joined=liveUtteranceJoiner.joinNext(result)
                                 val corrected=com.kingston.jarvis.control.SpeechCommandNormalizer.correctForDisplay(joined.text)
                                 val knownCommand=com.kingston.jarvis.control.DeviceCommandParser.parse(corrected)?.isNotEmpty()==true || com.kingston.jarvis.voice.LocalCommandRouter.answer(corrected)!=null
-                                if(com.kingston.jarvis.voice.VoiceActivityGate.shouldIgnoreShortUtterance(corrected,knownCommand)){
+                                if(com.kingston.jarvis.voice.TinyUtterancePolicy.shouldIgnore(corrected,knownCommand)){
                                     logVoiceEvent("ignored", "too short · chars=${corrected.trim().length}")
                                     if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
                                     retryListening(sessionId,250L)
@@ -884,7 +884,15 @@ class MainActivity:ComponentActivity(){
                                 sttStepStatus="STT: Cloudflare Whisper fallback"
                                 cloud.transcribeAudio(wav){ok,transcript,detail->main.post{
                                     if(liveSessionActive && liveSessionId==sessionId) {
-                                        if(ok) submitTranscript(sessionId,TranscriptCapture(transcript,0.0,-1L,0L,0L),detail) else {
+                                        if(ok) {
+                                            val corrected=com.kingston.jarvis.control.SpeechCommandNormalizer.correctForDisplay(transcript)
+                                            val knownCommand=com.kingston.jarvis.control.DeviceCommandParser.parse(corrected)?.isNotEmpty()==true || com.kingston.jarvis.voice.LocalCommandRouter.answer(corrected)!=null
+                                            if(com.kingston.jarvis.voice.TinyUtterancePolicy.shouldIgnore(corrected,knownCommand)){
+                                                logVoiceEvent("ignored", "too short · chars=${corrected.trim().length}")
+                                                if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
+                                                retryListening(sessionId,250L)
+                                            }else submitTranscript(sessionId,TranscriptCapture(transcript,0.0,-1L,0L,0L),detail)
+                                        } else {
                                             sttStepStatus="STT FAILED: $detail"
                                             brainStepStatus="CLOUD BRAIN: Not started"
                                             ttsStepStatus="TTS: Not started"

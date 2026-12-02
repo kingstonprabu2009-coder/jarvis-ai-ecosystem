@@ -65,9 +65,6 @@ object VoiceActivityGate {
     /** RMS level is normalized and amplified by the capture path; this rejects quiet room noise. */
     fun isSpeech(level: Float): Boolean = level >= 0.025f
 
-    /** Tiny ASR fragments are ignored unless the local parser recognizes a command. */
-    fun shouldIgnoreShortUtterance(text: String, knownCommand: Boolean): Boolean = text.trim().length < 3 && !knownCommand
-
     /** A cold first request or a request after five idle minutes gets a longer first-delta window. */
     fun firstDeltaDeadlineMs(nowMs: Long, previousRequestMs: Long): Long =
         if (previousRequestMs <= 0L || nowMs - previousRequestMs > 300_000L) 20_000L else 8_000L

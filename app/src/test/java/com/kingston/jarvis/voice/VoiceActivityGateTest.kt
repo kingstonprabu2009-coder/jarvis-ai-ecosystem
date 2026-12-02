@@ -67,13 +67,6 @@ class VoiceActivityGateTest {
         assertEquals("complete final", com.kingston.jarvis.voice.SherpaDecodePolicy.selectTranscript(" complete final ", "partial"))
     }
 
-    @Test fun tinyUtterancesAreIgnoredUnlessTheyAreKnownCommands() {
-        assertTrue(VoiceActivityGate.shouldIgnoreShortUtterance(" a ", false))
-        assertTrue(VoiceActivityGate.shouldIgnoreShortUtterance("hi", false))
-        assertFalse(VoiceActivityGate.shouldIgnoreShortUtterance("go", true))
-        assertFalse(VoiceActivityGate.shouldIgnoreShortUtterance("open", false))
-    }
-
     @Test fun firstReplyAndFiveMinuteIdleUseTwentySecondsOtherwiseEight() {
         assertEquals(20_000L, VoiceActivityGate.firstDeltaDeadlineMs(10_000L, 0L))
         assertEquals(20_000L, VoiceActivityGate.firstDeltaDeadlineMs(400_001L, 100_000L))
