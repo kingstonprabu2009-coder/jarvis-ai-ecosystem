@@ -1,3 +1,34 @@
+## Run 46698838712 — all 18 emulator tests pass; release-proof provenance gate corrected — 2 Dec 2026
+- Run conclusion: `failure`, caused only by `final-release-proof` (**7 seconds**, 17:33:08–17:33:15 UTC). Its `Verify Live streaming stage timing proof` step failed with `Live cloud reply was not produced by the streaming SSE route.` The report correctly identified `cloud_mode=local_mock_sse` and `network=instrumentation_loopback_not_worker`; the final gate still hard-coded the pre-isolation `streaming_sse` value. Piper proof passed. Final APK/hash publication was skipped because the preceding proof step failed.
+- This was **not** the 30-minute job limit. `android-emulator-tests` succeeded (job 24m22s; `Run reactivecircus/android-emulator-runner@v2` step 22m05s). Instrumentation reported `Time: 823.621` and exact `OK (18 tests)`. `android-build` (including permanent signer verification), `brain-tests`, and `cloud-worker-check` succeeded. Deploy, ingest and rollback jobs were skipped; no cloud deployment or production D1 access.
+- All 18 emulator tests in this run:
+
+| Test | Status | Duration | Last known cause / evidence |
+|---|---|---:|---|
+| test01 local mock invite/chat | PASS | 22.854 s | Local mock auth/chat flow passed |
+| test02 Live landing/settings | PASS | 12.504 s | Landing/settings metadata assertions passed |
+| test03 background service | PASS | 11.488 s | Service persistence and notification stop passed |
+| test04 sphere-only Orb | PASS | 21.763 s | Sphere/voice-state/frame assertions passed |
+| test05 Tamil/English/mixed voice | PASS | 87.283 s | Sample WAV and cold/warm Piper benchmark assertions passed |
+| test05a English/Tanglish lexicon + long reply | PASS | 95.542 s | All grouped WAV and lexicon assertions passed |
+| test06A five-run Tamil benchmark | PASS | 34.436 s | Five streaming runs completed |
+| test06B multilingual recognition corpus | PASS | 67.868 s | English/Tanglish multilingual corpus assertions passed |
+| test06C persistent stream | PASS | 28.140 s | Persistent decoder reused across two utterances |
+| test06D Tamil 10/20-second comparisons | PASS | 66.658 s | Legacy/continuous comparison passed |
+| test06E Tanglish 10/20-second comparisons | PASS | 64.101 s | Legacy/continuous comparison passed |
+| test06F Tamil 42-second legacy segments | PASS | 54.934 s | All five legacy segments processed |
+| test06G Tamil 42-second continuous endpoint reset | PASS | 51.980 s | Continuous endpoint/reset assertions passed |
+| test06H Tanglish 42-second legacy segments | PASS | 54.286 s | All five legacy segments processed |
+| test06I Tanglish 42-second continuous endpoint reset | PASS | 51.442 s | Continuous endpoint/reset assertions passed |
+| test07 video editor export | PASS | 64.143 s | 1080p export/SFX/overlay assertions passed; no process crash |
+| test08 knowledge library | PASS | 11.488 s | Search/save/cited-answer assertions passed |
+| test09 streaming pipeline | PASS | 22.252 s | Local mock SSE parsing and stage-timing assertions passed |
+
+- `test07` destroyed-mutex regression: **not reproduced**. `emulator-logcat.txt` and `emulator-crash-buffer.txt` contain no `FORTIFY`, `pthread_mutex_lock called on a destroyed mutex`, or `SIGABRT` line. The test completed normally. Slow Sherpa initialization diagnostics remain: for example `native_call_watchdog op=recognizer.create elapsed_ms=2016; JNI call is still blocked and cannot be safely cancelled` at 17:31:17.661 UTC (during test07). This is a slow native `create` warning, not a teardown crash; no timeout or watchdog threshold was changed. Deferred release and the process-wide native-call gate prevented the prior destroyed-mutex teardown race in this run.
+- General root cause: the CI instrumentation backend was intentionally moved to a loopback in-memory SSE mock to eliminate production D1 dependencies, but the final proof validator still assumed every SSE report must originate from a live Cloud Worker. The report's provenance is explicit and honest; the validator was stale. Scanned `.github` and Android instrumentation sources: this was the only remaining `cloud_mode=streaming_sse` hard-coded gate; the emulator smoke script already requires `local_mock_sse`.
+- General fix: validate SSE transport mode and backend provenance as separate fields. Accept `local_mock_sse` only with `network=instrumentation_loopback_not_worker`; accept `streaming_sse` only when it is not marked as instrumentation loopback; reject missing/unknown modes and missing provenance. Keep all required timing fields and positive timing assertions. This does not claim a Worker response, weaken test09's SSE parsing, or reintroduce D1 access.
+- No emulator tests, assertions, sample counts, timeouts, watchdog thresholds, signer checks or release checks were removed or weakened. No phone launch, cloud deploy, data ingest, or D1 operation.
+
 ## Run 46672710806 — fifth-cycle instrumentation timing audit and Sherpa teardown race — 1 Dec 2026
 - Run result: only `android-emulator-tests` failed (job duration **17m28s**). Its `Run reactivecircus/android-emulator-runner@v2` step ran **15m13s** and failed. `android-build` (including JVM unit tests and permanent signer verification), `brain-tests`, and `cloud-worker-check` succeeded; deploy/ingest/rollback/release-proof/latency jobs were skipped. No cloud deployment or phone launch.
 - Exact test failure: `test06SherpaTamilStreamingAsrTranscribesAndBenchmarks5Runs` raised `org.junit.runners.model.TestTimedOutException: test timed out after 5 minutes` after **300.067 s**. Stack: `OnlineRecognizer.decode(Native Method)` → `SherpaTamilAsr.decodeReady(SherpaTamilAsr.kt:129)` → `SherpaTamilAsr.transcribeSamples(SherpaTamilAsr.kt:234)` → test line 555 (legacy 10-second chunk in the long-speech comparison). This is the same native Sherpa decode blockage family seen in run `46656522765`, not the endpoint-count assertion from `46662096344`.

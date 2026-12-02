@@ -583,8 +583,18 @@ jobs:
           missing=[key for key in required if not values.get(key) or values[key]=='not-measured']
           if missing:
               raise SystemExit(f'Live stage timings missing: {missing}')
-          if values.get('cloud_mode')!='streaming_sse':
-              raise SystemExit('Live cloud reply was not produced by the streaming SSE route.')
+          mode=values.get('cloud_mode')
+          network=values.get('network')
+          if not network:
+              raise SystemExit('Live stage timing report is missing backend/network provenance.')
+          if mode=='local_mock_sse':
+              if network!='instrumentation_loopback_not_worker':
+                  raise SystemExit('Local mock SSE report has unexpected network provenance.')
+          elif mode=='streaming_sse':
+              if network=='instrumentation_loopback_not_worker':
+                  raise SystemExit('Loopback mock traffic cannot be labelled as live Worker SSE.')
+          else:
+              raise SystemExit(f'Unsupported Live SSE mode: {mode!r}')
           for key in ['cloud_first_token_ms','cloud_first_sentence_ms','tts_first_audio_ms']:
               if int(values[key])<=0: raise SystemExit(f'Invalid Live stage timing: {key}')
           print(report.read_text())
