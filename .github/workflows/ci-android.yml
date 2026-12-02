@@ -90,8 +90,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install pinned Piper and sherpa-onnx benchmark runtimes
-        run: python -m pip install --disable-pip-version-check --no-cache-dir 'numpy==1.26.4' 'piper-tts==1.8.0' 'sherpa-onnx==2.0.3' 'sentencepiece==0.2.0' 'pypinyin==0.55.0'
+      - name: Install pinned Tamil ASR benchmark dependencies
+        run: python -m pip install --disable-pip-version-check --no-cache-dir -r scripts/requirements-tamil-asr-benchmark.txt
+      - name: Preflight all benchmark imports, including Sherpa lazy imports
+        run: python -c 'import numpy, sherpa_onnx, sentencepiece, pypinyin; from piper import PiperVoice; print("Tamil ASR benchmark dependency preflight passed")'
       - name: Download pinned Piper Rasa voice and public Tamil Sherpa model candidates
         shell: bash
         run: |
