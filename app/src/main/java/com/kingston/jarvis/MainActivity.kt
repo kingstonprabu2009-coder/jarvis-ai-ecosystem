@@ -77,7 +77,8 @@ import com.kingston.jarvis.media.EditProjectStore
 import com.kingston.jarvis.media.MeeshoProduct
 import com.kingston.jarvis.media.MeeshoReelPromptBuilder
 import com.kingston.jarvis.security.SafetyPolicy
-import com.kingston.jarvis.workspace.WorkspaceFileStore
+import com.kingston.jarvis.workspace.WorkspaceFolderStore
+import androidx.documentfile.provider.DocumentFile
 import com.kingston.jarvis.security.SecureApiKeyStore
 import com.kingston.jarvis.security.CrashReportManager
 import com.kingston.jarvis.ui.OrbView
@@ -159,10 +160,13 @@ class MainActivity:ComponentActivity(){
     private var selectedOverlayVideoUris by mutableStateOf(emptyList<Uri>())
     private var videoPickerTarget="MAIN"
     private var selectedSfxUris by mutableStateOf(emptyList<Uri>())
-    private var selectedWorkspaceUris by mutableStateOf(emptyList<Uri>())
-    private val pickWorkspaceFiles=registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris:List<Uri>->
-        uris.forEach{uri->runCatching{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}}
-        selectedWorkspaceUris=uris
+    private var workspaceFolderRevision by mutableIntStateOf(0)
+    private val pickWorkspaceFolder=registerForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri:Uri?->
+        if(uri!=null){
+            val picked=runCatching{WorkspaceFolderStore.acceptPickerResult(this,uri)}
+            renderStatus=if(picked.isSuccess)"Folder selected · confirmation required" else "Folder permission could not be saved"
+            workspaceFolderRevision++
+        }
     }
     private val pickVideo=registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris:List<Uri>->
         uris.forEach{uri->runCatching{contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)}}
@@ -179,10 +183,10 @@ class MainActivity:ComponentActivity(){
         selectedSfxUris=uris
         renderStatus=if(uris.isEmpty())"No SFX selected" else "${uris.size} SFX audio clip(s) selected"
     }
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFiles={pickWorkspaceFiles.launch(arrayOf("*/*"))},selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,selectedWorkspaceUris=selectedWorkspaceUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it},onTtsCreated={debugPiperTts=it})}}
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFolder={pickWorkspaceFolder.launch(null)},workspaceFolderRevision=workspaceFolderRevision,selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it},onTtsCreated={debugPiperTts=it})}}
 }
 
-@Composable private fun JarvisApp(onPickVideo:()->Unit,onPickOverlayVideo:()->Unit,onPickSfx:()->Unit,onPickWorkspaceFiles:()->Unit,selectedVideoUris:List<Uri>,selectedOverlayVideoUris:List<Uri>,onOverlayVideoConsumed:()->Unit,selectedSfxUris:List<Uri>,selectedWorkspaceUris:List<Uri>,onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit,onTtsCreated:(PiperRasaTamilTts)->Unit){
+@Composable private fun JarvisApp(onPickVideo:()->Unit,onPickOverlayVideo:()->Unit,onPickSfx:()->Unit,onPickWorkspaceFolder:()->Unit,workspaceFolderRevision:Int,selectedVideoUris:List<Uri>,selectedOverlayVideoUris:List<Uri>,onOverlayVideoConsumed:()->Unit,selectedSfxUris:List<Uri>,onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit,onTtsCreated:(PiperRasaTamilTts)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
     val voicePrefs=remember{context.getSharedPreferences("jarvis_voice_prefs_v1",android.content.Context.MODE_PRIVATE)}
@@ -255,16 +259,19 @@ class MainActivity:ComponentActivity(){
     val taskStore=remember{BrainTaskStore(context)}
     var brainTasks by remember{mutableStateOf(taskStore.load())}
     var taskDraft by remember{mutableStateOf("")}
-    var workspaceFiles by remember{mutableStateOf(WorkspaceFileStore.list(context))}
-    var workspaceFileStatus by remember{mutableStateOf("Files are private to this device · 25 MB maximum per file")}
-    LaunchedEffect(selectedWorkspaceUris){
-        if(selectedWorkspaceUris.isNotEmpty()){
-            workspaceFileStatus="Importing selected files locally…"
-            val imported=withContext(Dispatchers.IO){runCatching{WorkspaceFileStore.importFiles(context,selectedWorkspaceUris)}}
-            workspaceFiles=withContext(Dispatchers.IO){WorkspaceFileStore.list(context)}
-            workspaceFileStatus=if(imported.isSuccess)"${selectedWorkspaceUris.size} file(s) copied to this device's Workspace" else "Import failed: ${imported.exceptionOrNull()?.message?:"file error"}"
-        }
+    var workspaceFileStatus by remember{mutableStateOf("Choose one folder to browse its files only.")}
+    var workspaceFolderStatus by remember{mutableStateOf(WorkspaceFolderStore.status(context))}
+    var workspaceFolderName by remember{mutableStateOf(WorkspaceFolderStore.activeFolderName(context).orEmpty())}
+    var pendingWorkspaceFolderName by remember{mutableStateOf(WorkspaceFolderStore.pendingFolderName(context).orEmpty())}
+    var workspaceTreeFiles by remember{mutableStateOf(WorkspaceFolderStore.listFiles(context))}
+    var pendingWorkspaceDelete by remember{mutableStateOf<DocumentFile?>(null)}
+    fun refreshWorkspaceFolder(){
+        workspaceFolderStatus=WorkspaceFolderStore.status(context)
+        workspaceFolderName=WorkspaceFolderStore.activeFolderName(context).orEmpty()
+        pendingWorkspaceFolderName=WorkspaceFolderStore.pendingFolderName(context).orEmpty()
+        workspaceTreeFiles=WorkspaceFolderStore.listFiles(context)
     }
+    LaunchedEffect(tab,workspaceFolderRevision){if(tab=="WORKSPACE"||tab=="FILES")refreshWorkspaceFolder()}
     fun updateBrainTasks(next:List<BrainTask>){brainTasks=next;taskStore.save(next)}
     val promptStore=remember{PromptLibraryStore(context)}
     var promptEntries by remember{mutableStateOf(promptStore.load())}
@@ -1334,24 +1341,42 @@ class MainActivity:ComponentActivity(){
                         Text("Private files stored on this device.",color=muted,fontSize=11.sp)
                         Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             Text("FILES",color=cyan,fontSize=13.sp)
-                            Text("On-device Workspace files · ${workspaceFiles.size} saved",color=muted,fontSize=10.sp)
+                            Text(if(workspaceFolderStatus==WorkspaceFolderStore.Status.CHOSEN)"Using: $workspaceFolderName" else workspaceFolderStatus.name.replace('_',' '),color=muted,fontSize=10.sp)
+                            if(pendingWorkspaceFolderName.isNotBlank()){
+                                Text("Using: $pendingWorkspaceFolderName",color=Color.White,fontSize=11.sp)
+                                Button(onClick={if(WorkspaceFolderStore.confirmPending(context)){refreshWorkspaceFolder();workspaceFileStatus="Folder confirmed. Files are limited to this folder."}else{refreshWorkspaceFolder();workspaceFileStatus="Folder permission unavailable. Choose it again."}},modifier=Modifier.fillMaxWidth()){Text("USE THIS FOLDER")}
+                            }
+                            Button(onClick=onPickWorkspaceFolder,modifier=Modifier.fillMaxWidth()){Text(if(workspaceFolderName.isBlank()&&pendingWorkspaceFolderName.isBlank())"CHOOSE FOLDER" else "CHANGE FOLDER")}
                             Button(onClick={tab="FILES"},modifier=Modifier.fillMaxWidth()){Text("OPEN FILES")}
                         }
                     }
                     "FILES"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){
                         TextButton(onClick={tab="WORKSPACE"}){Text("← WORKSPACE",color=cyan)}
                         Text("WORKSPACE FILES · ON DEVICE",color=cyan,fontSize=18.sp)
-                        Text("Selected files are copied into JARVIS app-private storage. They are not uploaded automatically. Each file is limited to 25 MB.",color=muted,fontSize=10.sp)
-                        Button(onClick=onPickWorkspaceFiles,modifier=Modifier.fillMaxWidth()){Text("ADD FILES")}
+                        Text("JARVIS lists and opens files only inside the folder you choose. It does not scan other phone storage.",color=muted,fontSize=10.sp)
+                        if(pendingWorkspaceFolderName.isNotBlank()){
+                            Text("Using: $pendingWorkspaceFolderName",color=Color.White,fontSize=11.sp)
+                            Button(onClick={if(WorkspaceFolderStore.confirmPending(context)){refreshWorkspaceFolder();workspaceFileStatus="Folder confirmed."}else{refreshWorkspaceFolder();workspaceFileStatus="Could not confirm folder access."}},modifier=Modifier.fillMaxWidth()){Text("USE THIS FOLDER")}
+                        }
+                        Button(onClick=onPickWorkspaceFolder,modifier=Modifier.fillMaxWidth()){Text("CHANGE FOLDER")}
                         Text(workspaceFileStatus,color=muted,fontSize=10.sp)
-                        if(workspaceFiles.isEmpty())Text("No Workspace files yet.",color=muted,fontSize=11.sp)
-                        workspaceFiles.forEach{file->
-                            Row(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(9.dp)).padding(9.dp),verticalAlignment=Alignment.CenterVertically){
-                                Column(Modifier.weight(1f)){
-                                    Text(file.name,color=Color.White,fontSize=11.sp)
-                                    Text("${file.length()/1024} KB · stored locally",color=muted,fontSize=9.sp)
+                        when(workspaceFolderStatus){
+                            WorkspaceFolderStore.Status.NONE_CHOSEN->Text("No folder chosen. Choose a folder to list its files.",color=muted,fontSize=11.sp)
+                            WorkspaceFolderStore.Status.PERMISSION_LOST->Text("Folder permission was lost. Choose the folder again.",color=Color(0xFFFFC36A),fontSize=11.sp)
+                            WorkspaceFolderStore.Status.FOLDER_DELETED->Text("The chosen folder no longer exists. Choose another folder.",color=Color(0xFFFFC36A),fontSize=11.sp)
+                            WorkspaceFolderStore.Status.CHOSEN->{
+                                Text("Using: $workspaceFolderName",color=green,fontSize=11.sp)
+                                if(workspaceTreeFiles.isEmpty())Text("No files in this folder.",color=muted,fontSize=11.sp)
+                                workspaceTreeFiles.forEach{file->
+                                    Row(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(9.dp)).padding(9.dp),verticalAlignment=Alignment.CenterVertically){
+                                        Column(Modifier.weight(1f)){
+                                            Text(file.name.orEmpty(),color=Color.White,fontSize=11.sp)
+                                            Text("${(file.length()/1024).coerceAtLeast(0)} KB · selected folder",color=muted,fontSize=9.sp)
+                                        }
+                                        TextButton(onClick={if(!WorkspaceFolderStore.openFile(context,file))workspaceFileStatus="No app can open this file."}){Text("OPEN",color=cyan,fontSize=9.sp)}
+                                        TextButton(onClick={pendingWorkspaceDelete=file}){Text("DELETE",color=Color(0xFFFF9B9B),fontSize=9.sp)}
+                                    }
                                 }
-                                TextButton(onClick={val removed=WorkspaceFileStore.delete(context,file.name);workspaceFiles=WorkspaceFileStore.list(context);workspaceFileStatus=if(removed)"File deleted from this device" else "File could not be deleted"}){Text("DELETE",color=Color(0xFFFF9B9B),fontSize=9.sp)}
                             }
                         }
                     }
@@ -1498,6 +1523,15 @@ class MainActivity:ComponentActivity(){
             if(authenticated) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){listOf("LIVE","CHAT","VOICE","WORKSPACE").forEach{label->TextButton(onClick={tab=label;mode=if(label=="LIVE")0 else if(label=="VOICE")1 else 0}){Text(label,color=if(tab==label)cyan else muted,fontSize=10.sp)}}}
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){Image(painterResource(R.drawable.kingston_logo),contentDescription="Kingston creator logo",modifier=Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Made by Kingston",color=muted,fontSize=10.sp)}
         }
+    }
+    pendingWorkspaceDelete?.let{file->
+        AlertDialog(
+            onDismissRequest={pendingWorkspaceDelete=null},
+            title={Text("Delete this file?")},
+            text={Text("Delete ${file.name.orEmpty()} from the selected folder? This cannot be undone.")},
+            confirmButton={TextButton(onClick={val deleted=WorkspaceFolderStore.deleteFile(context,file.uri);pendingWorkspaceDelete=null;refreshWorkspaceFolder();workspaceFileStatus=if(deleted)"File deleted." else "File could not be deleted."}){Text("DELETE",color=Color(0xFFFF9B9B))}},
+            dismissButton={TextButton(onClick={pendingWorkspaceDelete=null}){Text("CANCEL")}}
+        )
     }
 }
 

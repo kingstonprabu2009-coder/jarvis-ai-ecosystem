@@ -18,3 +18,21 @@ class WorkspaceFileStoreTest {
         assertEquals("workspace-file", WorkspaceFileStore.safeFileName(""))
     }
 }
+
+class WorkspaceFolderStateTest {
+    @Test fun noneChosenIsDistinct() {
+        assertEquals(WorkspaceFolderStore.Status.NONE_CHOSEN, WorkspaceFolderStore.classify(false, false, false))
+    }
+
+    @Test fun chosenFolderRequiresPersistedPermissionAndExistingTree() {
+        assertEquals(WorkspaceFolderStore.Status.CHOSEN, WorkspaceFolderStore.classify(true, true, true))
+    }
+
+    @Test fun missingPersistedPermissionIsReported() {
+        assertEquals(WorkspaceFolderStore.Status.PERMISSION_LOST, WorkspaceFolderStore.classify(true, false, false))
+    }
+
+    @Test fun missingTreeWithPermissionIsReportedAsDeleted() {
+        assertEquals(WorkspaceFolderStore.Status.FOLDER_DELETED, WorkspaceFolderStore.classify(true, true, false))
+    }
+}

@@ -61,6 +61,7 @@ import com.kingston.jarvis.media.VideoEditor
 import com.kingston.jarvis.media.ChatAttachmentProcessor
 import com.kingston.jarvis.media.MeeshoReelPromptBuilder
 import com.kingston.jarvis.control.DeviceCommandType
+import com.kingston.jarvis.workspace.WorkspaceFolderStore
 
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -234,7 +235,18 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("LIBRARY").assertDoesNotExist()
         compose.onNodeWithText("OPEN FILES").performClick()
         compose.onNodeWithText("WORKSPACE FILES · ON DEVICE").assertIsDisplayed()
-        compose.onNodeWithText("ADD FILES").assertExists()
+        compose.onNodeWithText("CHOOSE FOLDER").assertExists()
+        val pickerIntent=androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+            .createIntent(InstrumentationRegistry.getInstrumentation().targetContext,null)
+        check(pickerIntent.action==android.content.Intent.ACTION_OPEN_DOCUMENT_TREE){"Workspace must use the Android SAF tree picker"}
+        check(WorkspaceFolderStore.classify(false,false,false)==WorkspaceFolderStore.Status.NONE_CHOSEN)
+        check(WorkspaceFolderStore.classify(true,true,true)==WorkspaceFolderStore.Status.CHOSEN)
+        check(WorkspaceFolderStore.classify(true,false,false)==WorkspaceFolderStore.Status.PERMISSION_LOST)
+        check(WorkspaceFolderStore.classify(true,true,false)==WorkspaceFolderStore.Status.FOLDER_DELETED)
+        val declaredPermissions=InstrumentationRegistry.getInstrumentation().targetContext.packageManager
+            .getPackageInfo(InstrumentationRegistry.getInstrumentation().targetContext.packageName,android.content.pm.PackageManager.GET_PERMISSIONS)
+            .requestedPermissions.orEmpty()
+        check(declaredPermissions.none{it=="android.permission.MANAGE_EXTERNAL_STORAGE"}){"Workspace must not request broad storage access"}
         compose.onNodeWithText("← WORKSPACE").performClick()
         compose.onNodeWithText("CHAT").performClick()
         compose.onNodeWithText("CHAT · TEXT + MEDIA").assertIsDisplayed()

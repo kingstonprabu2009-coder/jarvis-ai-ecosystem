@@ -6,6 +6,11 @@ on:
     - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
+      upload_artifacts:
+        description: "Upload CI proof reports and the signed APK"
+        required: false
+        type: boolean
+        default: true
       deploy_cloud:
         description: "Deploy the Cloudflare brain and create the isolated JARVIS resources"
         required: false
@@ -123,6 +128,7 @@ jobs:
       - name: Run 20 voice-mode latency probes
         run: python data_pipeline/cloud_eval.py
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload_artifacts }}
         with:
           name: JARVIS-voice-latency-report
           path: data_pipeline/output/cloud_eval.json
@@ -191,7 +197,7 @@ jobs:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.upload_artifacts) }}
         with:
           name: JARVIS-test-reports
           path: |
@@ -421,7 +427,7 @@ jobs:
           fi
           test "$(stat -c '%s' emulator-summary.md)" -lt 2097152
       - uses: actions/upload-artifact@v4
-        if: ${{ failure() && steps.bounded_summary.outcome == 'success' }}
+        if: ${{ failure() && steps.bounded_summary.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.upload_artifacts) }}
         with:
           name: JARVIS-emulator-proof
           path: |
@@ -431,7 +437,7 @@ jobs:
           retention-days: 1
           compression-level: 9
       - uses: actions/upload-artifact@v4
-        if: ${{ success() && vars.CLOUDFLARE_DEPLOY == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud)) }}
+        if: ${{ success() && vars.CLOUDFLARE_DEPLOY == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud)) && (github.event_name != 'workflow_dispatch' || inputs.upload_artifacts) }}
         with:
           name: JARVIS-voice-benchmark-inputs
           path: |
@@ -529,6 +535,7 @@ jobs:
       - name: Probe Tamil, Tanglish and edit-plan JSON routes
         run: python data_pipeline/cloud_eval.py
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload_artifacts }}
         with:
           name: JARVIS-tamil-rag-quality-report
           path: |
@@ -594,7 +601,7 @@ jobs:
           cd ../..
           rm -f cloud/worker/wrangler.cleanup.toml
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.upload_artifacts) }}
         with:
           name: JARVIS-tanglish-cleanup-proof
           path: |
@@ -700,6 +707,7 @@ jobs:
         if: always()
         run: rm -f "${JARVIS_RELEASE_KEYSTORE_PATH:-}" "$RUNNER_TEMP/jarvis-release-signing.jks" "$RUNNER_TEMP/jarvis-release-aligned.apk"
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload_artifacts }}
         with:
           name: JARVIS-release-APK
           path: app/build/outputs/apk/release/jarvis-release.apk
