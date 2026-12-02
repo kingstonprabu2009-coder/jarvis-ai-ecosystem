@@ -492,10 +492,13 @@ jobs:
               files = sorted(root.glob(pattern))
               if len(files) != count or any(file.stat().st_size <= 2000 for file in files):
                   raise SystemExit(f"Expected {count} non-empty WAVs for {pattern}; found {len(files)}.")
-          for name in ["piper-rasa-male-sample.wav", "voice-long-reply.wav", "voice-samples-report.csv"]:
+          for name in ["piper-rasa-male-sample.wav", "voice-long-reply.wav"]:
               file = root / name
               if not file.is_file() or file.stat().st_size <= 2000:
-                  raise SystemExit(f"Missing or empty voice review asset: {name}")
+                  raise SystemExit(f"Missing or empty voice review WAV: {name}")
+          report = root / "voice-samples-report.csv"
+          if not report.is_file() or report.stat().st_size <= 100:
+              raise SystemExit("Missing or empty voice sample CSV report.")
           print("Voice approval set verified: 10 Tamil, 10 English, 10 Tanglish, 100 English words, 25 app names.")
           PYVOICE
       - uses: actions/upload-artifact@v4
