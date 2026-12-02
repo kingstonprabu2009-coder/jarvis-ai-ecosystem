@@ -342,6 +342,45 @@ jobs:
             adb devices -l
           script: |
             bash .github/scripts/run-emulator-smoke.sh
+      - name: Summarize instrumentation and emulator failures
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          out = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          log = Path("emulator-instrumentation.log")
+          statuses = {}
+          current = None
+          if log.is_file():
+              for line in log.read_text(errors="replace").splitlines():
+                  match = re.search(r"INSTRUMENTATION_STATUS: test=(.+)$", line)
+                  if match:
+                      current = match.group(1).strip()
+                  code = re.search(r"INSTRUMENTATION_STATUS_CODE: (-?\d+)", line)
+                  if code and current:
+                      statuses[current] = int(code.group(1))
+          names = {1: "STARTED", 0: "PASSED", -1: "ERROR", -2: "FAILED"}
+          lines = ["## Emulator instrumentation summary", "", "Per-test last status code (1=start, 0=pass, -1=error, -2=fail):"]
+          if statuses:
+              compact = "; ".join(f"{test}={code}({names.get(code, 'UNKNOWN')})" for test, code in statuses.items())
+              lines.append(f"- {compact}")
+          else:
+              lines.append("- No instrumentation status records found.")
+          unfinished = [test for test, code in statuses.items() if code == 1]
+          lines += ["", "Started but never finished:"]
+          lines.extend(f"- `{test}`" for test in unfinished) if unfinished else lines.append("- None recorded.")
+          lines += ["", "Last 40 matching Android logcat diagnostics:"]
+          diag = Path("emulator-logcat.txt")
+          pattern = re.compile(r"AndroidRuntime|FATAL|FORTIFY|SIGABRT|OutOfMemory|ANR|native_call_watchdog|Process crashed", re.I)
+          matches = [line for line in diag.read_text(errors="replace").splitlines() if pattern.search(line)] if diag.is_file() else []
+          lines.extend(f"- `{line[-280:]}`" for line in matches[-40:])
+          if not matches:
+              lines.append("- No matching logcat diagnostics captured.")
+          out.write_text("\n".join(lines[:60]) + "\n")
+          PY
       - name: Record local mock isolation proof
         if: always()
         run: |
@@ -358,6 +397,9 @@ jobs:
           name: JARVIS-emulator-proof
           path: |
             emulator-instrumentation.log
+            emulator-instrumentation-ui.log
+            emulator-instrumentation-speech.log
+            emulator-instrumentation-media.log
             emulator-logcat.txt
             emulator-crash-buffer.txt
             emulator-exit-info.txt
