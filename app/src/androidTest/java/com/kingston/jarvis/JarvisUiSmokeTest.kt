@@ -32,6 +32,7 @@ import android.net.Uri
 import android.view.MotionEvent
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Before
+import org.junit.BeforeClass
 import org.junit.FixMethodOrder
 import org.junit.runners.MethodSorters
 import org.junit.Rule
@@ -64,6 +65,17 @@ import com.kingston.jarvis.control.DeviceCommandType
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class JarvisUiSmokeTest {
+    companion object {
+        @BeforeClass @JvmStatic fun clearChatHistoryBeforeSuite() {
+            // Clear persisted chat before the Compose rule launches MainActivity.
+            // Recreating that already-fresh activity in every @Before caused a second
+            // Sherpa model load per test and consumed the fixed 15-minute suite budget.
+            InstrumentationRegistry.getInstrumentation().targetContext
+                .getSharedPreferences("jarvis_chat_history_v1", android.content.Context.MODE_PRIVATE)
+                .edit().clear().commit()
+        }
+    }
+
     private fun saveChatScreenshot(name: String) {
         val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: error("Screenshot capture failed: $name")
         val dir = InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir("ci-proof") ?: error("No external files directory")
@@ -96,10 +108,8 @@ class JarvisUiSmokeTest {
                 Manifest.permission.POST_NOTIFICATIONS
             )
         }
-        // The first ordered test creates a temporary account; later UI tests reuse that session.
-        compose.activity.getSharedPreferences("jarvis_chat_history_v1", android.content.Context.MODE_PRIVATE)
-            .edit().clear().apply()
-        compose.activityRule.scenario.recreate()
+        // The Compose rule already launches a fresh activity for each test. The suite-level
+        // @BeforeClass reset runs before that launch; do not recreate it and load Sherpa twice.
         compose.waitForIdle()
     }
 
