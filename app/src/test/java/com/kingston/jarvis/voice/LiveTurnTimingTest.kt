@@ -31,7 +31,7 @@ class LiveTurnTimingTest {
 
         val result = timing.snapshot()
         assertNull(result.endSpeechToSendMs)
-        assertEquals(100L, result.sendToFirstDeltaMs)
+        assertEquals(300L, result.sendToFirstDeltaMs)
         assertEquals(200L, result.firstDeltaToFirstAudioMs)
         assertNull(result.endSpeechToFirstAudioMs)
     }

@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import sherpa_onnx
 from piper import PiperVoice
+from sherpa_release_compat import release_recognizer_if_supported
 
 
 def normalize(text: str) -> list[str]:
@@ -153,7 +154,7 @@ def run_online(name: str, model_dir: Path, rows: list[dict], audio: list[np.ndar
             ],
         }
     finally:
-        recognizer.release()
+        release_recognizer_if_supported(recognizer)
 
 
 def run_ctc(name: str, model_dir: Path, rows: list[dict], audio: list[np.ndarray]) -> dict:
@@ -187,7 +188,7 @@ def run_ctc(name: str, model_dir: Path, rows: list[dict], audio: list[np.ndarray
             ],
         }
     finally:
-        recognizer.release()
+        release_recognizer_if_supported(recognizer)
 
 
 def main() -> None:
