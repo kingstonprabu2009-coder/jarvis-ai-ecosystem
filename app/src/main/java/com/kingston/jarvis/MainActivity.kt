@@ -1358,7 +1358,9 @@ class MainActivity:ComponentActivity(){
                             Text("Using: $pendingWorkspaceFolderName",color=Color.White,fontSize=11.sp)
                             Button(onClick={if(WorkspaceFolderStore.confirmPending(context)){refreshWorkspaceFolder();workspaceFileStatus="Folder confirmed."}else{refreshWorkspaceFolder();workspaceFileStatus="Could not confirm folder access."}},modifier=Modifier.fillMaxWidth()){Text("USE THIS FOLDER")}
                         }
-                        Button(onClick=onPickWorkspaceFolder,modifier=Modifier.fillMaxWidth()){Text("CHANGE FOLDER")}
+                        Button(onClick=onPickWorkspaceFolder,modifier=Modifier.fillMaxWidth()){
+                            Text(if(workspaceFolderName.isBlank()&&pendingWorkspaceFolderName.isBlank())"CHOOSE FOLDER" else "CHANGE FOLDER")
+                        }
                         Text(workspaceFileStatus,color=muted,fontSize=10.sp)
                         when(workspaceFolderStatus){
                             WorkspaceFolderStore.Status.NONE_CHOSEN->Text("No folder chosen. Choose a folder to list its files.",color=muted,fontSize=11.sp)
