@@ -24,7 +24,12 @@ class SpeechCommandNormalizerTest {
         val rules = com.kingston.jarvis.voice.VoiceLexiconData.correctionRules()
         assertEquals(30, rules.size)
         rules.forEach { rule ->
-            assertEquals("Wrong correction for ${rule.wrong}", rule.correct, SpeechCommandNormalizer.correctForDisplay(rule.wrong))
+            if (rule.wakeWordOnly) {
+                assertEquals("Wrong ASR correction for ${rule.wrong}", rule.correct, com.kingston.jarvis.voice.TamilSpeechText.normalizeAsrTranscript(rule.wrong))
+                assertEquals("Wake alias not canonicalized for ${rule.wrong}", "JARVIS", SpeechCommandNormalizer.correctForDisplay(rule.wrong))
+            } else {
+                assertEquals("Wrong correction for ${rule.wrong}", rule.correct, SpeechCommandNormalizer.correctForDisplay(rule.wrong))
+            }
         }
         assertEquals("JARVIS, கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("சார்வீஸ், கேக்குதா?"))
         assertEquals("கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("கேக்குதா?"))
@@ -39,6 +44,7 @@ class SpeechCommandNormalizerTest {
         assertEquals("Hey JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("Hey சேதாவி கேக்குதா?"))
         assertEquals("Hey JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("Hey Jarvi கேக்குதா?"))
         assertEquals("Hello JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("Hello Jarvy கேக்குதா?"))
+        assertEquals("Hello, JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("Hello, Jarvy கேக்குதா?"))
         assertEquals("நான் Dari சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் Dari சொன்னேன்"))
         assertEquals("நான் சார்வீஸ் சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் சார்வீஸ் சொன்னேன்"))
         assertEquals("நான் ஜார்வி சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் ஜார்வி சொன்னேன்"))

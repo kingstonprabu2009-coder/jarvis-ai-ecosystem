@@ -53,6 +53,8 @@ class TamilSpeechTextTest {
         assertEquals("JARVIS பேசு",TamilSpeechText.normalizeAsrTranscript("சார்வீஸ் பேசு"))
         assertEquals("JARVIS பேசு",TamilSpeechText.normalizeAsrTranscript("ஆர்வீஸ் பேசு"))
         assertEquals("JARVIS பேசு",TamilSpeechText.normalizeAsrTranscript("சேர்வீஸ் பேசு"))
+        assertEquals("நான் ஜார்வி சொன்னேன்", TamilSpeechText.normalizeAsrTranscript("நான் ஜார்வி சொன்னேன்"))
+        assertEquals("ஹலோ, ஜார்விஸ் பேசு", TamilSpeechText.normalizeAsrTranscript("ஹலோ, ஜார்வி பேசு"))
     }
 
     @Test fun reviewedAlphanumericEnglishTokensAreMappedBeforeNumberExpansion() {

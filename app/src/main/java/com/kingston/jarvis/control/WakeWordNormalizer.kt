@@ -13,7 +13,7 @@ object WakeWordNormalizer {
         val aliases = VoiceLexiconData.wakeWordAliases()
         val candidateIndex = when {
             matches(tokens[0].value, aliases) -> 0
-            tokens.size > 1 && tokens[0].value.trim(',', ':').lowercase() in setOf("hey", "hi", "ஹேய்", "ஏய்", "டேய்", "ஹாய்") && matches(tokens[1].value, aliases) -> 1
+            tokens.size > 1 && normalizeToken(tokens[0].value) in setOf("hey", "hi", "hello", "ஹேய்", "ஏய்", "டேய்", "ஹாய்", "ஹலோ") && matches(tokens[1].value, aliases) -> 1
             else -> -1
         }
         if (candidateIndex < 0) return input

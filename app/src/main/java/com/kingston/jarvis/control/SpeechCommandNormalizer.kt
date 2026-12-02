@@ -4,10 +4,12 @@ import com.kingston.jarvis.voice.VoiceLexiconData
 
 /** Exact, reviewed ASR corrections. Unlisted Tamil sentences are returned byte-for-byte unchanged. */
 object SpeechCommandNormalizer {
-    private data class CompiledCorrection(val pattern: Regex, val replacement: String)
+    private data class CompiledCorrection(val pattern: Regex, val replacement: String, val wakeWordOnly: Boolean = false)
 
     @Volatile private var cachedRuleSource: List<VoiceLexiconData.Correction>? = null
     @Volatile private var cachedCompiledRules: List<CompiledCorrection> = emptyList()
+    @Volatile private var cachedAsrRuleSource: List<VoiceLexiconData.Correction>? = null
+    @Volatile private var cachedCompiledAsrRules: List<CompiledCorrection> = emptyList()
 
     fun normalize(input: String): String = correctForDisplay(input)
 
@@ -29,12 +31,52 @@ object SpeechCommandNormalizer {
         }
     }
 
+    private fun compiledAsrCorrectionRules(): List<CompiledCorrection> {
+        val rules = VoiceLexiconData.correctionRules()
+        if (cachedAsrRuleSource == rules) return cachedCompiledAsrRules
+        return synchronized(this) {
+            if (cachedAsrRuleSource != rules) {
+                cachedCompiledAsrRules = rules.map { rule ->
+                    val flags = if (rule.caseInsensitive) setOf(RegexOption.IGNORE_CASE) else emptySet()
+                    CompiledCorrection(
+                        Regex("(?<![\\p{L}\\p{M}])${Regex.escape(rule.wrong)}(?![\\p{L}\\p{M}])", flags),
+                        rule.correct,
+                        rule.wakeWordOnly,
+                    )
+                }
+                cachedAsrRuleSource = rules
+            }
+            cachedCompiledAsrRules
+        }
+    }
+
     fun correctForDisplay(input: String): String {
         var value = WakeWordNormalizer.normalize(input)
         compiledCorrectionRules().forEach { rule ->
             value = rule.pattern.replace(value, rule.replacement)
         }
         return value
+    }
+
+    /** ASR/TTS keeps reviewed Tamil spellings; wake-word display canonicalization is separate. */
+    fun correctAsrTranscript(input: String): String {
+        val rules = compiledAsrCorrectionRules()
+        var value = input
+        // Ordinary lexical corrections remain global; wake-only corrections must stay prefix-scoped.
+        rules.filterNot { it.wakeWordOnly }.forEach { rule ->
+            value = rule.pattern.replace(value, rule.replacement)
+        }
+        val tokens = Regex("\\S+").findAll(value).toList()
+        if (tokens.isEmpty()) return value
+        val greetings = setOf("hey", "hi", "hello", "ஹேய்", "ஏய்", "டேய்", "ஹாய்", "ஹலோ")
+        val first = tokens[0].value.trim(',', ':', ';', '.', '!', '?').lowercase()
+        val candidateIndex = if (tokens.size > 1 && first in greetings) 1 else 0
+        val candidate = tokens[candidateIndex]
+        var correctedToken = candidate.value
+        rules.filter { it.wakeWordOnly }.forEach { rule ->
+            correctedToken = rule.pattern.replace(correctedToken, rule.replacement)
+        }
+        return value.replaceRange(candidate.range, correctedToken)
     }
 
     /** Command-only canonicalization is separate from the visible YOU transcript. */

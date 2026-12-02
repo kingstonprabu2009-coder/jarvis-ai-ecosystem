@@ -3,7 +3,7 @@ package com.kingston.jarvis.voice
 /** Keeps display/subtitle text untouched and prepares a clean, Tamil-script TTS-only string. */
 object TamilSpeechText {
     /** Corrects the common Tamil ASR rendering of the product name before commands/history are handled. */
-    fun normalizeAsrTranscript(input:String):String = com.kingston.jarvis.control.SpeechCommandNormalizer.correctForDisplay(input)
+    fun normalizeAsrTranscript(input:String):String = com.kingston.jarvis.control.SpeechCommandNormalizer.correctAsrTranscript(input)
 
     /** Public token helpers for the multilingual router; display/subtitle text is never modified. */
     fun isTamilTransliteration(token: String): Boolean = VoiceLexiconData.thunglishWords().containsKey(token.lowercase().trim())
