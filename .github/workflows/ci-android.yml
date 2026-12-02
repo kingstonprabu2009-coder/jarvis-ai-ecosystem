@@ -66,7 +66,7 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: backend/requirements.txt
-      - run: bash .github/scripts/retry-dependency-command.sh -- pip install -r backend/requirements.txt
+      - run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- pip install -r backend/requirements.txt
       - run: PYTHONPATH=backend:data_pipeline pytest -q backend/tests data_pipeline/test_pipeline.py data_pipeline/test_edit_plan_validator.py cloud/worker/test_security_policy.py
   cloud-worker-check:
     needs: artifact-storage-guard
@@ -81,7 +81,7 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: cloud/worker/package-lock.json
-      - run: bash .github/scripts/retry-dependency-command.sh -- npm install --no-audit --no-fund
+      - run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- npm install --no-audit --no-fund
       - run: npm run typecheck
   tamil-asr-wer-benchmark:
     needs: artifact-storage-guard
@@ -96,7 +96,7 @@ jobs:
           cache: pip
           cache-dependency-path: scripts/requirements-tamil-asr-benchmark.txt
       - name: Install pinned Tamil ASR benchmark dependencies
-        run: bash .github/scripts/retry-dependency-command.sh -- python -m pip install --disable-pip-version-check -r scripts/requirements-tamil-asr-benchmark.txt
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- python -m pip install --disable-pip-version-check -r scripts/requirements-tamil-asr-benchmark.txt
       - name: Preflight all benchmark imports, including Sherpa lazy imports
         run: python -c 'import numpy, sherpa_onnx, sentencepiece, pypinyin; from piper import PiperVoice; print("Tamil ASR benchmark dependency preflight passed")'
       - name: Download pinned Piper Rasa voice and public Tamil Sherpa model candidates
@@ -176,7 +176,7 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: cloud/worker/package-lock.json
-      - run: bash .github/scripts/retry-dependency-command.sh -- npm install --no-audit --no-fund
+      - run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- npm install --no-audit --no-fund
       - name: Deploy Worker with pre-deploy version snapshot and automatic health rollback
         id: deploy
         run: bash ./deploy.sh
@@ -200,7 +200,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install probe client
-        run: bash .github/scripts/retry-dependency-command.sh -- pip install requests
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- pip install requests
       - name: Run 20 voice-mode latency probes
         run: python data_pipeline/cloud_eval.py
       - uses: actions/upload-artifact@v4
@@ -230,7 +230,7 @@ jobs:
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$CLOUDFLARE_ACCOUNT_ID"
           [[ "$PREVIOUS_VERSION_ID" =~ ^[0-9a-fA-F-]{36}$ ]]
-          bash .github/scripts/retry-dependency-command.sh -- npm install --global wrangler@4
+          bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- npm install --global wrangler@4
           wrangler rollback "$PREVIOUS_VERSION_ID" --name jarvis-cloud-brain-v2-20261129 --message "Automatic rollback after LIVE SSE benchmark failure"
           sleep 5
           curl -fsS --retry 5 --retry-all-errors --retry-delay 2 https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev/health
@@ -261,7 +261,7 @@ jobs:
       - name: Download and convert CC-BY-4.0 Piper Rasa Male model
         run: |
           set -euo pipefail
-          bash .github/scripts/retry-dependency-command.sh -- python -m pip install --disable-pip-version-check 'onnx==1.17.0'
+          bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- python -m pip install --disable-pip-version-check 'onnx==1.17.0'
           MODEL_DIR=app/build/generated/piperRasaAssets/piper-rasa
           mkdir -p "$MODEL_DIR"
           MODEL_URL=https://huggingface.co/tinisoft/piper-ta_IN-rasa_male-medium/resolve/0b041f8e882b1e6f41f427169be25bcb0e94f352
@@ -272,7 +272,7 @@ jobs:
       - name: Build Android APK and unit tests
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
-        run: bash .github/scripts/retry-dependency-command.sh -- gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
       - uses: actions/upload-artifact@v4
         if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.upload_artifacts) }}
         with:
@@ -334,7 +334,7 @@ jobs:
       - name: Download and convert CC-BY-4.0 Piper Rasa Male model for emulator build
         run: |
           set -euo pipefail
-          bash .github/scripts/retry-dependency-command.sh -- python -m pip install --disable-pip-version-check 'onnx==1.17.0'
+          bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- python -m pip install --disable-pip-version-check 'onnx==1.17.0'
           MODEL_DIR=app/build/generated/piperRasaAssets/piper-rasa
           mkdir -p "$MODEL_DIR"
           MODEL_URL=https://huggingface.co/tinisoft/piper-ta_IN-rasa_male-medium/resolve/0b041f8e882b1e6f41f427169be25bcb0e94f352
@@ -345,7 +345,7 @@ jobs:
       - name: Rebuild app and instrumentation APKs
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
-        run: bash .github/scripts/retry-dependency-command.sh -- gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Sign instrumentation APK with permanent release certificate
         env:
           JARVIS_RELEASE_STORE_PASSWORD: ${{ secrets.JARVIS_RELEASE_STORE_PASSWORD }}
@@ -600,7 +600,7 @@ jobs:
           if [ -z "$SUMMARY" ] || [ ! -s "$SUMMARY" ] || grep -Fq 'No instrumentation status records found.' "$SUMMARY"; then
             echo "No usable emulator status summary found; failing closed and rolling back the newly deployed Worker."
             test -n "$PREVIOUS_VERSION_ID"
-            bash .github/scripts/retry-dependency-command.sh -- npm install --global wrangler@4
+            bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- npm install --global wrangler@4
             wrangler rollback "$PREVIOUS_VERSION_ID" --name jarvis-cloud-brain-v2-20261129 --message "Rollback: emulator instrumentation proof unavailable after deployment"
             sleep 5
             curl -fsS --retry 5 --retry-all-errors --retry-delay 2 https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev/health
@@ -612,7 +612,7 @@ jobs:
             exit 0
           fi
           test -n "$PREVIOUS_VERSION_ID"
-          bash .github/scripts/retry-dependency-command.sh -- npm install --global wrangler@4
+          bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- npm install --global wrangler@4
           wrangler rollback "$PREVIOUS_VERSION_ID" --name jarvis-cloud-brain-v2-20261129 --message "Automatic rollback after JARVIS login/chat/LIVE smoke failure"
           sleep 5
           curl -fsS --retry 5 --retry-all-errors --retry-delay 2 https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev/health
@@ -637,7 +637,7 @@ jobs:
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$CLOUDFLARE_ACCOUNT_ID"
           [[ "$ROLLBACK_VERSION_ID" =~ ^[0-9a-fA-F-]{36}$ ]]
-          bash .github/scripts/retry-dependency-command.sh -- npm install --global wrangler@4
+          bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- npm install --global wrangler@4
           wrangler rollback "$ROLLBACK_VERSION_ID" --name jarvis-cloud-brain-v2-20261129 --message "Restore pre-deploy JARVIS Worker version after LIVE smoke failure"
           sleep 5
           curl -fsS --retry 5 --retry-all-errors --retry-delay 2 https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev/health
@@ -657,7 +657,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install public dataset collector
-        run: bash .github/scripts/retry-dependency-command.sh -- pip install 'datasets==3.3.2' requests
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- pip install 'datasets==3.3.2' requests
       - name: Collect licensed Tamil and Tanglish text and ingest RAG
         run: python data_pipeline/collect_tamil.py
       - name: Probe Tamil, Tanglish and edit-plan JSON routes
@@ -686,7 +686,7 @@ jobs:
         with:
           node-version: '22'
       - name: Install Wrangler
-        run: bash .github/scripts/retry-dependency-command.sh -- npm install --global wrangler@4
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- npm install --global wrangler@4
       - name: Remove excluded Tanglish rows and rebuild FTS index
         shell: bash
         run: |
@@ -767,7 +767,7 @@ jobs:
       - name: Download and convert CC-BY-4.0 Piper Rasa Male model
         run: |
           set -euo pipefail
-          bash .github/scripts/retry-dependency-command.sh -- python -m pip install --disable-pip-version-check 'onnx==1.17.0'
+          bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- python -m pip install --disable-pip-version-check 'onnx==1.17.0'
           MODEL_DIR=app/build/generated/piperRasaAssets/piper-rasa
           mkdir -p "$MODEL_DIR"
           MODEL_URL=https://huggingface.co/tinisoft/piper-ta_IN-rasa_male-medium/resolve/0b041f8e882b1e6f41f427169be25bcb0e94f352
@@ -789,7 +789,7 @@ jobs:
       - name: Build arm64-only release APK after all tests pass
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
-        run: bash .github/scripts/retry-dependency-command.sh -- gradle --no-daemon -PjarvisCiArm64Only=true :app:assembleRelease
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- gradle --no-daemon -PjarvisCiArm64Only=true :app:assembleRelease
       - name: Sign and verify permanent release certificate and model packaging
         env:
           JARVIS_RELEASE_STORE_PASSWORD: ${{ secrets.JARVIS_RELEASE_STORE_PASSWORD }}

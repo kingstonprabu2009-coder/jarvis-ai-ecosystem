@@ -33,7 +33,7 @@ class LiveTurnTimingTest {
         assertNull(result.endSpeechToSendMs)
         assertEquals(300L, result.sendToFirstDeltaMs)
         assertEquals(200L, result.firstDeltaToFirstAudioMs)
-        assertNull(result.endSpeechToFirstAudioMs)
+        assertEquals(400L, result.endSpeechToFirstAudioMs)
     }
 
     @Test fun incompleteTurnLeavesUnavailableStagesNull() {
