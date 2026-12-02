@@ -28,7 +28,7 @@ wait_for_emulator() {
   return 1
 }
 wait_for_emulator
-adb install -r release-apk/jarvis-release.apk
+adb install -r app/build/outputs/apk/debug/app-debug-signed.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest-signed.apk
 if ! command -v ffmpeg >/dev/null 2>&1; then
   sudo apt-get update -qq

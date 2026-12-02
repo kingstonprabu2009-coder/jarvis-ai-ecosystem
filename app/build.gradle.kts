@@ -14,6 +14,11 @@ android {
         versionName = "1.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "BUILD_NUMBER", "\"${System.getenv("GITHUB_RUN_NUMBER") ?: "local"}\"")
+        // Release CI can opt into arm64-only native packaging. Debug/emulator builds
+        // remain multi-ABI so the x86_64 test emulator and local devices are supported.
+        if (providers.gradleProperty("jarvisCiArm64Only").orNull == "true") {
+            ndk { abiFilters += "arm64-v8a" }
+        }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {

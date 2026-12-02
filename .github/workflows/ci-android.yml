@@ -32,11 +32,27 @@ on:
         type: string
         default: ""
 
+concurrency:
+  group: jarvis-ci-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
-  actions: read
+  actions: write
 jobs:
+  artifact-storage-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Report artifact storage and prune oldest branch artifacts above 0.4 GiB
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/manage-actions-artifacts.py guard
   brain-tests:
+    needs: artifact-storage-guard
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +64,7 @@ jobs:
       - run: pip install -r backend/requirements.txt
       - run: PYTHONPATH=backend:data_pipeline pytest -q backend/tests data_pipeline/test_pipeline.py data_pipeline/test_edit_plan_validator.py cloud/worker/test_security_policy.py
   cloud-worker-check:
+    needs: artifact-storage-guard
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -94,7 +111,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: JARVIS-emulator-proof
+          name: JARVIS-voice-benchmark-inputs
           path: emulator-chat-screenshots
           run-id: ${{ inputs.benchmark_only && inputs.benchmark_source_run_id || github.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -110,7 +127,7 @@ jobs:
           name: JARVIS-voice-latency-report
           path: data_pipeline/output/cloud_eval.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
 
   rollback-cloud-on-live-benchmark-failure:
     needs: [deploy-cloud-brain, voice-latency-bench]
@@ -138,6 +155,7 @@ jobs:
           echo "Pre-benchmark Worker version restored; health passed."
 
   android-build:
+    needs: artifact-storage-guard
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -168,72 +186,20 @@ jobs:
           curl -fL --retry 3 --max-time 60 "$MODEL_URL/ta_IN-rasa_male-medium.onnx.json" -o "$RUNNER_TEMP/ta_IN-rasa_male-medium.onnx.json"
           test "$(stat -c '%s' "$MODEL_DIR/ta_IN-rasa_male-medium.onnx")" -gt 60000000
           python scripts/prepare_piper_rasa.py "$MODEL_DIR/ta_IN-rasa_male-medium.onnx" "$RUNNER_TEMP/ta_IN-rasa_male-medium.onnx.json" "$MODEL_DIR/tokens.txt"
-      - name: Prepare private release keystore
-        env:
-          JARVIS_RELEASE_KEYSTORE_BASE64: ${{ secrets.JARVIS_RELEASE_KEYSTORE_BASE64 }}
-        run: |
-          set +x
-          test -n "$JARVIS_RELEASE_KEYSTORE_BASE64"
-          KEYSTORE="$RUNNER_TEMP/jarvis-release-signing.jks"
-          printf '%s' "$JARVIS_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
-          test -s "$KEYSTORE"
-          chmod 600 "$KEYSTORE"
-          echo "JARVIS_RELEASE_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
       - name: Build Android APK and unit tests
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
-      - name: Align and sign every APK with the permanent release certificate
-        env:
-          JARVIS_RELEASE_STORE_PASSWORD: ${{ secrets.JARVIS_RELEASE_STORE_PASSWORD }}
-          JARVIS_RELEASE_KEY_PASSWORD: ${{ secrets.JARVIS_RELEASE_KEY_PASSWORD }}
-          JARVIS_RELEASE_KEY_ALIAS: ${{ secrets.JARVIS_RELEASE_KEY_ALIAS }}
-        run: |
-          set +x
-          test -n "$JARVIS_RELEASE_STORE_PASSWORD"
-          test -n "$JARVIS_RELEASE_KEY_PASSWORD"
-          test -n "$JARVIS_RELEASE_KEY_ALIAS"
-          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
-          INPUT_APK="app/build/outputs/apk/debug/app-debug.apk"
-          ALIGNED_APK="$RUNNER_TEMP/jarvis-aligned.apk"
-          OUTPUT_APK="app/build/outputs/apk/release/jarvis-release.apk"
-          mkdir -p "$(dirname "$OUTPUT_APK")"
-          test -s "$INPUT_APK"
-          "$BUILD_TOOLS/zipalign" -f -p 4 "$INPUT_APK" "$ALIGNED_APK"
-          "$BUILD_TOOLS/apksigner" sign \
-            --ks "$JARVIS_RELEASE_KEYSTORE_PATH" \
-            --ks-key-alias "$JARVIS_RELEASE_KEY_ALIAS" \
-            --ks-pass env:JARVIS_RELEASE_STORE_PASSWORD \
-            --key-pass env:JARVIS_RELEASE_KEY_PASSWORD \
-            --out "$OUTPUT_APK" "$ALIGNED_APK"
-          "$BUILD_TOOLS/apksigner" verify --verbose "$OUTPUT_APK"
-          ACTUAL_SIGNER="$("$BUILD_TOOLS/apksigner" verify --print-certs "$OUTPUT_APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr '[:upper:]' '[:lower:]')"
-          EXPECTED_SIGNER="2c4916a820317c8612198239970d2fc8a7c20eb80d6cdb4bef3f905bda3575cf"
-          test -n "$ACTUAL_SIGNER"
-          if [ "$ACTUAL_SIGNER" != "$EXPECTED_SIGNER" ]; then
-            echo "Release signer fingerprint mismatch; refusing to publish APK."
-            exit 1
-          fi
-          echo "Required permanent release signer fingerprint verified."
-          rm -f "$ALIGNED_APK"
-      - name: Remove temporary private keystore
+      - uses: actions/upload-artifact@v4
         if: always()
-        run: rm -f "${JARVIS_RELEASE_KEYSTORE_PATH:-}" "$RUNNER_TEMP/jarvis-aligned.apk"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: JARVIS-release-APK
-          path: app/build/outputs/apk/release/jarvis-release.apk
-          if-no-files-found: error
-          # The signed APK is ~174 MB; keep it briefly to avoid exhausting Actions storage.
-          retention-days: 1
-      - uses: actions/upload-artifact@v4
         with:
           name: JARVIS-test-reports
           path: |
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 3
+          compression-level: 9
 
   android-emulator-tests:
     needs: [android-build, deploy-cloud-brain]
@@ -246,10 +212,6 @@ jobs:
         with:
           name: JARVIS-test-reports
           path: test-artifacts
-      - uses: actions/download-artifact@v4
-        with:
-          name: JARVIS-release-APK
-          path: release-apk
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -282,8 +244,21 @@ jobs:
           mkdir -p app/libs
           curl -fL --retry 3 --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar -o app/libs/sherpa-onnx-2.0.3.aar
           echo '4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  app/libs/sherpa-onnx-2.0.3.aar' | sha256sum -c -
-      - name: Rebuild instrumentation APK
-        run: gradle --no-daemon :app:assembleDebugAndroidTest
+      - name: Download and convert CC-BY-4.0 Piper Rasa Male model for emulator build
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'onnx==1.17.0'
+          MODEL_DIR=app/build/generated/piperRasaAssets/piper-rasa
+          mkdir -p "$MODEL_DIR"
+          MODEL_URL=https://huggingface.co/tinisoft/piper-ta_IN-rasa_male-medium/resolve/0b041f8e882b1e6f41f427169be25bcb0e94f352
+          curl -fL --retry 3 --max-time 240 "$MODEL_URL/ta_IN-rasa_male-medium.onnx" -o "$MODEL_DIR/ta_IN-rasa_male-medium.onnx"
+          curl -fL --retry 3 --max-time 60 "$MODEL_URL/ta_IN-rasa_male-medium.onnx.json" -o "$RUNNER_TEMP/ta_IN-rasa_male-medium.onnx.json"
+          test "$(stat -c '%s' "$MODEL_DIR/ta_IN-rasa_male-medium.onnx")" -gt 60000000
+          python scripts/prepare_piper_rasa.py "$MODEL_DIR/ta_IN-rasa_male-medium.onnx" "$RUNNER_TEMP/ta_IN-rasa_male-medium.onnx.json" "$MODEL_DIR/tokens.txt"
+      - name: Rebuild app and instrumentation APKs
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Sign instrumentation APK with permanent release certificate
         env:
           JARVIS_RELEASE_STORE_PASSWORD: ${{ secrets.JARVIS_RELEASE_STORE_PASSWORD }}
@@ -296,22 +271,27 @@ jobs:
           test -n "$JARVIS_RELEASE_KEY_PASSWORD"
           test -n "$JARVIS_RELEASE_KEY_ALIAS"
           BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
-          INPUT_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
-          ALIGNED_APK="$RUNNER_TEMP/jarvis-test-aligned.apk"
-          OUTPUT_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest-signed.apk"
-          "$BUILD_TOOLS/zipalign" -f -p 4 "$INPUT_APK" "$ALIGNED_APK"
-          "$BUILD_TOOLS/apksigner" sign \
-            --ks "$RUNNER_TEMP/jarvis-release-signing.jks" \
-            --ks-key-alias "$JARVIS_RELEASE_KEY_ALIAS" \
-            --ks-pass env:JARVIS_RELEASE_STORE_PASSWORD \
-            --key-pass env:JARVIS_RELEASE_KEY_PASSWORD \
-            --out "$OUTPUT_APK" "$ALIGNED_APK"
-          APP_CERT="$("$BUILD_TOOLS/apksigner" verify --print-certs release-apk/jarvis-release.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
-          TEST_CERT="$("$BUILD_TOOLS/apksigner" verify --print-certs "$OUTPUT_APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          APP_INPUT_APK="app/build/outputs/apk/debug/app-debug.apk"
+          APP_ALIGNED_APK="$RUNNER_TEMP/jarvis-app-aligned.apk"
+          APP_OUTPUT_APK="app/build/outputs/apk/debug/app-debug-signed.apk"
+          TEST_INPUT_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          TEST_ALIGNED_APK="$RUNNER_TEMP/jarvis-test-aligned.apk"
+          TEST_OUTPUT_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest-signed.apk"
+          for spec in "$APP_INPUT_APK:$APP_ALIGNED_APK:$APP_OUTPUT_APK" "$TEST_INPUT_APK:$TEST_ALIGNED_APK:$TEST_OUTPUT_APK"; do
+            IFS=: read -r INPUT_APK ALIGNED_APK OUTPUT_APK <<< "$spec"
+            test -s "$INPUT_APK"
+            "$BUILD_TOOLS/zipalign" -f -p 4 "$INPUT_APK" "$ALIGNED_APK"
+            "$BUILD_TOOLS/apksigner" sign --ks "$RUNNER_TEMP/jarvis-release-signing.jks" --ks-key-alias "$JARVIS_RELEASE_KEY_ALIAS" --ks-pass env:JARVIS_RELEASE_STORE_PASSWORD --key-pass env:JARVIS_RELEASE_KEY_PASSWORD --out "$OUTPUT_APK" "$ALIGNED_APK"
+          done
+          APP_CERT="$("$BUILD_TOOLS/apksigner" verify --print-certs "$APP_OUTPUT_APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          TEST_CERT="$("$BUILD_TOOLS/apksigner" verify --print-certs "$TEST_OUTPUT_APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
           test -n "$APP_CERT"
           test "$APP_CERT" = "$TEST_CERT"
-          rm -f "$ALIGNED_APK"
-          echo "Instrumentation APK signer matches release APK."
+          rm -f "$APP_ALIGNED_APK" "$TEST_ALIGNED_APK"
+          echo "Debug app and instrumentation APK signer certificates match."
+      - name: Remove temporary instrumentation keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/jarvis-release-signing.jks" "$RUNNER_TEMP/jarvis-app-aligned.apk" "$RUNNER_TEMP/jarvis-test-aligned.apk"
       - name: Reclaim build-only cache space for emulator
         run: |
           set -euo pipefail
@@ -380,7 +360,47 @@ jobs:
           lines.extend(f"- `{line[-280:]}`" for line in matches[-40:])
           if not matches:
               lines.append("- No matching logcat diagnostics captured.")
-          out.write_text("\n".join(lines[:60]) + "\n")
+          summary = "\n".join(lines[:60]) + "\n"
+          out.write_text(summary)
+          Path("emulator-summary.md").write_text(summary)
+          PY
+      - name: Verify Piper and Live stage proof before release
+        if: success()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          reports = list(Path('emulator-chat-screenshots').rglob('piper-rasa-benchmark.txt'))
+          if len(reports) != 1:
+              raise SystemExit(f'Expected one Piper benchmark report, found {len(reports)}.')
+          report = reports[0]
+          sample = report.with_name('piper-rasa-male-sample.wav')
+          if not report.is_file() or not sample.is_file() or sample.stat().st_size < 10000:
+              raise SystemExit(f'Piper Rasa sample or benchmark report is missing beside {report}.')
+          values = dict(line.split('=', 1) for line in report.read_text().splitlines() if '=' in line)
+          if values.get('voice') != 'Piper Rasa Male Medium' or values.get('engine') != 'sherpa-onnx':
+              raise SystemExit('Unexpected offline Tamil voice engine/model in release proof.')
+          reports = list(Path('emulator-chat-screenshots').rglob('live-pipeline-latency.txt'))
+          if len(reports) != 1:
+              raise SystemExit(f'Expected one Live stage timing report, found {len(reports)}.')
+          values = dict(line.split('=', 1) for line in reports[0].read_text().splitlines() if '=' in line)
+          required = ['cloud_first_token_ms', 'cloud_first_sentence_ms', 'tts_first_audio_ms', 'asr_first_partial_p95_ms', 'asr_finalization_p95_ms']
+          missing = [key for key in required if not values.get(key) or values[key] == 'not-measured']
+          if missing:
+              raise SystemExit(f'Live stage timings missing: {missing}')
+          if not values.get('network'):
+              raise SystemExit('Live stage timing report is missing backend/network provenance.')
+          if values.get('cloud_mode') == 'local_mock_sse':
+              if values.get('network') != 'instrumentation_loopback_not_worker':
+                  raise SystemExit('Local mock SSE report has unexpected network provenance.')
+          elif values.get('cloud_mode') == 'streaming_sse':
+              if values.get('network') == 'instrumentation_loopback_not_worker':
+                  raise SystemExit('Loopback mock traffic cannot be labelled as live Worker SSE.')
+          else:
+              raise SystemExit(f'Unsupported Live SSE mode: {values.get("cloud_mode")!r}')
+          for key in ['cloud_first_token_ms', 'cloud_first_sentence_ms', 'tts_first_audio_ms']:
+              if int(values[key]) <= 0:
+                  raise SystemExit(f'Invalid Live stage timing: {key}')
+          print('Piper sample and Live timing proof verified.')
           PY
       - name: Record local mock isolation proof
         if: always()
@@ -392,25 +412,34 @@ jobs:
             echo 'production_d1_writes=0'
             echo 'production_d1_cleanup=not_used'
           } > "$RUNNER_TEMP/jarvis-ci-cleanup.txt"
+      - name: Enforce failure-summary size limit
+        id: bounded_summary
+        if: failure()
+        run: |
+          if [ ! -s emulator-summary.md ]; then
+            printf '%s\n' '## Emulator instrumentation summary' '' '- No instrumentation status records found.' > emulator-summary.md
+          fi
+          test "$(stat -c '%s' emulator-summary.md)" -lt 2097152
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ failure() && steps.bounded_summary.outcome == 'success' }}
         with:
           name: JARVIS-emulator-proof
           path: |
-            emulator-instrumentation.log
-            emulator-logcat.txt
-            emulator-crash-buffer.txt
-            emulator-exit-info.txt
-            emulator-app-meminfo.txt
-            emulator-screenshot.png
-            emulator-chat-screenshots/*.png
-            emulator-chat-screenshots/*.wav
-            emulator-chat-screenshots/*.mp4
-            emulator-chat-screenshots/*.txt
-            emulator-chat-screenshots/*.csv
+            emulator-summary.md
             ${{ runner.temp }}/jarvis-ci-cleanup.txt
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 1
+          compression-level: 9
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() && vars.CLOUDFLARE_DEPLOY == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud)) }}
+        with:
+          name: JARVIS-voice-benchmark-inputs
+          path: |
+            emulator-chat-screenshots/asr-benchmark.txt
+            emulator-chat-screenshots/piper-rasa-benchmark.txt
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 9
 
   rollback-cloud-on-emulator-chat-failure:
     needs: [deploy-cloud-brain, android-emulator-tests]
@@ -433,9 +462,9 @@ jobs:
         run: |
           set +x
           set -euo pipefail
-          LOG="$(find emulator-proof -type f -name emulator-instrumentation.log -print -quit)"
-          if [ -z "$LOG" ] || [ ! -s "$LOG" ]; then
-            echo "No instrumentation log found in downloaded artifact; failing closed and rolling back the newly deployed Worker."
+          SUMMARY="$(find emulator-proof -type f -name emulator-summary.md -print -quit)"
+          if [ -z "$SUMMARY" ] || [ ! -s "$SUMMARY" ] || grep -Fq 'No instrumentation status records found.' "$SUMMARY"; then
+            echo "No usable emulator status summary found; failing closed and rolling back the newly deployed Worker."
             test -n "$PREVIOUS_VERSION_ID"
             npm install --global wrangler@4
             wrangler rollback "$PREVIOUS_VERSION_ID" --name jarvis-cloud-brain-v2-20261129 --message "Rollback: emulator instrumentation proof unavailable after deployment"
@@ -444,7 +473,7 @@ jobs:
             echo "Previous Worker version restored and health check passed."
             exit 0
           fi
-          if ! grep -Eq 'Error in test(test01LocalMockInviteAccountLogsInAndGetsLocalMockReply|test01TemporaryInviteAccountLogsInAndGetsRealCloudReply|test08KnowledgeLibrarySearchSaveAndCitedAnswer|test09LiveStreamingPipelineReportsRealStageTimings)' "$LOG"; then
+          if ! grep -Eq 'test01(LocalMockInviteAccountLogsInAndGetsLocalMockReply|TemporaryInviteAccountLogsInAndGetsRealCloudReply)|test08KnowledgeLibrarySearchSaveAndCitedAnswer|test09LiveStreamingPipelineReportsRealStageTimings' "$SUMMARY"; then
             echo "Emulator failure was outside login/chat/LIVE checks; deployed Worker retained."
             exit 0
           fi
@@ -456,6 +485,7 @@ jobs:
           echo "Previous Worker version restored and health check passed."
 
   manual-worker-rollback:
+    needs: artifact-storage-guard
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.rollback_worker_version != '' }}
     runs-on: ubuntu-latest
     steps:
@@ -480,7 +510,7 @@ jobs:
           echo "Requested previous Worker version restored; health endpoint passed."
 
   tamil-rag-ingest:
-    needs: [brain-tests, cloud-worker-check]
+    needs: [artifact-storage-guard, brain-tests, cloud-worker-check]
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.ingest_tamil_data) }}
     runs-on: ubuntu-latest
     env:
@@ -505,10 +535,10 @@ jobs:
             data_pipeline/output/counts.json
             data_pipeline/output/cloud_eval.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
 
   tanglish-rag-cleanup:
-    needs: [brain-tests, cloud-worker-check]
+    needs: [artifact-storage-guard, brain-tests, cloud-worker-check]
     if: ${{ github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -574,82 +604,120 @@ jobs:
             tanglish-after.json
             tanglish-cleanup-report.txt
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 1
 
   final-release-proof:
     needs: [android-build, android-emulator-tests]
     if: ${{ always() && needs.android-build.result == 'success' && needs.android-emulator-tests.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
-          name: JARVIS-release-APK
-          path: release-apk
-      - uses: actions/download-artifact@v4
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          name: JARVIS-emulator-proof
-          path: emulator-proof
-      - name: Verify on-device Piper first-audio p95 and sample
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          # upload-artifact preserves the workspace's common directory prefix when
-          # multiple paths are uploaded. Locate the report by its unique filename
-          # instead of assuming the downloaded archive is flattened.
-          reports = list(Path('emulator-proof').rglob('piper-rasa-benchmark.txt'))
-          if len(reports) != 1:
-              raise SystemExit(f'Expected one Piper benchmark report, found {len(reports)}.')
-          report = reports[0]
-          sample = report.with_name('piper-rasa-male-sample.wav')
-          if not report.is_file() or not sample.is_file() or sample.stat().st_size < 10000:
-              raise SystemExit(f'Piper Rasa sample or benchmark report is missing beside {report}.')
-          values = dict(line.split('=', 1) for line in report.read_text().splitlines() if '=' in line)
-          print(report.read_text())
-          if values.get('p95_under_target') != 'true':
-              print('REPORT ONLY: Piper first-audio p95 exceeded 2000 ms; release is not blocked by performance metrics.')
-          if values.get('voice') != 'Piper Rasa Male Medium' or values.get('engine') != 'sherpa-onnx':
-              raise SystemExit('Unexpected offline Tamil voice engine/model in release proof.')
-          PY
-      - name: Verify Live streaming stage timing proof
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          reports=list(Path('emulator-proof').rglob('live-pipeline-latency.txt'))
-          if len(reports)!=1:
-              raise SystemExit(f'Expected one Live stage timing report, found {len(reports)}.')
-          report=reports[0]
-          values=dict(line.split('=',1) for line in report.read_text().splitlines() if '=' in line)
-          required=['cloud_first_token_ms','cloud_first_sentence_ms','tts_first_audio_ms','asr_first_partial_p95_ms','asr_finalization_p95_ms']
-          missing=[key for key in required if not values.get(key) or values[key]=='not-measured']
-          if missing:
-              raise SystemExit(f'Live stage timings missing: {missing}')
-          mode=values.get('cloud_mode')
-          network=values.get('network')
-          if not network:
-              raise SystemExit('Live stage timing report is missing backend/network provenance.')
-          if mode=='local_mock_sse':
-              if network!='instrumentation_loopback_not_worker':
-                  raise SystemExit('Local mock SSE report has unexpected network provenance.')
-          elif mode=='streaming_sse':
-              if network=='instrumentation_loopback_not_worker':
-                  raise SystemExit('Loopback mock traffic cannot be labelled as live Worker SSE.')
-          else:
-              raise SystemExit(f'Unsupported Live SSE mode: {mode!r}')
-          for key in ['cloud_first_token_ms','cloud_first_sentence_ms','tts_first_audio_ms']:
-              if int(values[key])<=0: raise SystemExit(f'Invalid Live stage timing: {key}')
-          print(report.read_text())
-          PY
-      - name: Verify final release APK and publish hashes
+          gradle-version: '8.9'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download verified sherpa-onnx Android runtime
         run: |
           set -euo pipefail
+          mkdir -p app/libs
+          curl -fL --retry 3 --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar -o app/libs/sherpa-onnx-2.0.3.aar
+          echo '4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  app/libs/sherpa-onnx-2.0.3.aar' | sha256sum -c -
+      - name: Download and convert CC-BY-4.0 Piper Rasa Male model
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'onnx==1.17.0'
+          MODEL_DIR=app/build/generated/piperRasaAssets/piper-rasa
+          mkdir -p "$MODEL_DIR"
+          MODEL_URL=https://huggingface.co/tinisoft/piper-ta_IN-rasa_male-medium/resolve/0b041f8e882b1e6f41f427169be25bcb0e94f352
+          curl -fL --retry 3 --max-time 240 "$MODEL_URL/ta_IN-rasa_male-medium.onnx" -o "$MODEL_DIR/ta_IN-rasa_male-medium.onnx"
+          curl -fL --retry 3 --max-time 60 "$MODEL_URL/ta_IN-rasa_male-medium.onnx.json" -o "$RUNNER_TEMP/ta_IN-rasa_male-medium.onnx.json"
+          test "$(stat -c '%s' "$MODEL_DIR/ta_IN-rasa_male-medium.onnx")" -gt 60000000
+          python scripts/prepare_piper_rasa.py "$MODEL_DIR/ta_IN-rasa_male-medium.onnx" "$RUNNER_TEMP/ta_IN-rasa_male-medium.onnx.json" "$MODEL_DIR/tokens.txt"
+      - name: Prepare private release keystore
+        env:
+          JARVIS_RELEASE_KEYSTORE_BASE64: ${{ secrets.JARVIS_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          set +x
+          test -n "$JARVIS_RELEASE_KEYSTORE_BASE64"
+          KEYSTORE="$RUNNER_TEMP/jarvis-release-signing.jks"
+          printf '%s' "$JARVIS_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          echo "JARVIS_RELEASE_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+      - name: Build arm64-only release APK after all tests pass
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: gradle --no-daemon -PjarvisCiArm64Only=true :app:assembleRelease
+      - name: Sign and verify permanent release certificate and model packaging
+        env:
+          JARVIS_RELEASE_STORE_PASSWORD: ${{ secrets.JARVIS_RELEASE_STORE_PASSWORD }}
+          JARVIS_RELEASE_KEY_PASSWORD: ${{ secrets.JARVIS_RELEASE_KEY_PASSWORD }}
+          JARVIS_RELEASE_KEY_ALIAS: ${{ secrets.JARVIS_RELEASE_KEY_ALIAS }}
+        run: |
+          set +x
+          set -euo pipefail
+          test -n "$JARVIS_RELEASE_STORE_PASSWORD"
+          test -n "$JARVIS_RELEASE_KEY_PASSWORD"
+          test -n "$JARVIS_RELEASE_KEY_ALIAS"
           BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
-          APK="release-apk/jarvis-release.apk"
-          "$BUILD_TOOLS/apksigner" verify --verbose "$APK"
-          APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
-          SIGNER_SHA256="$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
-          EXPECTED_SIGNER_SHA256="2c4916a820317c8612198239970d2fc8a7c20eb80d6cdb4bef3f905bda3575cf"
-          test -n "$SIGNER_SHA256"
-          test "$SIGNER_SHA256" = "$EXPECTED_SIGNER_SHA256"
-          printf 'APK SHA256: %s\n' "$APK_SHA256" | tee -a "$GITHUB_STEP_SUMMARY"
-          printf 'Signer certificate SHA-256: %s\n' "$SIGNER_SHA256" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo 'Release signer fingerprint matches the previously verified certificate.' | tee -a "$GITHUB_STEP_SUMMARY"
+          INPUT_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          OUTPUT_APK="app/build/outputs/apk/release/jarvis-release.apk"
+          ALIGNED_APK="$RUNNER_TEMP/jarvis-release-aligned.apk"
+          test -s "$INPUT_APK"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$INPUT_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS/apksigner" sign --ks "$JARVIS_RELEASE_KEYSTORE_PATH" --ks-key-alias "$JARVIS_RELEASE_KEY_ALIAS" --ks-pass env:JARVIS_RELEASE_STORE_PASSWORD --key-pass env:JARVIS_RELEASE_KEY_PASSWORD --out "$OUTPUT_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS/apksigner" verify --verbose "$OUTPUT_APK"
+          ACTUAL_SIGNER="$("$BUILD_TOOLS/apksigner" verify --print-certs "$OUTPUT_APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr '[:upper:]' '[:lower:]')"
+          EXPECTED_SIGNER="2c4916a820317c8612198239970d2fc8a7c20eb80d6cdb4bef3f905bda3575cf"
+          test "$ACTUAL_SIGNER" = "$EXPECTED_SIGNER"
+          python3 - "$OUTPUT_APK" <<'PY'
+          import collections, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              entries=[n for n in z.namelist() if n.endswith('.onnx')]
+              counts=collections.Counter(n.rsplit('/',1)[-1] for n in entries)
+              duplicates={name:count for name,count in counts.items() if count != 1}
+              if duplicates: raise SystemExit(f'Duplicate ONNX model basenames in APK: {duplicates}')
+              model_bytes=sum(i.file_size for i in z.infolist() if i.filename.endswith('.onnx'))
+              print(f'APK_ONNX_MODEL_COUNT={len(entries)}')
+              print(f'APK_ONNX_MODEL_UNCOMPRESSED_BYTES={model_bytes}')
+          PY
+          python3 - "$OUTPUT_APK" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import os,sys
+          size=os.path.getsize(sys.argv[1])
+          print(f'APK_SIZE_BYTES={size}')
+          print(f'APK_SIZE_MiB={size/1048576:.2f}')
+          PY
+          printf 'APK_SHA256: %s\n' "$(sha256sum "$OUTPUT_APK" | awk '{print $1}')" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'Signer certificate SHA-256: %s\n' "$ACTUAL_SIGNER" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$ALIGNED_APK" "$JARVIS_RELEASE_KEYSTORE_PATH"
+      - name: Remove temporary release keystore and aligned APK
+        if: always()
+        run: rm -f "${JARVIS_RELEASE_KEYSTORE_PATH:-}" "$RUNNER_TEMP/jarvis-release-signing.jks" "$RUNNER_TEMP/jarvis-release-aligned.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-release-APK
+          path: app/build/outputs/apk/release/jarvis-release.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  artifact-retention-cleanup:
+    needs: [artifact-storage-guard, brain-tests, cloud-worker-check, deploy-cloud-brain, voice-latency-bench, rollback-cloud-on-live-benchmark-failure, android-build, android-emulator-tests, rollback-cloud-on-emulator-chat-failure, manual-worker-rollback, tamil-rag-ingest, tanglish-rag-cleanup, final-release-proof]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Delete artifacts from previous runs of this branch; keep newest run only
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/manage-actions-artifacts.py keep-newest
