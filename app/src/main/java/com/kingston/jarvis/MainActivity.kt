@@ -359,6 +359,9 @@ class MainActivity:ComponentActivity(){
     val liveReplyGeneration=remember{java.util.concurrent.atomic.AtomicLong(0L)}
     val lastCloudRequestMs=remember{java.util.concurrent.atomic.AtomicLong(0L)}
     var responseInFlight by remember{mutableStateOf(false)}
+    var replyFailureNeedsSignIn by remember{mutableStateOf(false)}
+    var testConnectionBusy by remember{mutableStateOf(false)}
+    var testConnectionStatus by remember{mutableStateOf("Not tested")}
     var diagnosticsText by remember(context){LiveDiagnosticsLog.initialize(context);mutableStateOf(LiveDiagnosticsLog.snapshot())}
     val liveUtteranceJoiner=remember{com.kingston.jarvis.voice.LiveUtteranceJoiner()}
     var localCommandLatencyMs by remember{mutableStateOf<Long?>(null)}
@@ -367,12 +370,16 @@ class MainActivity:ComponentActivity(){
     val main=remember{Handler(Looper.getMainLooper())}
     val logVoiceEvent: (String,String)->Unit = remember(main) { { event, detail -> LiveDiagnosticsLog.record(event, detail); main.post { diagnosticsText = LiveDiagnosticsLog.snapshot() } } }
     fun showLiveReplyFailure(userText:String, reason:String) {
+        val failure=com.kingston.jarvis.voice.LiveReplyFailurePolicy.fromError(reason)
+        replyFailureNeedsSignIn=failure.requiresSignIn
+        brainStepStatus="JARVIS: ${failure.message}"
         val items=liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}.toMutableList()
         val index=items.indexOfLast{it.first==userText}
-        val failure=userText to "reply failed: $reason"
-        if(index>=0) items[index]=failure else items.add(failure)
+        val line=userText to failure.message
+        if(index>=0) items[index]=line else items.add(line)
         liveTranscript=items.takeLast(100)
         saveLiveHistory(context,liveTranscript)
+        logVoiceEvent("reply_failure", "kind=${failure.kind} · recover=${failure.nextStage} · sign_in=${failure.requiresSignIn}")
     }
     val liveCommandScope=rememberCoroutineScope()
     val audioManager=remember{context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager}
@@ -518,7 +525,7 @@ class MainActivity:ComponentActivity(){
         if (sherpaAsrReady && micCapture.isLiveSessionRunning) {
             voiceSessionGate.transition(sessionId, VoiceStage.LISTENING)
             logVoiceEvent("state", "LISTENING")
-            mode=0
+            mode=1
             micStepStatus="MIC: Listening · persistent Live session"
             return
         }
@@ -701,9 +708,8 @@ class MainActivity:ComponentActivity(){
                                 responseInFlight=false
                                 liveUtteranceJoiner.finishReply()
                                 ttsStepStatus="TTS FAILED: $failure"
-                                logVoiceEvent("state", "RECOVERING")
                                 audioOutputStatus="AUDIO OUTPUT: Failed"
-                                showLiveReplyFailure(transcript,failure)
+                                showLiveReplyFailure(transcript,"TTS $failure")
                                 retryListening(sessionId,900L)
                             }
                         }}
@@ -741,7 +747,7 @@ class MainActivity:ComponentActivity(){
                     },
                     onRetry={attempt,reason->
                         logVoiceEvent("retry", "attempt=$attempt · first delta timeout · $reason")
-                        main.post{if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get())brainStepStatus="CLOUD BRAIN: JARVIS thinking… · retrying once"}
+                        main.post{if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get())brainStepStatus="JARVIS: Server slow; retrying once before returning to listening."}
                     },
                     callback={brainOk,answer,model,_,workerModelMs->
                         val roundTrip=SystemClock.elapsedRealtime()-cloudStarted
@@ -756,14 +762,16 @@ class MainActivity:ComponentActivity(){
                                     activeLiveSpeechStream.compareAndSet(speechStream,null)
                                     logVoiceEvent("tts_end", "cancelled by cloud error")
                                     activeSpeechText=null
-                                    brainStepStatus="CLOUD BRAIN STREAM FAILED: $answer"
                                     showLiveReplyFailure(transcript,answer)
                                     modelLabel="CLOUD ERROR · no complete model reply"
-                                    mode=5
-                                    val limitMessage=answer.contains("daily",true)||answer.contains("limit",true)||answer.contains("Neuron",true)
-                                    if(limitMessage&&answer.isNotBlank()){ttsStepStatus="TTS: Speaking usage-limit notice";speakLive(sessionId,answer,replyEpoch)}else {responseInFlight=false;liveUtteranceJoiner.finishReply();retryListening(sessionId,1400L)}
+                                    mode=0
+                                    responseInFlight=false
+                                    liveUtteranceJoiner.finishReply()
+                                    ttsStepStatus="TTS: No reply audio queued"
+                                    retryListening(sessionId,900L)
                                 }else{
                                     logVoiceEvent("reply", "complete ${roundTrip}ms")
+                                    replyFailureNeedsSignIn=false
                                     brainStepStatus="CLOUD BRAIN STREAM OK: $model · ${roundTrip} ms"
                                     val items=liveTranscript.toMutableList()
                                     val index=items.indexOfLast{it.first==transcript && it.second!="Listening…"}
@@ -1083,7 +1091,8 @@ class MainActivity:ComponentActivity(){
                             AndroidView(factory={ctx->OrbView(ctx).also{view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->onFrameMetrics(ms,f);frameMs=ms;fps=f}}},modifier=Modifier.fillMaxSize(),update={view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->onFrameMetrics(ms,f);frameMs=ms;fps=f};view.setMode(mode);view.setBatterySaver(batterySaver);view.setQualityLevel(when(animationChoice){"Low"->0;"Balanced"->1;else->2})})
                         }
                         Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=if(mode==5)Color(0xFFFF6675) else cyan,fontSize=12.sp)
-                        if(mode==5) Text("Voice session needs attention. See Settings > Diagnostics.",color=Color(0xFFFFA6A6),fontSize=10.sp)
+                        if(brainStepStatus.startsWith("JARVIS:")) Text(brainStepStatus.removePrefix("JARVIS: "),color=Color(0xFFFFA6A6),fontSize=10.sp)
+                        if(replyFailureNeedsSignIn) OutlinedButton(onClick={tab="LOGIN"},modifier=Modifier.fillMaxWidth()){Text("SIGN IN AGAIN") }
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                             Text("SESSION TRANSCRIPT",color=cyan,fontSize=11.sp)
                             Text("LOCAL HISTORY",color=muted,fontSize=9.sp)
@@ -1434,6 +1443,10 @@ class MainActivity:ComponentActivity(){
                         Text("Model",color=cyan,fontSize=14.sp)
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
                         Text("Diagnostics",color=cyan,fontSize=14.sp)
+                        OutlinedButton(onClick={
+                            if(!testConnectionBusy){testConnectionBusy=true;testConnectionStatus="Checking /health + authenticated profile…";cloud.testConnection{ok,result->main.post{testConnectionBusy=false;testConnectionStatus=result;logVoiceEvent("connection_test",if(ok)"OK · $result" else result)}}}
+                        },modifier=Modifier.fillMaxWidth(),enabled=!testConnectionBusy){Text(if(testConnectionBusy)"TESTING CONNECTION…" else "TEST CONNECTION")}
+                        Text("Test connection: $testConnectionStatus",color=muted,fontSize=10.sp)
                         TextButton(onClick={val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS voice diagnostics",LiveDiagnosticsLog.snapshot()))}){Text("COPY LAST 200 EVENTS",color=cyan,fontSize=10.sp)}
                         Text(diagnosticsText.takeLast(6000).ifBlank { "No voice events recorded yet." },color=muted,fontSize=8.sp)
                         Text("Connection: $connectionStatus\nLocal ASR: $sherpaAsrStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nTTS warm: $ttsWarmStatus\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker model: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nRender: $renderStatus",color=muted,fontSize=9.sp)

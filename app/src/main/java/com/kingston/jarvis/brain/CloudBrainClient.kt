@@ -45,6 +45,24 @@ class CloudBrainClient(context: Context) {
             callback(true,"HEALTH OK · ${health.optString("model","Cloud model unavailable")}")
         } catch(e:Exception) { callback(false,"HEALTH FAILED · ${e.message?:"Connection failed"}") } }
     }
+    /** Checks public health and one small authenticated profile read; never calls the model. */
+    fun testConnection(callback:(Boolean,String)->Unit){
+        executor.execute {
+            val started=System.nanoTime()/1_000_000L
+            try {
+                val health=request("/health","GET",null,false,readTimeoutMs=8000)
+                if(health.optString("status")!="ok") throw IllegalStateException("Health check returned an unexpected response")
+                if(token().isBlank()) throw IllegalStateException("AUTH_REQUIRED")
+                request("/v1/profile","GET",null,true,readTimeoutMs=8000)
+                callback(true,"OK · health + authenticated session · ${System.nanoTime()/1_000_000L-started} ms")
+            } catch(e:Exception) {
+                val detail=e.message.orEmpty()
+                val status=when { detail.contains("AUTH_REQUIRED") || detail.contains("Session expired",true) || detail.contains("Login required",true) -> "401 · sign in again"; detail.contains("429") -> "429 · rate limited"; detail.contains("timeout",true) || detail.contains("timed out",true) -> "timeout"; Regex("HTTP (\\d{3})").find(detail)?.groupValues?.get(1)!=null -> "HTTP ${Regex("HTTP (\\d{3})").find(detail)!!.groupValues[1]}"; else -> "connection failed" }
+                callback(false,"$status · ${System.nanoTime()/1_000_000L-started} ms")
+            }
+        }
+    }
+
     fun check(callback:(Boolean,String)->Unit){
         executor.execute { try {
             val health=request("/health","GET",null,false)
@@ -105,7 +123,7 @@ class CloudBrainClient(context: Context) {
                 val attemptStarted=System.nanoTime()/1_000_000L
                 try {
                     if(!voiceRequestCurrent(epoch)) return@execute
-                    val auth=token();if(auth.isBlank())throw IllegalStateException("Sign in to the cloud brain in Settings first.")
+                    val auth=token();if(auth.isBlank())throw IllegalStateException("AUTH_REQUIRED")
                     val conn=URL(endpoint()+"/v1/brain/ask/stream").openConnection() as HttpURLConnection
                     connection=conn
                     synchronized(voiceLock){if(!voiceRequestCurrent(epoch))throw CancellationException("Voice session stopped");activeVoiceConnection=conn}
@@ -119,8 +137,7 @@ class CloudBrainClient(context: Context) {
                     if(code !in 200..299){
                         val body=conn.errorStream?.bufferedReader()?.use{it.readText()}?:"{}"
                         val error=runCatching{JSONObject(body)}.getOrDefault(JSONObject())
-                        val reason=error.optString("limit_message").ifBlank{error.optString("answer",error.optString("error","Request rejected"))}
-                        if(code>=500) throw IOException("HTTP $code: $reason")
+                        val reason=error.optString("limit_message").ifBlank{error.optString("error").ifBlank{error.optString("answer","Request rejected")}}
                         throw IllegalStateException("HTTP $code: $reason")
                     }
                     var event="";val data=StringBuilder();var answer="";var model="Cloud model";var workerModelMs=-1L;var completed=false
@@ -129,14 +146,14 @@ class CloudBrainClient(context: Context) {
                         val payload=data.toString().trim();data.setLength(0)
                         when(event){
                             "delta"->{
-                                val delta=JSONObject(payload).optString("text")
+                                val delta=try { JSONObject(payload).optString("text") } catch (e: Exception) { throw IllegalStateException("MALFORMED_SSE: invalid delta JSON", e) }
                                 if(delta.isNotEmpty()&&voiceRequestCurrent(epoch)){
                                     if(!firstDelta){firstDelta=true;conn.readTimeout=120_000}
                                     answer+=delta;onDelta(delta)
                                 }
                             }
-                            "done"->{val result=JSONObject(payload);answer=result.optString("answer",answer).ifBlank{answer};model=result.optString("model",model);workerModelMs=result.optLong("worker_model_time_ms",-1L);completed=true}
-                            "error"->throw IllegalStateException(JSONObject(payload).optString("message","Cloud stream failed"))
+                            "done"->{val result=try { JSONObject(payload) } catch (e: Exception) { throw IllegalStateException("MALFORMED_SSE: invalid done JSON", e) };answer=result.optString("answer",answer).ifBlank{answer};model=result.optString("model",model);workerModelMs=result.optLong("worker_model_time_ms",-1L);completed=true}
+                            "error"->{val result=try { JSONObject(payload) } catch (e: Exception) { throw IllegalStateException("MALFORMED_SSE: invalid error JSON", e) };throw IllegalStateException(result.optString("message","Cloud stream failed"))}
                         }
                         event=""
                     }
@@ -430,7 +447,7 @@ class CloudBrainClient(context: Context) {
             val stream=if(code in 200..299)c.inputStream else c.errorStream
             val text=stream?.bufferedReader()?.use{it.readText()}?: "{}"
             val obj=JSONObject(text)
-            if(code !in 200..299)throw IllegalStateException(obj.optString("limit_message").ifBlank{obj.optString("error",obj.optString("answer","Cloud request failed ($code)"))})
+            if(code !in 200..299)throw IllegalStateException("HTTP $code: "+obj.optString("limit_message").ifBlank{obj.optString("error").ifBlank{obj.optString("answer","Cloud request failed")}})
             return obj
         }finally{
             if(voiceEpoch!=null)synchronized(voiceLock){if(activeVoiceConnection===c)activeVoiceConnection=null}
