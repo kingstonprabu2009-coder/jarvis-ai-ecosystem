@@ -31,20 +31,18 @@ class VoiceActivityGateTest {
         assertEquals(3_000L, VoiceActivityGate.effectiveSilenceMs("normal sentence", 3_000L))
     }
 
-    @Test fun resumedSpeechCancelsReplyAndJoinsBothPartsIntoOneRequest() {
+    @Test fun everyResumedUtteranceRemainsAnIndependentTranscriptLine() {
         val joiner = LiveUtteranceJoiner()
         val first = TranscriptCapture("open settings", 1.2, 120L, 1_500L, 5L)
-        val second = TranscriptCapture("then change pause time", 2.4, 90L, 2_000L, 7L)
+        val second = TranscriptCapture("கேக்குதா?", 2.4, 90L, 2_000L, 7L)
         joiner.beginReply(first)
         assertTrue(joiner.onSpeechResumed())
-        val joined = joiner.joinNext(second)
-        assertEquals("open settings then change pause time", joined.text)
-        assertEquals(3.6, joined.audioSeconds, 0.0001)
-        assertEquals(120L, joined.firstPartialMs)
-        assertEquals(3_500L, joined.captureMs)
-        assertEquals(12L, joined.finalizationMs)
-        joiner.finishReply()
-        assertFalse(joiner.onSpeechResumed())
+        val next = joiner.joinNext(second)
+        assertEquals("கேக்குதா?", next.text)
+        assertEquals(2.4, next.audioSeconds, 0.0001)
+        assertEquals(90L, next.firstPartialMs)
+        assertEquals(2_000L, next.captureMs)
+        assertEquals(7L, next.finalizationMs)
     }
 
     @Test fun pauseSettingIsClampedToHalfThroughThreeSeconds() {

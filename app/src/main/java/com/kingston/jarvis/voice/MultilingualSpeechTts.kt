@@ -42,6 +42,7 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
         private var cancelled = false
         private var completed = false
         private var firstAudioReported = false
+        private var readableSentenceCount = 0
 
         fun append(delta: String) {
             synchronized(lock) { if (cancelled || finished || completed) return; sentenceBuffer.append(delta).forEach(queued::addLast) }
@@ -64,10 +65,11 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
                 if (queued.isNotEmpty()) { next = queued.removeFirst(); speaking = true }
                 else if (finished) { completed = true; notifyComplete = true }
             }
-            if (notifyComplete) { if (activeStreamingSession === this) activeStreamingSession = null; onComplete(); return }
+            if (notifyComplete) { if (activeStreamingSession === this) activeStreamingSession = null; if (readableSentenceCount == 0) onError("TTS produced no readable speech text.") else onComplete(); return }
             val sentence = next ?: return
             val speechText = TamilSpeechText.forSpeech(sentence)
             if (speechText.isBlank()) { synchronized(lock) { speaking = false }; pump(); return }
+            synchronized(lock) { readableSentenceCount++ }
             voice.speakTamil(speechText, onAmplitude, { latency ->
                 val report = synchronized(lock) { if (firstAudioReported || cancelled) false else { firstAudioReported = true; true } }
                 if (report) onFirstAudio(latency)

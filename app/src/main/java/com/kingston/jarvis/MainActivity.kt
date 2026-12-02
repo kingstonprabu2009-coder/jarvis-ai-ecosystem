@@ -95,6 +95,7 @@ import com.kingston.jarvis.voice.TamilSpeechText
 import com.kingston.jarvis.voice.LocalCommandRouter
 import com.kingston.jarvis.voice.VoiceSessionGate
 import com.kingston.jarvis.voice.VoiceStage
+import com.kingston.jarvis.voice.LiveDiagnosticsLog
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -349,11 +350,21 @@ class MainActivity:ComponentActivity(){
     var liveTurnStartedMs by remember{mutableLongStateOf(0L)}
     val liveReplyGeneration=remember{java.util.concurrent.atomic.AtomicLong(0L)}
     var responseInFlight by remember{mutableStateOf(false)}
+    var diagnosticsText by remember(context){LiveDiagnosticsLog.initialize(context);mutableStateOf(LiveDiagnosticsLog.snapshot())}
     val liveUtteranceJoiner=remember{com.kingston.jarvis.voice.LiveUtteranceJoiner()}
     var localCommandLatencyMs by remember{mutableStateOf<Long?>(null)}
     var localModelStatus by remember{mutableStateOf(localModel.status())}
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
+    val logVoiceEvent: (String,String)->Unit = remember(main) { { event, detail -> LiveDiagnosticsLog.record(event, detail); main.post { diagnosticsText = LiveDiagnosticsLog.snapshot() } } }
+    fun showLiveReplyFailure(userText:String, reason:String) {
+        val items=liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"}.toMutableList()
+        val index=items.indexOfLast{it.first==userText}
+        val failure=userText to "reply failed: $reason"
+        if(index>=0) items[index]=failure else items.add(failure)
+        liveTranscript=items.takeLast(100)
+        saveLiveHistory(context,liveTranscript)
+    }
     val liveCommandScope=rememberCoroutineScope()
     val audioManager=remember{context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager}
     var audioInterrupted by remember{mutableStateOf(false)}
@@ -416,6 +427,7 @@ class MainActivity:ComponentActivity(){
     val keyboard=LocalSoftwareKeyboardController.current
     val stopVoiceSession:()->Unit = {
         DeviceActionExecutor.cancelPendingActions()
+        logVoiceEvent("state", "STOPPED")
         voiceSessionGate.stop()
         liveSessionId += 1
         liveSessionActive=false
@@ -468,11 +480,13 @@ class MainActivity:ComponentActivity(){
     fun retryListening(sessionId: Int, delayMs: Long = 900L) {
         if (sherpaAsrReady && micCapture.isLiveSessionRunning) {
             voiceSessionGate.transition(sessionId, VoiceStage.LISTENING)
+            logVoiceEvent("state", "LISTENING")
             mode=0
             micStepStatus="MIC: Listening · persistent Live session"
             return
         }
         voiceSessionGate.transition(sessionId, VoiceStage.RECOVERING)
+        logVoiceEvent("state", "RECOVERING")
         if(audioInterrupted)interruptedStage=VoiceStage.RECOVERING
         main.postDelayed({ if (liveSessionActive && liveSessionId == sessionId && voiceSessionGate.isActive(sessionId) && !audioInterrupted) startVoiceCapture() }, delayMs)
     }
@@ -480,6 +494,8 @@ class MainActivity:ComponentActivity(){
         activeSpeechText=speechText
         if(audioInterrupted){ttsStepStatus="TTS PAUSED · waiting for audio focus";return}
         voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+        logVoiceEvent("state", "SPEAKING")
+        logVoiceEvent("tts_start", "single voice reply")
         ttsStepStatus="TTS: Piper Rasa single voice · offline"
         multilingualTts.setSpeechSpeed(speechSpeed)
         multilingualTts.speak(speechText,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{
@@ -493,8 +509,12 @@ class MainActivity:ComponentActivity(){
                 activeSpeechText=null
                 responseInFlight=false
                 liveUtteranceJoiner.finishReply()
+                logVoiceEvent("tts_end", status)
                 ttsStepStatus=status
                 audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa · one offline voice" else "AUDIO OUTPUT: $status"
+                if(!status.startsWith("Speaking")) {
+                    showLiveReplyFailure(liveTranscript.lastOrNull()?.first.orEmpty(),status)
+                }
                 mode=if(status.startsWith("Speaking"))0 else 5
                 retryListening(sessionId,if(status.startsWith("Speaking"))350L else 1200L)
             }
@@ -524,6 +544,8 @@ class MainActivity:ComponentActivity(){
             val replyEpoch=liveReplyGeneration.incrementAndGet()
             liveStageTimings="STT first partial ${capture.firstPartialMs}ms · capture ${capture.captureMs}ms · finalization ${capture.finalizationMs}ms"
             voiceSessionGate.transition(sessionId, VoiceStage.THINKING)
+            logVoiceEvent("state", "THINKING")
+            logVoiceEvent("finalise", "chars=${transcript.length} ms=${capture.finalizationMs}")
             sttStepStatus="STT OK: $detail"
             val base=if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript.dropLast(1) else liveTranscript
             liveTranscript=base+(transcript to "Thinking…")
@@ -567,6 +589,9 @@ class MainActivity:ComponentActivity(){
                     ttsStepStatus="TTS: Waiting for the first complete streamed sentence"
                     audioOutputStatus="AUDIO OUTPUT: Streaming reply to the selected Piper voice"
                     val cloudStarted=SystemClock.elapsedRealtime()
+                    logVoiceEvent("endpoint", "POST /v1/brain/ask/stream")
+                    logVoiceEvent("send", "chars=${transcript.length}")
+                    val firstDeltaReceived=java.util.concurrent.atomic.AtomicBoolean(false)
                     var firstModelTokenMs=-1L
                     val streamedReply=StringBuilder()
                     // Queue the cached acknowledgement before any model sentence. The single
@@ -582,11 +607,14 @@ class MainActivity:ComponentActivity(){
                             }
                         }}
                     )
+                    logVoiceEvent("tts_start", "stream queued")
                     val speechStream=multilingualTts.beginStreaming(
                         onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},
                         onFirstAudio={latency->main.post{
+                            logVoiceEvent("tts_start", "first audio ${latency}ms")
                             if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
                                 voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                                logVoiceEvent("state", "SPEAKING")
                                 ttsFirstAudioMs=latency
                                 val total=if(liveTurnStartedMs>0L)SystemClock.elapsedRealtime()-liveTurnStartedMs else -1L
                                 liveStageTimings=(liveStageTimings+" · first streamed sentence audio ${latency}ms"+(if(total>=0L)" · total-to-audio ${total}ms" else "")).take(700)
@@ -595,6 +623,7 @@ class MainActivity:ComponentActivity(){
                             }
                         }},
                         onComplete={main.post{
+                            logVoiceEvent("tts_end", "stream complete")
                             if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
                                 activeSpeechText=null
                                 responseInFlight=false
@@ -602,22 +631,46 @@ class MainActivity:ComponentActivity(){
                                 ttsStepStatus="TTS: Streamed reply spoken completely · Piper Rasa"
                                 audioOutputStatus="AUDIO OUTPUT: Complete"
                                 mode=0
+                                logVoiceEvent("state", "LISTENING")
                                 micStepStatus="MIC: Listening · persistent Live session"
                                 retryListening(sessionId,350L)
                             }
                         }},
                         onError={failure->main.post{
+                            logVoiceEvent("tts_end", "failed: $failure")
                             if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
                                 activeSpeechText=null
                                 responseInFlight=false
                                 liveUtteranceJoiner.finishReply()
                                 ttsStepStatus="TTS FAILED: $failure"
+                                logVoiceEvent("state", "RECOVERING")
                                 audioOutputStatus="AUDIO OUTPUT: Failed"
+                                showLiveReplyFailure(transcript,failure)
                                 retryListening(sessionId,900L)
                             }
                         }}
                     )
+                    val replyDeadline=Runnable {
+                        if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get() && !firstDeltaReceived.get()) {
+                            val reason="No SSE reply delta received within 8 seconds after finalise"
+                            logVoiceEvent("error", reason)
+                            cloud.cancelVoiceRequests()
+                            speechStream.cancel()
+                            logVoiceEvent("tts_end", "cancelled by reply timeout")
+                            responseInFlight=false
+                            liveUtteranceJoiner.finishReply()
+                            brainStepStatus="CLOUD BRAIN: $reason"
+                            ttsStepStatus="TTS: Not started · cloud reply timed out"
+                            audioOutputStatus="AUDIO OUTPUT: Not started"
+                            showLiveReplyFailure(transcript,reason)
+                            mode=5
+                            voiceSessionGate.transition(sessionId,VoiceStage.RECOVERING)
+                            retryListening(sessionId,0L)
+                        }
+                    }
+                    main.postDelayed(replyDeadline,8000L)
                     cloud.askVoiceStream(transcript,audioSeconds,onDelta={delta->
+                        if(firstDeltaReceived.compareAndSet(false,true)) { main.removeCallbacks(replyDeadline); logVoiceEvent("reply", "first SSE delta") }
                         if(replyEpoch==liveReplyGeneration.get() && liveSessionActive && liveSessionId==sessionId) {
                         if(firstModelTokenMs<0L){
                             firstModelTokenMs=SystemClock.elapsedRealtime()-cloudStarted
@@ -637,27 +690,31 @@ class MainActivity:ComponentActivity(){
                     }){brainOk,answer,model,_,workerModelMs->
                         val roundTrip=SystemClock.elapsedRealtime()-cloudStarted
                         main.post{
+                            main.removeCallbacks(replyDeadline)
                             if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
                                 cloudRoundTripMs=roundTrip
                                 cloudWorkerMs=workerModelMs.takeIf{it>=0L}
                                 liveStageTimings=(liveStageTimings+" · cloud stream complete ${roundTrip}ms"+(if(workerModelMs>=0L)" · Worker model ${workerModelMs}ms" else " · Worker model unreported")).take(700)
                                 if(!brainOk){
+                                    logVoiceEvent("error", answer)
                                     speechStream.cancel()
+                                    logVoiceEvent("tts_end", "cancelled by cloud error")
                                     activeSpeechText=null
                                     brainStepStatus="CLOUD BRAIN STREAM FAILED: $answer"
-                                    val current=if(liveTranscript.lastOrNull()?.first==transcript)liveTranscript.dropLast(1) else liveTranscript
-                                    liveTranscript=(current+(transcript to "Cloud error: $answer")).takeLast(100)
+                                    showLiveReplyFailure(transcript,answer)
                                     modelLabel="CLOUD ERROR · no complete model reply"
                                     mode=5
                                     val limitMessage=answer.contains("daily",true)||answer.contains("limit",true)||answer.contains("Neuron",true)
                                     if(limitMessage&&answer.isNotBlank()){ttsStepStatus="TTS: Speaking usage-limit notice";speakLive(sessionId,answer,replyEpoch)}else {responseInFlight=false;liveUtteranceJoiner.finishReply();retryListening(sessionId,1400L)}
                                 }else{
+                                    logVoiceEvent("reply", "complete ${roundTrip}ms")
                                     brainStepStatus="CLOUD BRAIN STREAM OK: $model · ${roundTrip} ms"
                                     val current=if(liveTranscript.lastOrNull()?.first==transcript)liveTranscript.dropLast(1) else liveTranscript
                                     liveTranscript=(current+(transcript to answer)).takeLast(100)
                                     saveLiveHistory(context,liveTranscript)
                                     modelLabel="STREAMING MODEL RESPONSE · $model"
                                     activeSpeechText=answer
+                                    if(streamedReply.isBlank()) { streamedReply.append(answer); speechStream.append(answer) }
                                     mode=3
                                     speechStream.finish()
                                 }
@@ -682,6 +739,7 @@ class MainActivity:ComponentActivity(){
             }
             audioInterrupted=false
             voiceSessionGate.transition(sessionId, VoiceStage.LISTENING)
+            logVoiceEvent("state", "LISTENING")
             val granted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
             micPermissionGranted=granted
             if(!granted) {
@@ -709,6 +767,7 @@ class MainActivity:ComponentActivity(){
                                     responseInFlight=false
                                     cloud.cancelVoiceRequests()
                                     multilingualTts.stopSpeaking()
+                                    logVoiceEvent("tts_end", "cancelled by resumed speech")
                                     activeSpeechText=null
                                     micStepStatus="MIC: New speech detected · previous reply cancelled; joining transcript"
                                     brainStepStatus="CLOUD BRAIN: Waiting for the complete joined request"
@@ -719,6 +778,7 @@ class MainActivity:ComponentActivity(){
                             }
                         }},
                         onPartialTranscript={partial->main.post{
+                            logVoiceEvent("partial", "chars=${partial.length}")
                             if(liveSessionActive && liveSessionId==sessionId) {
                                 val base=if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript.dropLast(1) else liveTranscript
                                 liveTranscript=base+(partial to "Listening…")
@@ -728,6 +788,7 @@ class MainActivity:ComponentActivity(){
                     ){captured->main.post{
                         if(liveSessionActive && liveSessionId==sessionId) captured.fold(
                             onSuccess={result->
+                                logVoiceEvent("finalise", "chars=${result.text.length} ms=${result.finalizationMs}")
                                 val joined=liveUtteranceJoiner.joinNext(result)
                                 micStepStatus="MIC: Captured ${(joined.audioSeconds*10).toInt()/10.0}s · persistent session stream"
                                 submitTranscript(sessionId,joined,"sherpa-onnx persistent Live stream · 16 kHz")
@@ -1270,6 +1331,8 @@ class MainActivity:ComponentActivity(){
                         Text("Model",color=cyan,fontSize=14.sp)
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
                         Text("Diagnostics",color=cyan,fontSize=14.sp)
+                        TextButton(onClick={val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS voice diagnostics",LiveDiagnosticsLog.snapshot()))}){Text("COPY LAST 200 EVENTS",color=cyan,fontSize=10.sp)}
+                        Text(diagnosticsText.takeLast(6000).ifBlank { "No voice events recorded yet." },color=muted,fontSize=8.sp)
                         Text("Connection: $connectionStatus\nLocal ASR: $sherpaAsrStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nTTS warm: $ttsWarmStatus\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker model: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nRender: $renderStatus",color=muted,fontSize=9.sp)
                         Text("Live device performance · NEEDS-USER-TEST",color=cyan,fontSize=11.sp)
                         Text("Orb FPS: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "waiting for live render"}\nFPS SAMPLE REC: ON · ${orbView?.debugFrameSamples()?.size ?: 0}/512 frame intervals stored\nPiper first audio: ${ttsFirstAudioMs?.let{"$it ms"}?:"not measured on this device"}\nTTS prewarm: ${ttsPrewarmMs?.let{"$it ms"}?:"not measured"}\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · worker: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command route: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nLIVE stages: $liveStageTimings\nMetrics are measured on this phone during real rendering and speech playback.",color=muted,fontSize=9.sp)

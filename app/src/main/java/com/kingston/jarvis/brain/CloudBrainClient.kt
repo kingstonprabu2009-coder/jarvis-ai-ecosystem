@@ -96,7 +96,7 @@ class CloudBrainClient(context: Context) {
                 if(code==404||code==405){
                     throw IllegalStateException("Live streaming endpoint is unavailable (HTTP $code). Buffered fallback is disabled; the current Cloud Worker must be deployed for true SSE streaming.")
                 }
-                if(code !in 200..299){val error=JSONObject(conn.errorStream?.bufferedReader()?.use{it.readText()}?:"{}");throw IllegalStateException(error.optString("limit_message").ifBlank{error.optString("answer",error.optString("error","Cloud stream failed ($code)"))})}
+                if(code !in 200..299){val body=conn.errorStream?.bufferedReader()?.use{it.readText()}?:"{}";val error=runCatching{JSONObject(body)}.getOrDefault(JSONObject());val reason=error.optString("limit_message").ifBlank{error.optString("answer",error.optString("error","Request rejected"))};throw IllegalStateException("HTTP $code: $reason")}
                 var event="";val data=StringBuilder();var answer="";var model="Cloud model";var workerModelMs=-1L;var completed=false
                 fun dispatch(){
                     if(data.isEmpty())return
@@ -111,7 +111,7 @@ class CloudBrainClient(context: Context) {
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use{reader->while(voiceRequestCurrent(epoch)){val line=reader.readLine()?:break;if(line.isEmpty())dispatch() else if(line.startsWith("event:"))event=line.substringAfter(':').trim() else if(line.startsWith("data:")){if(data.isNotEmpty())data.append('\n');data.append(line.substringAfter(':').trimStart())}}}
                 if(data.isNotEmpty())dispatch()
                 if(!voiceRequestCurrent(epoch))return@execute
-                if(!completed||answer.isBlank())throw IllegalStateException("Cloud stream ended before a complete answer arrived.")
+                if(!completed||answer.isBlank())throw IllegalStateException("SSE ended without a non-empty done event; no complete answer arrived.")
                 callback(true,answer,model,null,workerModelMs)
             }catch(error:Exception){if(voiceRequestCurrent(epoch))callback(false,error.message?:"Cloud streaming failed","",null,-1L)}
             finally{synchronized(voiceLock){if(activeVoiceConnection===connection)activeVoiceConnection=null};connection?.disconnect()}

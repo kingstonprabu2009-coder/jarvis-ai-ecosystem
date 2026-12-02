@@ -30,46 +30,18 @@ class VoiceSessionGate {
     }
 }
 
-/** Joins a resumed utterance to the request whose reply was interrupted by new speech. */
+/** Tracks interruption without ever merging separate user utterances. */
 class LiveUtteranceJoiner {
-    private var activeReplyCapture: TranscriptCapture? = null
-    private var interruptedCapture: TranscriptCapture? = null
-
-    @Synchronized fun beginReply(capture: TranscriptCapture) {
-        activeReplyCapture = capture
-    }
-
+    private var replyActive = false
+    @Synchronized fun beginReply(capture: TranscriptCapture) { replyActive = true }
     @Synchronized fun onSpeechResumed(): Boolean {
-        val active = activeReplyCapture ?: return false
-        interruptedCapture = interruptedCapture?.let { merge(it, active) } ?: active
-        activeReplyCapture = null
+        if (!replyActive) return false
+        replyActive = false
         return true
     }
-
-    @Synchronized fun joinNext(capture: TranscriptCapture): TranscriptCapture {
-        val previous = interruptedCapture
-        interruptedCapture = null
-        val joined = if (previous == null) capture else merge(previous, capture)
-        activeReplyCapture = joined
-        return joined
-    }
-
-    @Synchronized fun finishReply() {
-        activeReplyCapture = null
-    }
-
-    @Synchronized fun clear() {
-        activeReplyCapture = null
-        interruptedCapture = null
-    }
-
-    private fun merge(first: TranscriptCapture, second: TranscriptCapture) = TranscriptCapture(
-        text = (first.text + " " + second.text).trim(),
-        audioSeconds = first.audioSeconds + second.audioSeconds,
-        firstPartialMs = if (first.firstPartialMs >= 0L) first.firstPartialMs else second.firstPartialMs,
-        captureMs = first.captureMs + second.captureMs,
-        finalizationMs = first.finalizationMs + second.finalizationMs
-    )
+    @Synchronized fun joinNext(capture: TranscriptCapture): TranscriptCapture = capture
+    @Synchronized fun finishReply() { replyActive = false }
+    @Synchronized fun clear() { replyActive = false }
 }
 
 object VoiceActivityGate {
