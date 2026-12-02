@@ -7,6 +7,8 @@ import subprocess
 import sys
 
 THRESHOLD = int(0.4 * 1024**3)
+PROTECTED_RUN_IDS = {46819107203}
+CURRENT_RUN_ID = int(os.environ.get("GITHUB_RUN_ID", "0"))
 REPO = os.environ["GITHUB_REPOSITORY"]
 BRANCH = os.environ["GITHUB_REF_NAME"]
 MODE = sys.argv[1]
@@ -40,7 +42,7 @@ def storage_guard() -> None:
         print("ARTIFACT_STORAGE_GUARD no deletion needed (<= 0.4 GiB)")
         return
     run_ids = {int(run["id"]) for run in workflow_runs()}
-    candidates = sorted(branch_artifacts(items, run_ids), key=lambda x: (x.get("created_at", ""), int(x["id"])))
+    candidates = sorted((x for x in branch_artifacts(items, run_ids) if int((x.get("workflow_run") or {}).get("id", 0)) not in PROTECTED_RUN_IDS and int((x.get("workflow_run") or {}).get("id", 0)) != CURRENT_RUN_ID), key=lambda x: (x.get("created_at", ""), int(x["id"])))
     for item in candidates:
         if total <= THRESHOLD:
             break
@@ -56,14 +58,22 @@ def keep_newest_run() -> None:
     runs = workflow_runs()
     if not runs:
         raise SystemExit(f"No ci-android.yml run found for branch {BRANCH}; refusing artifact deletion")
-    newest_id = int(runs[0]["id"])
+    newest_id = CURRENT_RUN_ID or int(runs[0]["id"])
     run_ids = {int(run["id"]) for run in runs}
     items = branch_artifacts(list_artifacts(), run_ids)
     total_before = sum(int(x["size_in_bytes"]) for x in items)
     print(f"KEEP_NEWEST_RUN branch={BRANCH} newest_run={newest_id} branch_artifacts={len(items)} bytes={total_before}", flush=True)
     for item in sorted(items, key=lambda x: (x.get("created_at", ""), int(x["id"]))):
-        if int(item["workflow_run"]["id"]) != newest_id:
-            delete(item)
+        item_run_id = int(item["workflow_run"]["id"])
+        if item_run_id == newest_id:
+            continue
+        if item_run_id in PROTECTED_RUN_IDS:
+            print(f"PRESERVED_PROTECTED_ARTIFACT id={item['id']} name={item['name']} run={item_run_id} bytes={item['size_in_bytes']}", flush=True)
+            continue
+        if item_run_id == CURRENT_RUN_ID:
+            print(f"PRESERVED_CURRENT_RUN_ARTIFACT id={item['id']} name={item['name']} run={item_run_id} bytes={item['size_in_bytes']}", flush=True)
+            continue
+        delete(item)
     if DRY_RUN:
         remaining = [x for x in items if int(x["workflow_run"]["id"]) == newest_id]
     else:
