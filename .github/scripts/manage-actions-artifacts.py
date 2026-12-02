@@ -8,6 +8,7 @@ import sys
 
 THRESHOLD = int(0.4 * 1024**3)
 PROTECTED_RUN_IDS = {46819107203}
+PROTECTED_ARTIFACT_NAMES = {"JARVIS-voice-approval-samples"}
 CURRENT_RUN_ID = int(os.environ.get("GITHUB_RUN_ID", "0"))
 REPO = os.environ["GITHUB_REPOSITORY"]
 BRANCH = os.environ["GITHUB_REF_NAME"]
@@ -42,7 +43,7 @@ def storage_guard() -> None:
         print("ARTIFACT_STORAGE_GUARD no deletion needed (<= 0.4 GiB)")
         return
     run_ids = {int(run["id"]) for run in workflow_runs()}
-    candidates = sorted((x for x in branch_artifacts(items, run_ids) if int((x.get("workflow_run") or {}).get("id", 0)) not in PROTECTED_RUN_IDS and int((x.get("workflow_run") or {}).get("id", 0)) != CURRENT_RUN_ID), key=lambda x: (x.get("created_at", ""), int(x["id"])))
+    candidates = sorted((x for x in branch_artifacts(items, run_ids) if x.get("name") not in PROTECTED_ARTIFACT_NAMES and int((x.get("workflow_run") or {}).get("id", 0)) not in PROTECTED_RUN_IDS and int((x.get("workflow_run") or {}).get("id", 0)) != CURRENT_RUN_ID), key=lambda x: (x.get("created_at", ""), int(x["id"])))
     for item in candidates:
         if total <= THRESHOLD:
             break
@@ -65,6 +66,9 @@ def keep_newest_run() -> None:
     print(f"KEEP_NEWEST_RUN branch={BRANCH} newest_run={newest_id} branch_artifacts={len(items)} bytes={total_before}", flush=True)
     for item in sorted(items, key=lambda x: (x.get("created_at", ""), int(x["id"]))):
         item_run_id = int(item["workflow_run"]["id"])
+        if item.get("name") in PROTECTED_ARTIFACT_NAMES:
+            print(f"PRESERVED_PROTECTED_ARTIFACT_NAME id={item['id']} name={item['name']} run={item_run_id} bytes={item['size_in_bytes']}", flush=True)
+            continue
         if item_run_id == newest_id:
             continue
         if item_run_id in PROTECTED_RUN_IDS:

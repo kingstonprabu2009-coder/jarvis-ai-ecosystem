@@ -585,6 +585,8 @@ class MainActivity:ComponentActivity(){
     val submitTranscript:(Int,TranscriptCapture,String)->Unit = { sessionId, capture, detail ->
         val transcript=SpeechCommandNormalizer.correctForDisplay(capture.text)
         val correctedCapture=capture.copy(text=transcript)
+        val speechEndAtMs=capture.speechEndAtMs.takeIf{it>0L} ?: (SystemClock.elapsedRealtime()-capture.finalizationMs).coerceAtLeast(0L)
+        val turnTiming=com.kingston.jarvis.voice.LiveTurnTiming().apply{markSpeechEnd(speechEndAtMs)}
         val audioSeconds=capture.audioSeconds
         if(liveSessionActive && liveSessionId==sessionId) {
             liveUtteranceJoiner.beginReply(correctedCapture)
@@ -637,6 +639,9 @@ class MainActivity:ComponentActivity(){
                     ttsStepStatus="TTS: Waiting for the first complete streamed sentence"
                     audioOutputStatus="AUDIO OUTPUT: Streaming reply to the selected Piper voice"
                     val cloudStarted=SystemClock.elapsedRealtime()
+                    turnTiming.markSend(cloudStarted)
+                    val endSpeechToSendMs=turnTiming.snapshot().endSpeechToSendMs
+                    logVoiceEvent("turn_timing", "end_speech_to_send_ms=${endSpeechToSendMs ?: "n/a"}")
                     logVoiceEvent("endpoint", "POST /v1/brain/ask/stream")
                     logVoiceEvent("send", "chars=${transcript.length}")
                     var firstModelTokenMs=-1L
@@ -666,23 +671,35 @@ class MainActivity:ComponentActivity(){
                             if(spoken.isBlank()) ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
                             else ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,previous.startedAtMs,spoken))
                         },
-                        onFirstAudio={latency->main.post{
-
-                            logVoiceEvent("tts_start", "first audio ${latency}ms")
-                            val currentTts=ttsCaptureState.get()
-                            ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,SystemClock.elapsedRealtime(),currentTts.spokenText))
-                            logLiveAudioRoute("streamed TTS active")
-                            if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
-                                voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
-                                logVoiceEvent("state", "SPEAKING")
-                                ttsFirstAudioMs=latency
-                                val total=if(liveTurnStartedMs>0L)SystemClock.elapsedRealtime()-liveTurnStartedMs else -1L
-                                liveStageTimings=(liveStageTimings+" · first streamed sentence audio ${latency}ms"+(if(total>=0L)" · total-to-audio ${total}ms" else "")).take(700)
-                                ttsStepStatus="TTS: Speaking first streamed sentence · Piper Rasa"
-                                mode=3
+                        onFirstAudio={latency->
+                            val firstAudioAtMs=SystemClock.elapsedRealtime()
+                            turnTiming.markFirstAudio(firstAudioAtMs)
+                            val measuredTurn=turnTiming.snapshot()
+                            logVoiceEvent("turn_timing", "send_to_first_delta_ms=${measuredTurn.sendToFirstDeltaMs ?: "n/a"} · first_delta_to_first_audio_ms=${measuredTurn.firstDeltaToFirstAudioMs ?: "n/a"} · end_speech_to_first_audio_ms=${measuredTurn.endSpeechToFirstAudioMs ?: "n/a"}")
+                            main.post{
+                                logVoiceEvent("tts_start", "first audio ${latency}ms")
+                                val currentTts=ttsCaptureState.get()
+                                ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,SystemClock.elapsedRealtime(),currentTts.spokenText))
+                                logLiveAudioRoute("streamed TTS active")
+                                if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
+                                    voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                                    logVoiceEvent("state", "SPEAKING")
+                                    ttsFirstAudioMs=latency
+                                    val total=if(liveTurnStartedMs>0L)SystemClock.elapsedRealtime()-liveTurnStartedMs else -1L
+                                    val turnSummary=listOfNotNull(
+                                        measuredTurn.endSpeechToSendMs?.let{"end speech→send ${it}ms"},
+                                        measuredTurn.sendToFirstDeltaMs?.let{"send→first SSE ${it}ms"},
+                                        measuredTurn.firstDeltaToFirstAudioMs?.let{"first SSE→audio ${it}ms"},
+                                        measuredTurn.endSpeechToFirstAudioMs?.let{"end speech→first audio ${it}ms"}
+                                    ).joinToString(" · ")
+                                    liveStageTimings=(liveStageTimings+" · first streamed sentence audio ${latency}ms"+(if(total>=0L)" · total-to-audio ${total}ms" else "")+(if(turnSummary.isNotBlank())" · $turnSummary" else "")).take(700)
+                                    ttsStepStatus="TTS: Speaking first streamed sentence · Piper Rasa"
+                                    mode=3
+                                }
                             }
-                        }},
+                        },
                         onComplete={main.post{
+
                             logVoiceEvent("tts_end", "stream complete")
                             ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
                             speechStreamRef.get()?.let{activeLiveSpeechStream.compareAndSet(it,null)}
@@ -725,7 +742,12 @@ class MainActivity:ComponentActivity(){
                         audioSeconds=audioSeconds,
                         firstDeltaTimeoutMs=firstDeltaTimeoutMs,
                         onDelta={delta->
-                        if(firstDeltaReceived.compareAndSet(false,true)) logVoiceEvent("reply", "first SSE delta")
+                        if(firstDeltaReceived.compareAndSet(false,true)) {
+                            turnTiming.markFirstDelta(SystemClock.elapsedRealtime())
+                            val firstDeltaMetrics=turnTiming.snapshot()
+                            logVoiceEvent("reply", "first SSE delta")
+                            logVoiceEvent("turn_timing", "send_to_first_delta_ms=${firstDeltaMetrics.sendToFirstDeltaMs ?: "n/a"}")
+                        }
                         if(liveSessionActive && liveSessionId==sessionId) {
                         if(firstModelTokenMs<0L && replyEpoch==liveReplyGeneration.get()){
                             firstModelTokenMs=SystemClock.elapsedRealtime()-cloudStarted

@@ -66,6 +66,18 @@ class VoiceSessionGateTest {
         assertTrue(detector.observe(0.0f, 3_600L)) // 1500ms closes the utterance
     }
 
+    @Test fun speechEndTimestampMarksFirstQuietFrameAndResetsOnResumedSpeech() {
+        val detector = VoiceActivityGate.EndOfSpeechDetector { 1_500L }
+        assertFalse(detector.observe(0.08f, 1_000L))
+        assertNull(detector.speechEndAtMs)
+        assertFalse(detector.observe(0.0f, 1_100L))
+        assertEquals(1_100L, detector.speechEndAtMs)
+        assertFalse(detector.observe(0.0f, 2_000L))
+        assertEquals(1_100L, detector.speechEndAtMs)
+        assertFalse(detector.observe(0.08f, 2_001L))
+        assertNull(detector.speechEndAtMs)
+    }
+
     @Test fun silenceAndNoiseNeverStartAnUtterance() {
         val detector = VoiceActivityGate.EndOfSpeechDetector()
         repeat(20) { assertFalse(detector.observe(if (it % 2 == 0) 0.0f else 0.02f, it * 1_000L)) }

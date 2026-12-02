@@ -101,6 +101,8 @@ object VoiceActivityGate {
         var hasSpeech: Boolean = false
             private set
         private var silenceStartedAt: Long? = null
+        /** First quiet-frame timestamp, immediately after the final voiced frame. */
+        val speechEndAtMs: Long? get() = silenceStartedAt
 
         fun observe(level: Float, nowMs: Long, transcript: String = ""): Boolean {
             if (isSpeech(level)) {

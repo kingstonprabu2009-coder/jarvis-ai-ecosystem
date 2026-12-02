@@ -21,6 +21,7 @@ data class TranscriptCapture(
     val firstPartialMs: Long,
     val captureMs: Long,
     val finalizationMs: Long,
+    val speechEndAtMs: Long = 0L,
 )
 
 class MicrophoneCapture {
@@ -241,7 +242,8 @@ class MicrophoneCapture {
                         val audioSeconds = sampleCount.toDouble() / sampleRate
                         if (!candidateDuringTts || speechStartNotified) {
                             android.util.Log.i("JarvisLiveMic", "Utterance finalized; persistent stream reset; chars=${finalText.length} audio_s=${"%.2f".format(audioSeconds)}")
-                            onUtterance(Result.success(TranscriptCapture(finalText, audioSeconds, firstPartialMs, captureMs, finalizationMs)))
+                            val speechEndAtMs=detector.speechEndAtMs ?: now
+                            onUtterance(Result.success(TranscriptCapture(finalText, audioSeconds, firstPartialMs, captureMs, finalizationMs, speechEndAtMs)))
                         } else {
                             android.util.Log.i("JarvisLiveMic", "Ignored TTS echo candidate; voiced_ms=$candidateVoicedMs chars=${finalText.length}")
                         }
