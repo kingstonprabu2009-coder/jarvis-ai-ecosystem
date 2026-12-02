@@ -472,6 +472,50 @@ jobs:
                   raise SystemExit(f'Invalid Live stage timing: {key}')
           print('Piper sample and Live timing proof verified.')
           PY
+      - name: Verify human-review voice WAV set
+        if: success()
+        run: |
+          python3 - <<'PYVOICE'
+          from pathlib import Path
+          root = Path("emulator-chat-screenshots")
+          review = (root / "voice-lexicon-review.txt").read_text(encoding="utf-8")
+          if "English word count=100" not in review or "App-name count=25" not in review:
+              raise SystemExit("Voice review must contain exactly 100 English words and 25 app names.")
+          expected = {
+              "voice-tamil-*.wav": 10,
+              "voice-english-*.wav": 10,
+              "voice-mixed-*.wav": 10,
+              "voice-lexicon-english-*.wav": 10,
+              "voice-lexicon-apps-*.wav": 3,
+          }
+          for pattern, count in expected.items():
+              files = sorted(root.glob(pattern))
+              if len(files) != count or any(file.stat().st_size <= 2000 for file in files):
+                  raise SystemExit(f"Expected {count} non-empty WAVs for {pattern}; found {len(files)}.")
+          for name in ["piper-rasa-male-sample.wav", "voice-long-reply.wav", "voice-samples-report.csv"]:
+              file = root / name
+              if not file.is_file() or file.stat().st_size <= 2000:
+                  raise SystemExit(f"Missing or empty voice review asset: {name}")
+          print("Voice approval set verified: 10 Tamil, 10 English, 10 Tanglish, 100 English words, 25 app names.")
+          PYVOICE
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() && (github.event_name != 'workflow_dispatch' || inputs.upload_artifacts) }}
+        with:
+          name: JARVIS-voice-approval-samples
+          path: |
+            emulator-chat-screenshots/piper-rasa-male-sample.wav
+            emulator-chat-screenshots/piper-rasa-benchmark.txt
+            emulator-chat-screenshots/voice-tamil-*.wav
+            emulator-chat-screenshots/voice-english-*.wav
+            emulator-chat-screenshots/voice-mixed-*.wav
+            emulator-chat-screenshots/voice-lexicon-english-*.wav
+            emulator-chat-screenshots/voice-lexicon-apps-*.wav
+            emulator-chat-screenshots/voice-long-reply.wav
+            emulator-chat-screenshots/voice-samples-report.csv
+            emulator-chat-screenshots/voice-lexicon-review.txt
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 9
       - name: Record local mock isolation proof
         if: always()
         run: |
