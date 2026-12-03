@@ -207,6 +207,18 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("SETTINGS").assertIsDisplayed()
         compose.onNodeWithText("Account").assertIsDisplayed()
+        // Advanced settings are intentionally collapsed by default; verify both states.
+        compose.onNodeWithTag("settings-advanced-toggle").assertExists().performClick()
+        compose.onNodeWithText("Encrypted API Key Vault").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("settings-admin-toggle").performScrollTo().assertExists().performClick()
+        compose.onNodeWithText("ADMIN CLOUD TOOLS").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("settings-admin-toggle").performScrollTo().performClick()
+        compose.onNodeWithText("ADMIN CLOUD TOOLS").assertDoesNotExist()
+        compose.onNodeWithTag("settings-admin-toggle").performScrollTo().performClick()
+        compose.onNodeWithText("ADMIN CLOUD TOOLS").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("settings-advanced-toggle").performScrollTo().performClick()
+        compose.onNodeWithText("Encrypted API Key Vault").assertDoesNotExist()
+        compose.onNodeWithTag("settings-advanced-toggle").performScrollTo().performClick()
         compose.onNodeWithText("Encrypted API Key Vault").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("About").performScrollTo().assertIsDisplayed()
         // Build metadata is below the fold on some emulator densities. Scroll it into
