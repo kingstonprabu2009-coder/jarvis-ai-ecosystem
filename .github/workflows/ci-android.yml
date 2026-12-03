@@ -143,7 +143,9 @@ jobs:
             --indicconformer "$RUNNER_TEMP/indicconformer" \
             --out benchmark-output
       - uses: actions/upload-artifact@v4
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload_artifacts }}
+        # On a normal manual release, retain the already-protected benchmark artifact from
+        # the previous run and reserve the free-tier quota for test reports + signed APK.
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.upload_artifacts) && (github.event_name != 'workflow_dispatch' || inputs.benchmark_only) }}
         with:
           name: JARVIS-tamil-asr-wer-benchmark
           path: benchmark-output/
@@ -519,7 +521,9 @@ jobs:
           print("Voice approval set verified: 10 Tamil, 10 English, 10 Tanglish, 100 English words, 25 app names.")
           PYVOICE
       - uses: actions/upload-artifact@v4
-        if: ${{ success() && (github.event_name != 'workflow_dispatch' || inputs.upload_artifacts) }}
+        # WAV approval samples are already saved/protected from run 46912708683.
+        # Do not upload a duplicate on the final manual release run.
+        if: ${{ success() && (github.event_name != 'workflow_dispatch' || inputs.upload_artifacts) && (github.event_name != 'workflow_dispatch' || inputs.benchmark_only) }}
         with:
           name: JARVIS-voice-approval-samples
           path: |

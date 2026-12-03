@@ -19,7 +19,7 @@ object ChainedVoiceCommandPlanner {
     fun plan(input: String): ChainedVoiceCommandPlan? {
         val normalized = SpeechCommandNormalizer.normalizeCommand(input).trim().trimEnd('.', '!', '?')
         val match = Regex(
-            "(?i)^(?:youtube|you tube|utube|youtub)\\s+open\\s+panni\\s+(.+?)\\s+search\\s+panni\\s+play(?:\\s+pannu)?$"
+            "(?i)^(?:youtube|you tube|utube|youtub)\\s+open\\s+panni\\s+(.+?)\\s+search\\s+panni\\s+(?:type\\s+panni\\s+)?play(?:\\s+pannu)?$"
         ).matchEntire(normalized) ?: return null
         val query = match.groupValues[1].trim().trim('"', '\'')
         if (query.isBlank() || query.length > 160) return null

@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 THRESHOLD = int(0.4 * 1024**3)
-PROTECTED_RUN_IDS = {46819107203}
+PROTECTED_RUN_IDS = {46819107203, 46912708683}
 PROTECTED_ARTIFACT_NAMES = {"JARVIS-voice-approval-samples"}
 CURRENT_RUN_ID = int(os.environ.get("GITHUB_RUN_ID", "0"))
 REPO = os.environ["GITHUB_REPOSITORY"]

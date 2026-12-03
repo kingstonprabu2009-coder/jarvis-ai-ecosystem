@@ -31,6 +31,23 @@ class DeviceCommandParserTest {
         assertEquals(DeviceCommandType.MOVE_LEFT, DeviceCommandParser.parse("Jarvis, move left")?.single()?.type)
     }
 
+    @Test fun fuzzyIntentAndTamilAppAliasesResolveOnlyWhenConfidenceIsSufficient() {
+        assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "WhatsApp"), DeviceCommandParser.parse("வாட்ஸ்அப் ஓபன்")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "Telegram"), DeviceCommandParser.parse("டெலிகிராம் ஓபன்")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "Facebook"), DeviceCommandParser.parse("ஃபேஸ்புக் ஓபன்")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "Gmail"), DeviceCommandParser.parse("ஜிமெயில் ஓபன்")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "CapCut"), DeviceCommandParser.parse("கேப்கட் ஓபன்")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "WhatsApp"), DeviceCommandParser.parse("open whatapp")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.CLARIFY, "WhatsApp open pannattuma?"), DeviceCommandParser.parse("open whtsapp")?.single())
+        assertTrue(DeviceCommandParser.parse("open completelyunknownapp")?.single()?.type == DeviceCommandType.CLARIFY)
+        val plan = ChainedVoiceCommandPlanner.plan("YouTube opne panni Nenjukkul Peidhidum serch panni taip panni plai pannu")
+        assertEquals("Nenjukkul Peidhidum", plan?.query)
+        assertEquals(listOf(ChainedVoiceStep.OPEN_APP, ChainedVoiceStep.SEARCH, ChainedVoiceStep.TYPE_QUERY, ChainedVoiceStep.PLAY), plan?.steps)
+        val tamilPlan = ChainedVoiceCommandPlanner.plan("யூடியூப் ஓபன் பண்ணி Nenjukkul Peidhidum தேடு பண்ணி டைப் பண்ணி ப்ளே பண்ணு")
+        assertEquals("Nenjukkul Peidhidum", tamilPlan?.query)
+        assertEquals(listOf(ChainedVoiceStep.OPEN_APP, ChainedVoiceStep.SEARCH, ChainedVoiceStep.TYPE_QUERY, ChainedVoiceStep.PLAY), tamilPlan?.steps)
+    }
+
     @Test fun stopAndPermissionsAreExplicit() {
         assertEquals(DeviceCommandType.STOP, DeviceCommandParser.parse("STOP")?.single()?.type)
         assertEquals(DeviceCommandType.UNDO, DeviceCommandParser.parse("undo")?.single()?.type)
@@ -155,7 +172,7 @@ class DeviceCommandParserTest {
         listOf("yout", "insta", "spot").forEach { utterance ->
             assertTrue("Bare fragment unexpectedly became an action: $utterance", DeviceCommandParser.parse(utterance).isNullOrEmpty())
         }
-        assertEquals(DeviceCommand(DeviceCommandType.CLARIFY, "Did you mean YouTube?"), DeviceCommandParser.parse("open yout")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.CLARIFY, "YouTube open pannattuma?"), DeviceCommandParser.parse("open yout")?.single())
         // Explicit spoken corrections still replace the previous safe command.
         assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "YouTube"), DeviceCommandParser.parse("open Instagram, no, open utube")?.single())
         // Sensitive intents remain gated even with surrounding noisy wording.

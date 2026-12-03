@@ -54,6 +54,7 @@ object VoiceLexiconData {
             addAll(wakeWords.map { it.word })
             addAll(corrections.map { it.correct })
             addAll(apps.values)
+            addAll(listOf("வாட்ஸ்அப்", "டெலிகிராம்", "ஃபேஸ்புக்", "ஜிமெயில்", "கேப்கட்"))
             addAll(thunglish.values.take(32))
             addAll(english.values.take(16))
             add("கேக்குதா")

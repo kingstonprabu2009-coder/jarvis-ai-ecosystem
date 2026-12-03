@@ -67,6 +67,25 @@ class VoiceActivityGateTest {
         assertEquals("complete final", com.kingston.jarvis.voice.SherpaDecodePolicy.selectTranscript(" complete final ", "partial"))
     }
 
+    @Test fun duplicateFinalCallbackForOneCaptureIsDroppedButARealRepeatedPhraseIsAccepted() {
+        val gate = LiveTurnDedupeGate()
+        assertTrue(gate.accept("open YouTube", 1_000L))
+        assertFalse(gate.accept("open   youtube", 1_000L))
+        assertTrue(gate.accept("open YouTube", 2_500L))
+        assertTrue(gate.accept("different transcript", 1_000L))
+    }
+
+    @Test fun threeTurnFinalizationKeepsGoingAfterOneFailedTurn() {
+        val outcomes = listOf(
+            SherpaDecodePolicy.finalizeTurn { "first turn" },
+            SherpaDecodePolicy.finalizeTurn { throw IllegalStateException("synthetic finalization error") },
+            SherpaDecodePolicy.finalizeTurn { "third turn" }
+        )
+        assertEquals("first turn", outcomes[0].getOrThrow())
+        assertTrue(outcomes[1].isFailure)
+        assertEquals("third turn", outcomes[2].getOrThrow())
+    }
+
     @Test fun firstReplyAndFiveMinuteIdleUseTwentySecondsOtherwiseEight() {
         assertEquals(20_000L, VoiceActivityGate.firstDeltaDeadlineMs(10_000L, 0L))
         assertEquals(20_000L, VoiceActivityGate.firstDeltaDeadlineMs(400_001L, 100_000L))

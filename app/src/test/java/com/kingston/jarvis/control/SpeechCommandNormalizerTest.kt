@@ -37,7 +37,8 @@ class SpeechCommandNormalizerTest {
     }
 
     @Test fun wakeWordAliasesAreFuzzyAndRestrictedToTheFirstTwoWords() {
-        val wrongWakeWords = listOf("Dari", "Zaris", "Kami", "சார்வீஸ்", "ஆர்வீஸ்", "சேர்வீஸ்", "சேதாவி", "ஜாரி", "ஜார்வி", "Jarvi", "Jarvy")
+        val wrongWakeWords = listOf("Tarvis", "Darvis", "Dari", "Zaris", "Kami", "டார்விஸ்", "ஜாரி", "சார்வீஸ்", "ஆர்வீஸ்", "சேர்வீஸ்", "சேதாவி", "ஜார்வி", "Jarvi", "Jarvy")
+        assertEquals("Every requested wake alias must have a regression case", 14, wrongWakeWords.size)
         wrongWakeWords.forEach { alias ->
             assertEquals("JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("$alias கேக்குதா?"))
         }
@@ -49,6 +50,9 @@ class SpeechCommandNormalizerTest {
         assertEquals("நான் சார்வீஸ் சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் சார்வீஸ் சொன்னேன்"))
         assertEquals("நான் ஜார்வி சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் ஜார்வி சொன்னேன்"))
         assertEquals("நான் Jarvi சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் Jarvi சொன்னேன்"))
+        assertEquals("நான் Tarvis சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் Tarvis சொன்னேன்"))
+        assertEquals("நான் டார்விஸ் சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் டார்விஸ் சொன்னேன்"))
+        assertEquals("Hey JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("Hey, டார்விஸ் கேக்குதா?"))
         assertEquals("ஜார்விஸ் பேசு", SpeechCommandNormalizer.correctForDisplay("ஜார்விஸ் பேசு"))
         assertEquals("ஜார்விஸ்", SpeechCommandNormalizer.correctForDisplay("ஜார்விஸ்"))
         assertEquals("கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("கேக்குதா?"))
@@ -61,6 +65,8 @@ class SpeechCommandNormalizerTest {
         assertTrue("JARVIS Tamil pronunciation missing", phrases.contains("ஜார்விஸ்"))
         assertTrue("YouTube Tamil pronunciation missing", phrases.contains("யூடியூப்"))
         assertTrue("Instagram Tamil pronunciation missing", phrases.contains("இன்ஸ்டாகிராம்"))
+        assertTrue("WhatsApp Tamil pronunciation missing", phrases.contains("வாட்ஸ்அப்"))
+        assertEquals("Reviewed app-name corpus must remain unchanged", 25, com.kingston.jarvis.voice.VoiceLexiconData.appNames().size)
         assertTrue("User's exact common word missing", phrases.contains("கேக்குதா"))
         assertTrue("Hotword list unexpectedly empty", phrases.size >= 50)
         assertTrue("Hotwords must stay in Tamil script", phrases.all { phrase -> phrase.any { it in '\u0B80'..'\u0BFF' } })

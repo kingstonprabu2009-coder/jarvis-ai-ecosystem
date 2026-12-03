@@ -237,15 +237,26 @@ class MicrophoneCapture {
                     if (ended) {
                         val captureMs = (now - utteranceStartedMs).coerceAtLeast(0L)
                         val finalizeStarted = SystemClock.elapsedRealtimeNanos()
-                        val finalText = asr.finishAndReset(stream, lastPartial)
+                        // A single blank/failed finalization must not escape the turn loop:
+                        // finishAndReset resets the decoder in its finally block, so the same
+                        // microphone recorder and OnlineStream can safely accept the next turn.
+                        val finalized = SherpaDecodePolicy.finalizeTurn { asr.finishAndReset(stream, lastPartial) }
                         val finalizationMs = (SystemClock.elapsedRealtimeNanos() - finalizeStarted) / 1_000_000L
                         val audioSeconds = sampleCount.toDouble() / sampleRate
                         if (!candidateDuringTts || speechStartNotified) {
-                            android.util.Log.i("JarvisLiveMic", "Utterance finalized; persistent stream reset; chars=${finalText.length} audio_s=${"%.2f".format(audioSeconds)}")
                             val speechEndAtMs=detector.speechEndAtMs ?: now
-                            onUtterance(Result.success(TranscriptCapture(finalText, audioSeconds, firstPartialMs, captureMs, finalizationMs, speechEndAtMs)))
+                            finalized.fold(
+                                onSuccess = { finalText ->
+                                    android.util.Log.i("JarvisLiveMic", "Utterance finalized; persistent stream reset; chars=${finalText.length} audio_s=${"%.2f".format(audioSeconds)}")
+                                    onUtterance(Result.success(TranscriptCapture(finalText, audioSeconds, firstPartialMs, captureMs, finalizationMs, speechEndAtMs)))
+                                },
+                                onFailure = { error ->
+                                    android.util.Log.w("JarvisLiveMic", "Turn finalization failed; persistent microphone loop will continue", error)
+                                    onUtterance(Result.failure(error))
+                                }
+                            )
                         } else {
-                            android.util.Log.i("JarvisLiveMic", "Ignored TTS echo candidate; voiced_ms=$candidateVoicedMs chars=${finalText.length}")
+                            android.util.Log.i("JarvisLiveMic", "Ignored TTS echo candidate; voiced_ms=$candidateVoicedMs chars=${lastPartial.length}")
                         }
                         detector = VoiceActivityGate.EndOfSpeechDetector(configuredSilenceMs)
                         firstPartialMs = -1L

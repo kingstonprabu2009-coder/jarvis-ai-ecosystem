@@ -26,6 +26,11 @@ object SherpaDecodePolicy {
 
     fun selectTranscript(decoded: String, partial: String): String =
         decoded.trim().ifBlank { partial.trim() }
+
+    /** A failed turn is reported to its caller without terminating the enclosing Live loop. */
+    fun finalizeTurn(finalize: () -> String): Result<String> = runCatching {
+        finalize().trim().also { require(it.isNotBlank()) { "Local Tamil ASR produced no final or partial transcript" } }
+    }
 }
 
 /** Serializes native sherpa/ONNX operations with teardown so a recognizer is never

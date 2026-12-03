@@ -203,6 +203,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("STOP").assertIsEnabled()
         compose.onNodeWithText("STOP").performClick()
         compose.onNodeWithText("STOP").assertIsNotEnabled()
+        compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE).edit().putString("role", "admin").apply()
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("SETTINGS").assertIsDisplayed()
         compose.onNodeWithText("Account").assertIsDisplayed()
@@ -251,6 +252,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("CHAT").performClick()
         compose.onNodeWithText("CHAT · TEXT + MEDIA").assertIsDisplayed()
         compose.onNodeWithText("Official docs").assertDoesNotExist()
+        compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE).edit().putString("role", "user").apply()
     }
 
     @Test fun test03BackgroundServicePersistsAndNotificationCanStopIt() {
@@ -650,26 +652,27 @@ class JarvisUiSmokeTest {
         }
     }
 
-    @Test fun test06CPersistentStreamReusesDecoderAcrossTwoUtterances() {
+    @Test fun test06CPersistentStreamReusesDecoderAcrossThreeUtterances() {
         val outputDir = asrProofDir()
         val asr = readyTestAsr()
         try {
             val started = android.os.SystemClock.elapsedRealtime()
-            android.util.Log.i("JarvisSherpaAsrTest", "phase_begin=persistent_stream_two_utterances")
+            android.util.Log.i("JarvisSherpaAsrTest", "phase_begin=persistent_stream_three_utterances")
+            val tamilSample = load16kWav(File(outputDir, "voice-tamil-01.wav"))
             val persistentParts = asr.transcribeSegmentsOnPersistentStream(
-                listOf(load16kWav(File(outputDir, "voice-tamil-01.wav")), load16kWav(File(outputDir, "voice-mixed-01.wav")))
+                listOf(tamilSample, load16kWav(File(outputDir, "voice-mixed-01.wav")), tamilSample.copyOf())
             )
-            check(persistentParts.size == 2 && persistentParts.all { it.isNotBlank() }) {
-                "Persistent sherpa stream did not produce both utterances after decoder resets"
+            check(persistentParts.size == 3 && persistentParts.all { it.isNotBlank() }) {
+                "Persistent sherpa stream did not produce all three utterances after decoder resets"
             }
-            File(outputDir, "persistent-stream-report.txt").writeText("persistent_stream_segments=${persistentParts.size}\npersistent_stream_nonempty_transcripts=${persistentParts.count { it.isNotBlank() }}/2\n")
+            File(outputDir, "persistent-stream-report.txt").writeText("persistent_stream_segments=${persistentParts.size}\npersistent_stream_nonempty_transcripts=${persistentParts.count { it.isNotBlank() }}/3\n")
             File(outputDir, "live-pause-report.txt").writeText(
                 "configured_pause_scenarios_ms=500,1000,1500,2000\nincomplete_phrase_minimum_ms=2500\nsimple_command_pause_ms=500\n" +
-                    "persistent_stream_segments=2\npersistent_stream_nonempty_transcripts=${persistentParts.count { it.isNotBlank() }}/2\n" +
+                    "persistent_stream_segments=3\npersistent_stream_nonempty_transcripts=${persistentParts.count { it.isNotBlank() }}/3\n" +
                     "long_speech_cases=Tamil/Tanglish x 10/20/42 seconds; 42s includes margin beyond two 20s minimum-duration endpoint windows\n" +
                     "long_speech_method=continuous prerecorded Piper Rasa PCM; not physical microphone capture\npause_test_method=deterministic elapsed-time detector unit tests; not physical microphone capture\n"
             )
-            android.util.Log.i("JarvisSherpaAsrTest", "phase_end=persistent_stream_two_utterances elapsed_ms=${android.os.SystemClock.elapsedRealtime() - started}")
+            android.util.Log.i("JarvisSherpaAsrTest", "phase_end=persistent_stream_three_utterances elapsed_ms=${android.os.SystemClock.elapsedRealtime() - started}")
         } finally { asr.release() }
     }
 

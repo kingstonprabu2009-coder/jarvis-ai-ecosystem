@@ -81,12 +81,18 @@ object SpeechCommandNormalizer {
 
     /** Command-only canonicalization is separate from the visible YOU transcript. */
     fun normalizeCommand(input: String): String {
-        var value = correctForDisplay(input).trim().replace(Regex("\\s+"), " ")
+        var value = FuzzyCommandIntentNormalizer.normalize(correctForDisplay(input)).trim().replace(Regex("\\s+"), " ")
             .replace("யூடியூப்", "YouTube")
             .replace("யூ டியூப்", "YouTube")
             .replace("இன்ஸ்டாகிராம்", "Instagram")
             .replace("ஸ்பாட்டிஃபை", "Spotify")
             .replace("குரோம்", "Chrome")
+            .replace("வாட்ஸ்அப்", "WhatsApp")
+            .replace("வாட்ஸ் அப்", "WhatsApp")
+            .replace("டெலிகிராம்", "Telegram")
+            .replace("ஃபேஸ்புக்", "Facebook")
+            .replace("ஜிமெயில்", "Gmail")
+            .replace("கேப்கட்", "CapCut")
             .replace("ஸ்க்ரோல் டவுன்", "scroll down")
             .replace("ஸ்க்ரோல் அப்", "scroll up")
             .replace("வால்யூம் அப்", "volume up")

@@ -130,7 +130,7 @@ object DeviceActionExecutor {
 
     private fun resolvePackage(context:Context,query:String):String?{
         val key=query.lowercase().trim()
-        val known=mapOf("spotify" to "com.spotify.music","youtube" to "com.google.android.youtube","chrome" to "com.android.chrome","maps" to "com.google.android.apps.maps","google maps" to "com.google.android.apps.maps","calculator" to "com.google.android.calculator","camera" to "com.android.camera2","settings" to "com.android.settings")
+        val known=mapOf("spotify" to "com.spotify.music","youtube" to "com.google.android.youtube","chrome" to "com.android.chrome","maps" to "com.google.android.apps.maps","google maps" to "com.google.android.apps.maps","calculator" to "com.google.android.calculator","camera" to "com.android.camera2","settings" to "com.android.settings","whatsapp" to "com.whatsapp","telegram" to "org.telegram.messenger","facebook" to "com.facebook.katana","gmail" to "com.google.android.gm","capcut" to "com.lemon.lvoverseas")
         known[key]?.let{if(context.packageManager.getLaunchIntentForPackage(it)!=null)return it}
         return context.packageManager.getInstalledApplications(0).firstOrNull{app->
             val label=context.packageManager.getApplicationLabel(app).toString().lowercase().trim()
