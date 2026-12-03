@@ -48,6 +48,15 @@ class DeviceCommandParserTest {
         assertEquals(listOf(ChainedVoiceStep.OPEN_APP, ChainedVoiceStep.SEARCH, ChainedVoiceStep.TYPE_QUERY, ChainedVoiceStep.PLAY), tamilPlan?.steps)
     }
 
+
+    @Test fun playNamedSongRequestsYouTubeConfirmationBeforeSearch() {
+        assertEquals("Nenjukkul Peidhidum", DeviceCommandParser.youtubeSongQuery("play Nenjukkul Peidhidum song"))
+        assertEquals(
+            DeviceCommand(DeviceCommandType.CLARIFY, "YouTube-ல் 'Nenjukkul Peidhidum' song தேடட்டுமா?"),
+            DeviceCommandParser.parse("play Nenjukkul Peidhidum song")?.single()
+        )
+    }
+
     @Test fun stopAndPermissionsAreExplicit() {
         assertEquals(DeviceCommandType.STOP, DeviceCommandParser.parse("STOP")?.single()?.type)
         assertEquals(DeviceCommandType.UNDO, DeviceCommandParser.parse("undo")?.single()?.type)

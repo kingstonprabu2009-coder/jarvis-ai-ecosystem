@@ -98,7 +98,7 @@ object DeviceActionExecutor {
                 val pkg=resolvePackage(context,command.value)?:return DeviceActionResult("Could not find an installed app named ${command.value}.")
                 if(SafetyPolicy.isBlockedPackage(pkg))return DeviceActionResult("Blocked by JARVIS safety policy.")
                 val launch=context.packageManager.getLaunchIntentForPackage(pkg)?:return DeviceActionResult("Could not launch ${command.value}.")
-                return try{context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));DeviceActionResult("OK")}catch(_:Exception){DeviceActionResult("Could not open ${command.value}.")}
+                return try{context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));DeviceActionResult("Android accepted the launch request for ${command.value}; foreground app is not verified.")}catch(_:Exception){DeviceActionResult("Could not open ${command.value}.")}
             }
             DeviceCommandType.OPEN_AND_PLAY->{
                 if(service!=null && !service.canControlCurrentWindow())return DeviceActionResult("Blocked: this screen is protected.")
@@ -108,18 +108,18 @@ object DeviceActionExecutor {
                 val launch=context.packageManager.getLaunchIntentForPackage(pkg)?:return DeviceActionResult("Could not launch the selected media app.")
                 context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 dispatchMedia(context,KeyEvent.KEYCODE_MEDIA_PLAY,900L)
-                DeviceActionResult("OK")
+                DeviceActionResult("Android accepted the media-app launch; play key queued, playback state not verified.")
             }
             DeviceCommandType.PLAY_LAST->{
                 dispatchMedia(context,KeyEvent.KEYCODE_MEDIA_PLAY,mediaDelay)
-                DeviceActionResult("OK")
+                DeviceActionResult("Media play key queued; playback state is not verified.")
             }
             DeviceCommandType.PAUSE_MEDIA->{
                 dispatchMedia(context,KeyEvent.KEYCODE_MEDIA_PAUSE,0L)
-                DeviceActionResult("OK")
+                DeviceActionResult("Media pause key queued; playback state is not verified.")
             }
             DeviceCommandType.SEARCH_WEB->openSearch(context,"https://www.google.com/search?q=${Uri.encode(command.value)}",null,"Web",command.value)
-            DeviceCommandType.SEARCH_MUSIC->openSearch(context,"https://open.spotify.com/search/${Uri.encode(command.value)}","com.spotify.music","Spotify",command.value)
+            DeviceCommandType.SEARCH_MUSIC->openSearch(context,"https://www.youtube.com/results?search_query=${Uri.encode(command.value)}","com.google.android.youtube","YouTube",command.value)
             DeviceCommandType.SEARCH_VIDEO->openSearch(context,"https://www.youtube.com/results?search_query=${Uri.encode(command.value)}","com.google.android.youtube","YouTube",command.value)
             DeviceCommandType.STOP->DeviceActionResult("Stopping the Live session.",stopSession=true)
             DeviceCommandType.CLARIFY->DeviceActionResult(command.value)
@@ -142,7 +142,7 @@ object DeviceActionExecutor {
         if(JarvisAccessibilityService.active?.canControlCurrentWindow()==false)return DeviceActionResult("Blocked: this screen is protected.")
         val intent=Intent(Intent.ACTION_VIEW,Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if(packageName!=null && context.packageManager.getLaunchIntentForPackage(packageName)!=null)intent.setPackage(packageName)
-        return try{context.startActivity(intent);DeviceActionResult("OK")}catch(_:Exception){DeviceActionResult("Could not open $label search.")}
+        return try{context.startActivity(intent);DeviceActionResult("Android accepted the $label search request; displayed results are not verified.")}catch(_:Exception){DeviceActionResult("Could not open $label search.")}
     }
 
     private fun dispatchMedia(context:Context,keyCode:Int,delay:Long){

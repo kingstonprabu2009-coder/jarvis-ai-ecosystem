@@ -6,6 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TamilSpeechTextTest {
+    @Test fun unakkuTamilTtsLexiconAndNativeTamilSpellingArePreserved() {
+        assertEquals("உனக்கு", TamilSpeechText.forSpeech("unakku"))
+        assertEquals("உனக்கு", TamilSpeechText.forSpeech("உனக்கு"))
+    }
+
     @Test fun tanglishTamilWordsBecomeTamilScript() {
         val speech = TamilSpeechText.forSpeech("Naan epdi irukken? Enakku help venum.")
         assertTrue(speech.contains("நான்"))

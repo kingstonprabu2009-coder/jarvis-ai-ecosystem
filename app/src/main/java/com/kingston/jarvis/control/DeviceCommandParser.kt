@@ -11,6 +11,8 @@ data class DeviceCommand(val type: DeviceCommandType, val value: String = "")
 
 object DeviceCommandParser {
     fun parse(input: String): List<DeviceCommand>? {
+        youtubeSongQuery(input)?.let { query -> return listOf(DeviceCommand(DeviceCommandType.CLARIFY, "YouTube-ல் '$query' song தேடட்டுமா?")) }
+        TamilPhoneticCorrection.ambiguousSongSuggestion(input)?.let { return listOf(DeviceCommand(DeviceCommandType.CLARIFY, it)) }
         val raw = SpeechCommandNormalizer.normalizeCommand(input)
         if (raw.isEmpty()) return null
         if (raw.equals("stop", true) || raw.equals("jarvis stop", true) || raw.equals("jarvis, stop", true)) {
@@ -37,6 +39,15 @@ object DeviceCommandParser {
         if (parts.isEmpty()) return null
         val parsed = parts.map { parseOne(it) ?: return null }
         return parsed
+    }
+
+
+    /** Extracts an explicit song query; execution is deferred until the Live confirmation turn. */
+    fun youtubeSongQuery(input: String): String? {
+        val normalized = SpeechCommandNormalizer.normalizeCommand(input).trim().trimEnd('.', '!', '?')
+        val match = Regex("(?i)^play\\s+(.+?)\\s+song$").matchEntire(normalized) ?: return null
+        val query = match.groupValues[1].trim().trim('"', '\'')
+        return query.takeIf { it.isNotBlank() && it.length <= 160 && it.lowercase() !in setOf("a", "the", "some") }
     }
 
     /** A spoken correction replaces the immediately preceding command; the resulting full chain is safety-checked again. */

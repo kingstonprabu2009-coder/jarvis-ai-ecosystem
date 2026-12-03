@@ -81,7 +81,7 @@ object SpeechCommandNormalizer {
 
     /** Command-only canonicalization is separate from the visible YOU transcript. */
     fun normalizeCommand(input: String): String {
-        var value = FuzzyCommandIntentNormalizer.normalize(correctForDisplay(input)).trim().replace(Regex("\\s+"), " ")
+        var value = FuzzyCommandIntentNormalizer.normalize(TamilPhoneticCorrection.normalize(correctForDisplay(TamilCorrectionMemory.apply(input)))).trim().replace(Regex("\\s+"), " ")
             .replace("யூடியூப்", "YouTube")
             .replace("யூ டியூப்", "YouTube")
             .replace("இன்ஸ்டாகிராம்", "Instagram")
@@ -112,7 +112,7 @@ object SpeechCommandNormalizer {
             .replace(Regex("(?i)\\bread dash board\\b"), "read dashboard")
         value = value.replace(Regex("\\s+பண்ணு$"), " pannu")
             .replace(Regex("\\s+பண்ணுங்க$"), " pannunga")
-        value = value.replace(Regex("(?i)\\s+(?:pannu|pannunga|pannuda|pannitu)$"), "")
+        value = value.replace(Regex("(?i)\\s+(?:pannu|pannunga|pannuda|pannitu|பண்ணு|பண்ணுங்க|பண்ணி)$"), "")
         if (Regex("(?i)^(?:jarvis[, ]+)?(?:scroll down|scroll up|go back|volume up|volume down|mute|read dashboard)$").matches(value)) return value.trim()
         value = Regex("(?i)^(.*\\b(?:scroll down|scroll up|go back|volume up|volume down|mute|read dashboard)\\b)\\s+(?:please|now)$").replace(value, "$1")
         return value.trim().trimEnd(',', '.', '!', '?')

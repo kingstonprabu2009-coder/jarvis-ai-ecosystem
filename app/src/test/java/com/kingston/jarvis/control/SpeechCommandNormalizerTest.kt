@@ -80,6 +80,23 @@ class SpeechCommandNormalizerTest {
         assertEquals("இது கேக்குதா?", com.kingston.jarvis.voice.TamilSpeechText.normalizeAsrTranscript("இது கேக்குதா?"))
     }
 
+    @Test fun commandModeTamilPhoneticsCorrectOnlyHighConfidenceCandidates() {
+        assertEquals("கீழப்போ", SpeechCommandNormalizer.normalizeCommand("கீழப்பம்"))
+        assertEquals("YouTube open", SpeechCommandNormalizer.normalizeCommand("YouTube open பண்ணேன்"))
+        assertEquals("YouTube open", SpeechCommandNormalizer.normalizeCommand("YouTube open pannen"))
+        assertEquals("கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("கேக்குதா?"))
+        assertEquals("நாளைக்கு பள்ளிக்கு போகணும்", SpeechCommandNormalizer.normalizeCommand("நாளைக்கு பள்ளிக்கு போகணும்"))
+        assertEquals("play Nenjukkul Peidhidum song", SpeechCommandNormalizer.normalizeCommand("play Nenjukkul Peidhidum song"))
+        assertEquals("நான் நல்லா இருக்கேன்.", SpeechCommandNormalizer.correctForDisplay("நான் நல்லா இருக்கேன்."))
+    }
+
+    @Test fun ambiguousTamilSongTargetRequiresConfirmationInsteadOfExecuting() {
+        assertEquals(
+            DeviceCommand(DeviceCommandType.CLARIFY, "YouTube-ல் இந்த song-ஐ தேடட்டுமா?"),
+            DeviceCommandParser.parse("Unifi-ஐ சாங்க")?.single()
+        )
+    }
+
     @Test fun commandCanonicalizationDoesNotChangeTheVisibleTranscript() {
         val original = "யூடியூப் ஓபன் பண்ணு"
         assertEquals(original, SpeechCommandNormalizer.correctForDisplay(original))

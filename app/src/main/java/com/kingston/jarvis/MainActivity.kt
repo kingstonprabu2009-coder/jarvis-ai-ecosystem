@@ -189,6 +189,10 @@ class MainActivity:ComponentActivity(){
 @Composable private fun JarvisApp(onPickVideo:()->Unit,onPickOverlayVideo:()->Unit,onPickSfx:()->Unit,onPickWorkspaceFolder:()->Unit,workspaceFolderRevision:Int,selectedVideoUris:List<Uri>,selectedOverlayVideoUris:List<Uri>,onOverlayVideoConsumed:()->Unit,selectedSfxUris:List<Uri>,onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit,onTtsCreated:(PiperRasaTamilTts)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
+    remember(context){com.kingston.jarvis.control.TamilCorrectionMemory.initialize(context)}
+    var correctionHeard by remember{mutableStateOf("")}
+    var correctionIntended by remember{mutableStateOf("")}
+    var correctionMemoryStatus by remember{mutableStateOf("Corrections stay on this device only.")}
     val voicePrefs=remember{context.getSharedPreferences("jarvis_voice_prefs_v1",android.content.Context.MODE_PRIVATE)}
     var speechSpeed by remember{mutableStateOf(SpeechSpeed.clamp(voicePrefs.getFloat("speech_speed",SpeechSpeed.DEFAULT)))}
     val initialLivePauseSeconds=remember(voicePrefs){
@@ -394,21 +398,29 @@ class MainActivity:ComponentActivity(){
         audioManager.mode=AudioManager.MODE_IN_COMMUNICATION
         if(Build.VERSION.SDK_INT>=31) {
             val bluetooth=audioManager.availableCommunicationDevices.firstOrNull { it.type==AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type==AudioDeviceInfo.TYPE_BLE_HEADSET }
-            if(bluetooth!=null) audioManager.setCommunicationDevice(bluetooth)
-        } else if(audioManager.isBluetoothScoAvailableOffCall) {
-            @Suppress("DEPRECATION") audioManager.startBluetoothSco()
+            val speaker=audioManager.availableCommunicationDevices.firstOrNull { it.type==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            (bluetooth ?: speaker)?.let { audioManager.setCommunicationDevice(it) }
+        } else {
+            val bluetoothHeadsetConnected=audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type==AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+            if(bluetoothHeadsetConnected && audioManager.isBluetoothScoAvailableOffCall) {
+                @Suppress("DEPRECATION") audioManager.startBluetoothSco()
+            } else {
+                @Suppress("DEPRECATION") audioManager.isSpeakerphoneOn=true
+            }
         }
         logLiveAudioRoute("Live microphone route selected")
     }
     fun releaseLiveAudioRoute() {
         if(Build.VERSION.SDK_INT>=31) audioManager.clearCommunicationDevice() else {
             @Suppress("DEPRECATION") audioManager.stopBluetoothSco()
+            @Suppress("DEPRECATION") audioManager.isSpeakerphoneOn=false
         }
         audioManager.mode=AudioManager.MODE_NORMAL
         logLiveAudioRoute("Live route released")
     }
     var audioInterrupted by remember{mutableStateOf(false)}
     var activeSpeechText by remember{mutableStateOf<String?>(null)}
+    var pendingYouTubeSongQuery by remember{mutableStateOf<String?>(null)}
     var interruptedStage by remember{mutableStateOf<VoiceStage?>(null)}
     var resumeAfterAudioFocus by remember{mutableStateOf<()->Unit>({})}
     val audioFocusRequest=remember(audioManager,main){
@@ -479,6 +491,7 @@ class MainActivity:ComponentActivity(){
         liveTurnDedupeGate.clear()
         liveReplyGeneration.incrementAndGet()
         cloud.cancelVoiceRequests()
+        pendingYouTubeSongQuery=null
         multilingualTts.stopSpeaking()
         ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
         activeLiveSpeechStream.getAndSet(null)?.cancel()
@@ -606,6 +619,38 @@ class MainActivity:ComponentActivity(){
             val base=if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript.dropLast(1) else liveTranscript
             liveTranscript=base+(transcript to "thinking…")
             mode=2
+            val pendingSong = pendingYouTubeSongQuery
+            val confirmation = transcript.trim().lowercase()
+            if(pendingSong!=null && confirmation in setOf("yes","yeah","yep","ஆம்","ஆமாம்","சரி","ok","okay")){
+                pendingYouTubeSongQuery=null
+                val confirmationStarted=SystemClock.elapsedRealtime()
+                liveCommandScope.launch {
+                    val action=DeviceActionExecutor.execute(context,"search video for $pendingSong")
+                    val message=action?.message?:"Could not start the YouTube search."
+                    main.post{
+                        if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
+                            localCommandLatencyMs=SystemClock.elapsedRealtime()-confirmationStarted
+                            voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                            liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
+                            saveLiveHistory(context,liveTranscript)
+                            modelLabel="YOUTUBE SEARCH · confirmation received"
+                            speakLive(sessionId,message,replyEpoch)
+                        }
+                    }
+                }
+                return@submit
+            }
+            if(pendingSong!=null && confirmation in setOf("no","nope","வேண்டாம்","இல்லை","cancel","cancel it")){
+                pendingYouTubeSongQuery=null
+                val message="சரி, YouTube search cancel செய்தேன்."
+                voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
+                saveLiveHistory(context,liveTranscript)
+                modelLabel="YOUTUBE SEARCH · cancelled by user"
+                speakLive(sessionId,message,replyEpoch)
+                return@submit
+            }
+            if(pendingSong!=null) pendingYouTubeSongQuery=null
             val localStarted=SystemClock.elapsedRealtime()
             val chainedPlan=com.kingston.jarvis.control.ChainedVoiceCommandPlanner.plan(transcript)
             val isUndo=com.kingston.jarvis.control.DeviceCommandParser.parse(transcript)?.singleOrNull()?.type==com.kingston.jarvis.control.DeviceCommandType.UNDO
@@ -627,6 +672,9 @@ class MainActivity:ComponentActivity(){
                 }
             }else{
             val deviceAction=DeviceActionExecutor.execute(context,transcript)
+            if(deviceAction?.message?.contains("YouTube-ல்") == true){
+                pendingYouTubeSongQuery=com.kingston.jarvis.control.DeviceCommandParser.youtubeSongQuery(transcript) ?: "song"
+            }
             if(deviceAction?.stopSession==true){
                 stopVoiceSession()
             }else{
@@ -1468,6 +1516,15 @@ class MainActivity:ComponentActivity(){
                         Text("Warm engine: ${if(ttsWarmReady) "READY" else "LOADING"} · $ttsWarmStatus",color=muted,fontSize=9.sp)
                         Text("Language",color=cyan,fontSize=14.sp)
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
+                        Text("Tamil correction memory · ON DEVICE",color=cyan,fontSize=14.sp)
+                        OutlinedTextField(value=correctionHeard,onValueChange={correctionHeard=it},modifier=Modifier.fillMaxWidth(),label={Text("Misheard phrase")},singleLine=true)
+                        OutlinedTextField(value=correctionIntended,onValueChange={correctionIntended=it},modifier=Modifier.fillMaxWidth(),label={Text("Correct phrase")},singleLine=true)
+                        Button(onClick={
+                            val saved=com.kingston.jarvis.control.TamilCorrectionMemory.save(correctionHeard,correctionIntended)
+                            correctionMemoryStatus=if(saved){correctionHeard="";correctionIntended="";"Correction saved locally."}else "Enter two different non-empty phrases."
+                        },modifier=Modifier.fillMaxWidth()){Text("SAVE MY CORRECTION")}
+                        OutlinedButton(onClick={com.kingston.jarvis.control.TamilCorrectionMemory.clear();correctionMemoryStatus="Local correction memory cleared."},modifier=Modifier.fillMaxWidth()){Text("CLEAR LOCAL CORRECTION MEMORY")}
+                        Text(correctionMemoryStatus+" · ${com.kingston.jarvis.control.TamilCorrectionMemory.entries().size} saved pair(s)",color=muted,fontSize=9.sp)
                         Text("Model",color=cyan,fontSize=14.sp)
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
                         Text("Diagnostics",color=cyan,fontSize=14.sp)
