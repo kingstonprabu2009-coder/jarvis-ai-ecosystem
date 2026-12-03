@@ -27,7 +27,7 @@ on:
         type: string
         default: ""
       benchmark_only:
-        description: "Deploy and benchmark LIVE SSE using a previously successful emulator proof artifact; skip emulator/account creation"
+        description: "CPU-only Tamil TTS voice samples; skip APK build, emulator and cloud"
         required: false
         type: boolean
         default: false
@@ -46,6 +46,7 @@ permissions:
   actions: read
 jobs:
   artifact-storage-guard:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.benchmark_only) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,6 +58,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 .github/scripts/manage-actions-artifacts.py guard
   brain-tests:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.benchmark_only) }}
     needs: artifact-storage-guard
     runs-on: ubuntu-latest
     steps:
@@ -69,6 +71,7 @@ jobs:
       - run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- pip install -r backend/requirements.txt
       - run: PYTHONPATH=backend:data_pipeline pytest -q backend/tests data_pipeline/test_pipeline.py data_pipeline/test_edit_plan_validator.py cloud/worker/test_security_policy.py
   cloud-worker-check:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.benchmark_only) }}
     needs: artifact-storage-guard
     runs-on: ubuntu-latest
     defaults:
@@ -84,6 +87,7 @@ jobs:
       - run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- npm install --no-audit --no-fund
       - run: npm run typecheck
   tamil-asr-wer-benchmark:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.benchmark_only) }}
     needs: artifact-storage-guard
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -156,6 +160,56 @@ jobs:
         run: |
           echo "Tamil ASR benchmark step: ${{ steps.benchmark.outcome || 'not_run' }}" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "Benchmark job status (continue-on-error enabled): ${{ job.status }}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  tamil-tts-voice-samples:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CPU-only PyTorch and open TTS benchmark dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu 'torch==2.6.0+cpu'
+          python -m pip install --disable-pip-version-check -r scripts/requirements-tamil-tts-voice-samples.txt
+      - name: Download pinned Piper Tamil reference voice
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/piper-rasa"
+          MODEL_URL=https://huggingface.co/tinisoft/piper-ta_IN-rasa_male-medium/resolve/0b041f8e882b1e6f41f427169be25bcb0e94f352
+          curl -fL --retry 2 --retry-all-errors --retry-delay 30 --max-time 240 "$MODEL_URL/ta_IN-rasa_male-medium.onnx" -o "$RUNNER_TEMP/piper-rasa/ta_IN-rasa_male-medium.onnx"
+          curl -fL --retry 2 --retry-all-errors --retry-delay 30 --max-time 60 "$MODEL_URL/ta_IN-rasa_male-medium.onnx.json" -o "$RUNNER_TEMP/piper-rasa/ta_IN-rasa_male-medium.onnx.json"
+          test -s "$RUNNER_TEMP/piper-rasa/ta_IN-rasa_male-medium.onnx"
+          test -s "$RUNNER_TEMP/piper-rasa/ta_IN-rasa_male-medium.onnx.json"
+      - name: Fetch Kuyil source (inference only)
+        run: git clone --depth 1 https://github.com/zhagaramlabs/kuyil.git "$RUNNER_TEMP/kuyil-source"
+      - name: Generate identical synthetic Tamil and mixed-language WAVs; measure CPU RTF
+        run: |
+          python scripts/generate_tamil_tts_voice_samples.py \
+            --voice-model "$RUNNER_TEMP/piper-rasa/ta_IN-rasa_male-medium.onnx" \
+            --kuyil-source "$RUNNER_TEMP/kuyil-source" \
+            --out voice-samples-output
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.upload_artifacts }}
+        with:
+          name: JARVIS-tamil-tts-voice-samples
+          path: voice-samples-output/
+          if-no-files-found: warn
+          retention-days: 7
+          compression-level: 6
+      - name: Report sample artifact status
+        if: always()
+        run: |
+          if [ -d voice-samples-output ]; then
+            find voice-samples-output -maxdepth 1 -type f -printf '%f %s bytes\n' | sort | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Voice sample output directory was not created.' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
   deploy-cloud-brain:
     needs: [brain-tests, cloud-worker-check]
@@ -239,6 +293,7 @@ jobs:
           echo "Pre-benchmark Worker version restored; health passed."
 
   android-build:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.benchmark_only) }}
     needs: artifact-storage-guard
     runs-on: ubuntu-latest
     steps:
@@ -850,7 +905,7 @@ jobs:
 
   artifact-retention-cleanup:
     needs: [artifact-storage-guard, brain-tests, cloud-worker-check, deploy-cloud-brain, voice-latency-bench, rollback-cloud-on-live-benchmark-failure, android-build, android-emulator-tests, rollback-cloud-on-emulator-chat-failure, manual-worker-rollback, tamil-rag-ingest, tanglish-rag-cleanup, final-release-proof]
-    if: always()
+    if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.benchmark_only) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
