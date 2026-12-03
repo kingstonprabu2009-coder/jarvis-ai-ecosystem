@@ -27,6 +27,7 @@ class PiperRasaTamilTts(context: Context) {
     @Volatile private var acknowledgementAudio: com.k2fsa.sherpa.onnx.GeneratedAudio? = null
     @Volatile private var audioTrack: AudioTrack? = null
     @Volatile private var speechSpeed: Float = SpeechSpeed.DEFAULT
+    @Volatile private var speechGain: Float = PcmGainLimiter.DEFAULT_GAIN
     @Volatile var lastFirstAudioLatencyMs: Long? = null
         private set
 
@@ -35,6 +36,8 @@ class PiperRasaTamilTts(context: Context) {
     fun isReady(): Boolean = engine != null
 
     fun setSpeechSpeed(value: Float) { speechSpeed = SpeechSpeed.clamp(value) }
+    fun setSpeechGain(value: Float) { speechGain = value.coerceIn(0.5f, 2.5f) }
+    private fun toPcmShort(sample: Float): Short = (PcmGainLimiter.apply(sample, speechGain) * 32767f).toInt().coerceIn(-32767, 32767).toShort()
 
     /** Load the local voice engine in the background before the first live reply is needed. */
     fun prepare(callback: (Boolean, Long, String) -> Unit = { _, _, _ -> }) {
@@ -97,7 +100,7 @@ class PiperRasaTamilTts(context: Context) {
         try {
             track.play()
             val count = minOf(2048, samples.size)
-            val pcm = ShortArray(count) { (samples[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
+            val pcm = ShortArray(count) { toPcmShort(samples[it]) }
             val written = track.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
             check(written > 0) { "AudioTrack did not accept the first speech samples ($written)" }
             return (System.nanoTime() - started) / 1_000_000L
@@ -150,7 +153,7 @@ class PiperRasaTamilTts(context: Context) {
                     val pcm = ShortArray(count) { i ->
                         val sample = samples[offset + i]
                         energy += sample * sample
-                        (sample.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                        toPcmShort(sample)
                     }
                     val level = (sqrt(energy / count) * 3.2f).coerceIn(0f, 1f)
                     main.post { if (!cancelled.get()) onAmplitude(level) }

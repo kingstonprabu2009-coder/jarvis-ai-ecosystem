@@ -122,3 +122,10 @@ object VoiceActivityGate {
         }
     }
 }
+
+
+object LiveThinkingRecoveryPolicy {
+    const val DEADLINE_MS = 20_000L
+    fun shouldRecover(elapsedMs: Long, stage: VoiceStage, responseInFlight: Boolean): Boolean =
+        elapsedMs >= DEADLINE_MS && stage == VoiceStage.THINKING && responseInFlight
+}

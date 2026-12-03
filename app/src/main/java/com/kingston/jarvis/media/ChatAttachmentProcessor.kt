@@ -102,7 +102,7 @@ object ChatAttachmentProcessor {
     }
 
     private fun encodeBitmap(source:Bitmap):String{
-        val scale=minOf(1f,768f/maxOf(source.width,source.height).toFloat())
+        val scale=minOf(1f,1024f/maxOf(source.width,source.height).toFloat())
         val bitmap=if(scale<1f)Bitmap.createScaledBitmap(source,(source.width*scale).toInt().coerceAtLeast(1),(source.height*scale).toInt().coerceAtLeast(1),true) else source
         try{
             var bytes=ByteArray(0)

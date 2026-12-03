@@ -103,4 +103,30 @@ class SpeechCommandNormalizerTest {
         assertEquals("YouTube open", SpeechCommandNormalizer.normalizeCommand(original))
         assertEquals(DeviceCommandType.OPEN_APP, DeviceCommandParser.parse(original)?.single()?.type)
     }
+
+    @Test fun phoneAndConversationalFillersAreStrippedBeforeAppCommandParsing() {
+        val examples = listOf(
+            "என் போன்ல YouTube open பண்ணு",
+            "போன்ல இப்போ YouTube open பண்ணு",
+            "phone-la konjam YouTube open பண்ணு",
+            "மொபைல்ல pls YouTube open பண்ணு",
+            "என் மொபைல்ல YouTube open பண்ணு"
+        )
+        examples.forEach { phrase ->
+            assertEquals("YouTube open", SpeechCommandNormalizer.normalizeCommand(phrase))
+            assertEquals(DeviceCommandType.OPEN_APP, DeviceCommandParser.parse(phrase)?.single()?.type)
+        }
+    }
+
+    @Test fun requestedTamilAppAndIntentPhrasesResolveToSafeLocalIntents() {
+        assertEquals(DeviceCommandType.CLARIFY, DeviceCommandParser.parse("YouTube search பண்ணேன்")?.single()?.type)
+        assertEquals("YouTube-ல் என்ன தேடணும்?", DeviceCommandParser.parse("YouTube search பண்ணேன்")?.single()?.value)
+        assertEquals("CapCut open pannattuma?", DeviceCommandParser.parse("எடிட்டிங் பண்ணேன்")?.single()?.value)
+        assertEquals(DeviceCommandType.OPEN_APP, DeviceCommandParser.parse("கேப்கட் ஓபன் பண்ணு")?.single()?.type)
+        assertEquals(DeviceCommandType.CLARIFY, DeviceCommandParser.parse("பாட்டு போடு")?.single()?.type)
+        assertEquals(DeviceCommandType.READ_DASHBOARD, DeviceCommandParser.parse("இன்ஸ்டா டேஷ்போர்டு காட்டு")?.single()?.type)
+        assertEquals("Gallery", DeviceCommandParser.parse("open Gallery")?.single()?.value)
+        assertEquals("Phone", DeviceCommandParser.parse("open Phone")?.single()?.value)
+        assertEquals("Messages", DeviceCommandParser.parse("open Messages")?.single()?.value)
+    }
 }

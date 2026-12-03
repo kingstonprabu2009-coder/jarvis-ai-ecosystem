@@ -71,6 +71,7 @@ object DeviceCommandParser {
         "whatsapp" to "WhatsApp", "whats app" to "WhatsApp", "telegram" to "Telegram",
         "facebook" to "Facebook", "gmail" to "Gmail", "capcut" to "CapCut",
         "maps" to "Maps", "google maps" to "Google Maps", "camera" to "Camera",
+        "gallery" to "Gallery", "phone" to "Phone", "messages" to "Messages", "message" to "Messages",
         "settings" to "Settings", "calculator" to "Calculator"
     )
 
@@ -113,7 +114,11 @@ object DeviceCommandParser {
         if (s in setOf("move up", "swipe up")) return DeviceCommand(DeviceCommandType.MOVE_UP)
         if (s in setOf("move down", "swipe down")) return DeviceCommand(DeviceCommandType.MOVE_DOWN)
         if (s in setOf("read screen", "what is on screen", "screen la enna irukku")) return DeviceCommand(DeviceCommandType.READ_SCREEN)
-        if (s in setOf("read dashboard", "dashboard read", "read insights", "read instagram insights", "read analytics", "analytics read")) return DeviceCommand(DeviceCommandType.READ_DASHBOARD)
+        if (s in setOf("read dashboard", "dashboard read", "read insights", "read instagram insights", "read analytics", "analytics read", "instagram dashboard", "show instagram dashboard", "instagram dashboard show", "instagram insights", "show dashboard")) return DeviceCommand(DeviceCommandType.READ_DASHBOARD)
+        if (s in setOf("editing", "edit", "edit video", "video editing")) return DeviceCommand(DeviceCommandType.CLARIFY, "CapCut open pannattuma?")
+        if (s in setOf("play song", "song play", "பாட்டு போடு", "பாடல் போடு")) return DeviceCommand(DeviceCommandType.CLARIFY, "எந்த பாட்டை தேடணும்?")
+        if (s in setOf("search youtube", "youtube search", "search on youtube")) return DeviceCommand(DeviceCommandType.CLARIFY, "YouTube-ல் என்ன தேடணும்?")
+        Regex("(?i)^(?:youtube )?search(?: on youtube)?\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
         if (s in setOf("volume up", "increase volume", "sound up", "saththam athigama")) return DeviceCommand(DeviceCommandType.VOLUME_UP)
         if (s in setOf("volume down", "decrease volume", "sound down", "saththam kammi")) return DeviceCommand(DeviceCommandType.VOLUME_DOWN)
         if (s in setOf("mute", "mute volume", "silent")) return DeviceCommand(DeviceCommandType.MUTE)

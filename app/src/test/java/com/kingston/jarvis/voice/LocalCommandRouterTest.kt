@@ -41,4 +41,10 @@ class LocalCommandRouterTest {
         assertNull(LocalCommandRouter.answer("Jarvis, hello there"))
     }
 
+
+    @Test fun commonTamilHearingChecksAreAnsweredLocallyWithoutCloud() {
+        listOf("கேக்குதா?", "ஏக்குதா?", "செய்யுதா?", "கேட்குதா?", "kekkudhaa", "kekkudha", "Can you hear me?").forEach { phrase ->
+            assertEquals("ஆமா, கேக்குது.", LocalCommandRouter.answer(phrase, fixed))
+        }
+    }
 }

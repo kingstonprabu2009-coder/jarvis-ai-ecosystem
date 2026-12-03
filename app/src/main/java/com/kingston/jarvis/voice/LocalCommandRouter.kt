@@ -36,6 +36,13 @@ object LocalCommandRouter {
         }
 
         val lower = commandText.lowercase(Locale.ROOT).trim().trimEnd('?', '.', '!')
+        // Hearing checks are answered entirely on-device; tolerate common Tamil ASR variants.
+        val hearingKey = lower.replace(Regex("[\\s,;:]+"), "")
+        if (hearingKey in setOf(
+                "கேக்குதா", "ஏக்குதா", "செய்யுதா", "கேட்குதா", "கேட்குதா", "கேக்குதா",
+                "kekkudha", "kekkudhaa", "kekkutha", "kekkuthaa", "kekudha", "kekudhaa",
+                "ketkudha", "ketkudhaa", "can you hear me", "canyouhearme"
+            )) return "ஆமா, கேக்குது."
         val asksTime = lower in setOf("time", "what time", "what time is it", "time now", "current time", "neram", "neram enna", "mani", "mani enna") || lower.contains("நேரம்") || lower.contains("மணி")
         if (asksTime) return "இப்போது நேரம் ${now.format(DateTimeFormatter.ofPattern("HH:mm"))}."
 

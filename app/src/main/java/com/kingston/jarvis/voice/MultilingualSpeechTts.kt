@@ -7,6 +7,7 @@ import java.util.ArrayDeque
 class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
     @Volatile private var activeStreamingSession: StreamingSession? = null
     fun setSpeechSpeed(value: Float) = voice.setSpeechSpeed(value)
+    fun setSpeechGain(value: Float) = voice.setSpeechGain(value)
     fun prepare(callback: (Boolean, String) -> Unit) { voice.prepare { ready, _, error -> callback(ready, error) } }
 
     /** Speaks a pre-generated short acknowledgement before a streamed cloud answer is queued. */
@@ -16,10 +17,10 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
 
     fun speak(text: String, onAmplitude: (Float) -> Unit = {}, onFirstAudio: (Long) -> Unit = {}, callback: (String) -> Unit) {
         activeStreamingSession?.cancel(); activeStreamingSession = null
-        val speechText = TamilSpeechText.forSpeech(text)
+        val speechText = SpeechLanguageSegmenter.segment(text).joinToString(" ") { segment -> TamilSpeechText.forSpeech(segment.text) }
         if (speechText.isBlank()) { callback("No readable speech text."); return }
         voice.speakTamil(speechText, onAmplitude, onFirstAudio) { status ->
-            callback(if (status.startsWith("Speaking")) "Speaking with Piper Rasa Male · one offline voice for Tamil, Tanglish and English." else status)
+            callback(SpeechStatusPolicy.userFacing(status))
         }
     }
 
@@ -73,7 +74,7 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
             val sentence = next ?: return
             currentSentence = sentence
             onSpeechText(sentence)
-            val speechText = TamilSpeechText.forSpeech(sentence)
+            val speechText = SpeechLanguageSegmenter.segment(sentence).joinToString(" ") { segment -> TamilSpeechText.forSpeech(segment.text) }
             if (speechText.isBlank()) { synchronized(lock) { speaking = false }; pump(); return }
             synchronized(lock) { readableSentenceCount++ }
             voice.speakTamil(speechText, onAmplitude, { latency ->
@@ -81,8 +82,9 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
                 if (report) onFirstAudio(latency)
             }) { status ->
                 val failed = status.startsWith("Piper Rasa TTS failed", ignoreCase = true)
+                if (failed) android.util.Log.e("JarvisTTS", "Offline speech engine failed: $status")
                 synchronized(lock) { speaking = false; if (failed) cancelled = true }
-                if (failed) { if (activeStreamingSession === this) activeStreamingSession = null; onError(status) } else pump()
+                if (failed) { if (activeStreamingSession === this) activeStreamingSession = null; onError("Speech output unavailable.") } else pump()
             }
         }
     }

@@ -195,6 +195,7 @@ class MainActivity:ComponentActivity(){
     var correctionMemoryStatus by remember{mutableStateOf("Corrections stay on this device only.")}
     val voicePrefs=remember{context.getSharedPreferences("jarvis_voice_prefs_v1",android.content.Context.MODE_PRIVATE)}
     var speechSpeed by remember{mutableStateOf(SpeechSpeed.clamp(voicePrefs.getFloat("speech_speed",SpeechSpeed.DEFAULT)))}
+    var speechGain by remember{mutableFloatStateOf(voicePrefs.getFloat("speech_gain",com.kingston.jarvis.voice.PcmGainLimiter.DEFAULT_GAIN).coerceIn(0.5f,2.5f))}
     val initialLivePauseSeconds=remember(voicePrefs){
         val alreadyMigrated=voicePrefs.getBoolean("live_pause_default_migrated_1_5",false)
         val stored=if(voicePrefs.contains("live_pause_seconds"))voicePrefs.getFloat("live_pause_seconds",1.5f) else null
@@ -555,8 +556,9 @@ class MainActivity:ComponentActivity(){
         voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
         logVoiceEvent("state", "SPEAKING")
         logVoiceEvent("tts_start", "single voice reply")
-        ttsStepStatus="TTS: Piper Rasa single voice · offline"
+        ttsStepStatus="TTS: Preparing speech"
         multilingualTts.setSpeechSpeed(speechSpeed)
+        multilingualTts.setSpeechGain(speechGain)
         multilingualTts.speak(speechText,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{
             ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,SystemClock.elapsedRealtime(),speechText))
             logLiveAudioRoute("single TTS active")
@@ -574,12 +576,12 @@ class MainActivity:ComponentActivity(){
                 liveUtteranceJoiner.finishReply()
                 logVoiceEvent("tts_end", status)
                 ttsStepStatus=status
-                audioOutputStatus=if(status.startsWith("Speaking"))"AUDIO OUTPUT: Piper Rasa · one offline voice" else "AUDIO OUTPUT: $status"
-                if(!status.startsWith("Speaking")) {
-                    showLiveReplyFailure(liveTranscript.lastOrNull()?.first.orEmpty(),status)
-                }
-                mode=if(status.startsWith("Speaking"))0 else 5
-                retryListening(sessionId,if(status.startsWith("Speaking"))350L else 1200L)
+                val speechComplete=status==com.kingston.jarvis.voice.SpeechStatusPolicy.COMPLETE
+                val speechCancelled=status==com.kingston.jarvis.voice.SpeechStatusPolicy.CANCELLED
+                audioOutputStatus=if(speechComplete)"AUDIO OUTPUT: Complete" else if(speechCancelled)"AUDIO OUTPUT: Cancelled" else "AUDIO OUTPUT: Unavailable"
+                if(!speechComplete && !speechCancelled) showLiveReplyFailure(liveTranscript.lastOrNull()?.first.orEmpty(),status)
+                mode=if(speechComplete||speechCancelled)0 else 5
+                retryListening(sessionId,if(speechComplete||speechCancelled)350L else 1200L)
             }
         }}
     }
@@ -691,7 +693,7 @@ class MainActivity:ComponentActivity(){
                 }else{
                     brainStepStatus="CLOUD BRAIN: JARVIS thinking…"
                     ttsStepStatus="TTS: Waiting for the first complete streamed sentence"
-                    audioOutputStatus="AUDIO OUTPUT: Streaming reply to the selected Piper voice"
+                    audioOutputStatus="AUDIO OUTPUT: Streaming reply audio"
                     val cloudStarted=SystemClock.elapsedRealtime()
                     turnTiming.markSend(cloudStarted)
                     val endSpeechToSendMs=turnTiming.snapshot().endSpeechToSendMs
@@ -700,24 +702,10 @@ class MainActivity:ComponentActivity(){
                     logVoiceEvent("send", "chars=${transcript.length}")
                     var firstModelTokenMs=-1L
                     val streamedReply=StringBuilder()
-                    // Queue the cached acknowledgement before any model sentence. The single
-                    // Piper executor preserves this order while cloud SSE tokens continue arriving.
-                    multilingualTts.speakAcknowledgement(
-                        onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},
-                        onFirstAudio={latency->main.post{
-                            ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,SystemClock.elapsedRealtime(),"ஓகே"))
-                            logLiveAudioRoute("acknowledgement TTS active")
-                            if(liveSessionActive && liveSessionId==sessionId){
-                                if(replyEpoch==liveReplyGeneration.get()) {
-                                    liveStageTimings=(liveStageTimings+" · cached OK first audio ${latency}ms").take(700)
-                                    ttsStepStatus="TTS: OK acknowledged · streaming answer"
-                                }
-                            }
-                        }},
-                        callback={status->main.post{ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot());logLiveAudioRoute("acknowledgement TTS ended")}}
-                    )
+                    // No spoken filler acknowledgement: the first model sentence is the reply.
                     logVoiceEvent("tts_start", "stream queued")
                     val speechStreamRef=java.util.concurrent.atomic.AtomicReference<com.kingston.jarvis.voice.MultilingualSpeechTts.StreamingSession?>(null)
+                    val thinkingWatchdogRef=java.util.concurrent.atomic.AtomicReference<Runnable?>(null)
                     val speechStream=multilingualTts.beginStreaming(
                         onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},
                         onSpeechText={spoken->
@@ -727,6 +715,7 @@ class MainActivity:ComponentActivity(){
                         },
                         onFirstAudio={latency->
                             val firstAudioAtMs=SystemClock.elapsedRealtime()
+                            thinkingWatchdogRef.get()?.let { main.removeCallbacks(it) }
                             turnTiming.markFirstAudio(firstAudioAtMs)
                             val measuredTurn=turnTiming.snapshot()
                             logVoiceEvent("turn_timing", "send_to_first_delta_ms=${measuredTurn.sendToFirstDeltaMs ?: "n/a"} · first_delta_to_first_audio_ms=${measuredTurn.firstDeltaToFirstAudioMs ?: "n/a"} · end_speech_to_first_audio_ms=${measuredTurn.endSpeechToFirstAudioMs ?: "n/a"}")
@@ -747,13 +736,14 @@ class MainActivity:ComponentActivity(){
                                         measuredTurn.endSpeechToFirstAudioMs?.let{"end speech→first audio ${it}ms"}
                                     ).joinToString(" · ")
                                     liveStageTimings=(liveStageTimings+" · first streamed sentence audio ${latency}ms"+(if(total>=0L)" · total-to-audio ${total}ms" else "")+(if(turnSummary.isNotBlank())" · $turnSummary" else "")).take(700)
-                                    ttsStepStatus="TTS: Speaking first streamed sentence · Piper Rasa"
+                                    ttsStepStatus="TTS: Speaking first sentence"
                                     mode=3
                                 }
                             }
                         },
                         onComplete={main.post{
 
+                            thinkingWatchdogRef.get()?.let { main.removeCallbacks(it) }
                             logVoiceEvent("tts_end", "stream complete")
                             ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
                             speechStreamRef.get()?.let{activeLiveSpeechStream.compareAndSet(it,null)}
@@ -762,7 +752,7 @@ class MainActivity:ComponentActivity(){
                                 activeSpeechText=null
                                 responseInFlight=false
                                 liveUtteranceJoiner.finishReply()
-                                ttsStepStatus="TTS: Streamed reply spoken completely · Piper Rasa"
+                                ttsStepStatus="TTS: Reply complete"
                                 audioOutputStatus="AUDIO OUTPUT: Complete"
                                 mode=0
                                 logVoiceEvent("state", "LISTENING")
@@ -771,6 +761,7 @@ class MainActivity:ComponentActivity(){
                             }
                         }},
                         onError={failure->main.post{
+                            thinkingWatchdogRef.get()?.let { main.removeCallbacks(it) }
                             logVoiceEvent("tts_end", "failed: $failure")
                             ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
                             speechStreamRef.get()?.let{activeLiveSpeechStream.compareAndSet(it,null)}
@@ -791,6 +782,29 @@ class MainActivity:ComponentActivity(){
                     val firstDeltaTimeoutMs=com.kingston.jarvis.voice.VoiceActivityGate.firstDeltaDeadlineMs(cloudStarted,previousCloudRequestMs)
                     logVoiceEvent("reply_deadline", "first_delta_ms=$firstDeltaTimeoutMs · one automatic retry")
                     val firstDeltaReceived=java.util.concurrent.atomic.AtomicBoolean(false)
+                    val thinkingWatchdog=Runnable {
+                        if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get() &&
+                            com.kingston.jarvis.voice.LiveThinkingRecoveryPolicy.shouldRecover(
+                                SystemClock.elapsedRealtime()-cloudStarted, voiceSessionGate.currentStage(), responseInFlight
+                            )) {
+                            logVoiceEvent("reply_watchdog", "20s THINKING deadline reached; cancel request and recover to speech/listening")
+                            cloud.cancelVoiceRequests()
+                            speechStream.cancel()
+                            activeLiveSpeechStream.compareAndSet(speechStream,null)
+                            activeSpeechText=null
+                            responseInFlight=false
+                            liveUtteranceJoiner.finishReply()
+                            val recoveryEpoch=liveReplyGeneration.incrementAndGet()
+                            val prompt="பதில் வரல, திரும்பச் சொல்லுங்க."
+                            val items=liveTranscript.toMutableList()
+                            val index=items.indexOfLast{it.first==transcript}
+                            if(index>=0) items[index]=transcript to prompt else items.add(transcript to prompt)
+                            liveTranscript=items.takeLast(100)
+                            speakLive(sessionId,prompt,recoveryEpoch)
+                        }
+                    }
+                    thinkingWatchdogRef.set(thinkingWatchdog)
+                    main.postDelayed(thinkingWatchdog,com.kingston.jarvis.voice.LiveThinkingRecoveryPolicy.DEADLINE_MS)
                     cloud.askVoiceStream(
                         prompt=transcript,
                         audioSeconds=audioSeconds,
@@ -810,7 +824,7 @@ class MainActivity:ComponentActivity(){
                         }
                         speechStream.append(delta)
                         main.post{
-                            if(liveSessionActive && liveSessionId==sessionId){
+                            if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
                                 streamedReply.append(delta)
                                 if(replyEpoch==liveReplyGeneration.get()) activeSpeechText=streamedReply.toString()
                                 val items=liveTranscript.toMutableList()
@@ -828,11 +842,12 @@ class MainActivity:ComponentActivity(){
                     callback={brainOk,answer,model,_,workerModelMs->
                         val roundTrip=SystemClock.elapsedRealtime()-cloudStarted
                         main.post{
-                            if(liveSessionActive && liveSessionId==sessionId){
+                            if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
                                 cloudRoundTripMs=roundTrip
                                 cloudWorkerMs=workerModelMs.takeIf{it>=0L}
                                 liveStageTimings=(liveStageTimings+" · cloud stream complete ${roundTrip}ms"+(if(workerModelMs>=0L)" · Worker model ${workerModelMs}ms" else " · Worker model unreported")).take(700)
                                 if(!brainOk){
+                                    main.removeCallbacks(thinkingWatchdog)
                                     logVoiceEvent("error", answer)
                                     speechStream.cancel()
                                     activeLiveSpeechStream.compareAndSet(speechStream,null)
@@ -869,7 +884,7 @@ class MainActivity:ComponentActivity(){
                                         else { responseInFlight=false; liveUtteranceJoiner.finishReply(); retryListening(sessionId,350L) }
                                     }
                                 }
-                            }else speechStream.cancel()
+                            }else if(!liveSessionActive || liveSessionId!=sessionId) speechStream.cancel()
                         }
                     })
                 }
@@ -1278,8 +1293,14 @@ class MainActivity:ComponentActivity(){
                                                     chatBusy=false
                                                     chatSources=if(ok)sources else emptyList()
                                                     if(!ok && (answer.contains("Session expired",true)||answer.contains("Login required",true)))cloudStatus="SESSION INVALID"
+                                                    val userFacingCloudError=when {
+                                                        answer.contains("HTTP 503",true) || answer.contains("temporarily unavailable",true) -> "Cloud AI is temporarily unavailable (HTTP 503). No answer was generated; please retry."
+                                                        answer.contains("HTTP 413",true) -> "The selected image set exceeds the cloud request size limit. Choose fewer or smaller images."
+                                                        answer.contains("HTTP 400",true) && answer.contains("image",true) -> "The cloud could not accept this image format or size. Choose a JPEG/PNG/WebP image and retry."
+                                                        else -> answer
+                                                    }
                                                     val updated=chatMessages.toMutableList()
-                                                    if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to if(ok)answer else "Cloud error: $answer"
+                                                    if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to if(ok)answer else "Cloud error: $userFacingCloudError"
                                                     chatMessages=updated
                                                     if(!privateMode)saveChatHistory(context,chatMessages)
                                                     if(ok){
@@ -1288,7 +1309,7 @@ class MainActivity:ComponentActivity(){
                                                         taskPlan=if(steps!=null)buildList{for(i in 0 until steps.length()){val step=steps.optJSONObject(i)?:continue;add(step.optString("description").ifBlank{"Step ${i+1}"})}}else listOf("Understand request","Send to shared Cloud Brain","Check the real response")
                                                         reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";taskStatus="Completed · real cloud response received";mode=3
                                                         cloud.loadMemory{saved,items->if(saved)main.post{memoryItems=items}}
-                                                    }else{chatDraft=prompt;chatAttachmentStatus="Cloud request failed. Your message and selected files remain here; tap SEND to retry.";reply=answer;taskStatus="Failed · $answer";modelLabel="CLOUD ERROR";cloudStatus="CLOUD ERROR";mode=5}
+                                                    }else{chatDraft=prompt;chatAttachmentStatus=if(userFacingCloudError.contains("temporarily unavailable",true))"Cloud is temporarily unavailable. Your message and selected files remain here; the app already retried once. Tap SEND to retry again." else "Cloud request failed. Your message and selected files remain here; tap SEND to retry.";reply=userFacingCloudError;taskStatus="Failed · $userFacingCloudError";modelLabel="CLOUD ERROR";cloudStatus="CLOUD ERROR";mode=5}
                                                 }}
                                             }catch(e:Exception){main.post{
                                                 chatBusy=false;chatDraft=prompt;chatAttachmentStatus="Attachment/request error: ${e.message?:"unsupported file"} · correct the message or tap SEND to retry"
@@ -1384,11 +1405,20 @@ class MainActivity:ComponentActivity(){
                             modifier=Modifier.fillMaxWidth().testTag("speech-speed-slider")
                         )
                         Text("Applies to the selected voice for every language · saved on this device",color=muted,fontSize=9.sp)
+                        Text("Jarvis voice volume · ${"%.1f".format(20.0 * kotlin.math.log10(speechGain.toDouble()))} dB",color=cyan,fontSize=12.sp)
+                        Slider(
+                            value=speechGain,
+                            onValueChange={gain->speechGain=gain.coerceIn(0.5f,2.5f);voicePrefs.edit().putFloat("speech_gain",speechGain).apply();multilingualTts.setSpeechGain(speechGain)},
+                            valueRange=0.5f..2.5f,
+                            modifier=Modifier.fillMaxWidth().testTag("speech-gain-slider")
+                        )
+                        Text("App voice gain only · soft limiter prevents digital clipping · Android system volume is unchanged",color=muted,fontSize=9.sp)
                         Text("Warm engine: ${if(ttsWarmReady) "READY" else "LOADING"} · $ttsWarmStatus",color=muted,fontSize=10.sp)
                         OutlinedButton(onClick={
                             ttsEngineStatus="Generating selected-voice Tamil + English sample…"
                             multilingualTts.setSpeechSpeed(speechSpeed)
-                            multilingualTts.speak("வணக்கம். Hello. Naan JARVIS. Your app is ready.",onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}}){status->main.post{ttsEngineStatus=status}}
+                            multilingualTts.setSpeechGain(speechGain)
+                            multilingualTts.speak("வணக்கம். Hello. Naan JARVIS. Your app is ready.",onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}} ){status->main.post{ttsEngineStatus=com.kingston.jarvis.voice.SpeechStatusPolicy.userFacing(status)}}
                         },modifier=Modifier.fillMaxWidth()){Text("TEST SELECTED VOICE · TAMIL + ENGLISH")}
                         Text("Voice model: tinisoft · Piper Tamil Rasa Male medium · CC-BY-4.0. One voice handles every language.",color=muted,fontSize=10.sp)
                         Text("English words use a reviewed Tamil-script pronunciation lexicon. Unreviewed names may need a lexicon update; human listening verification is still pending.",color=muted,fontSize=9.sp)
@@ -1500,6 +1530,14 @@ class MainActivity:ComponentActivity(){
                         Text("Default voice: Piper Rasa Male · sherpa-onnx offline TTS",color=muted,fontSize=9.sp)
                         Text("Voice model credit: tinisoft · CC-BY-4.0 · AI4Bharat Rasa",color=muted,fontSize=9.sp)
                         Text("Voice status: $ttsEngineStatus",color=muted,fontSize=9.sp)
+                        Text("Jarvis voice volume · ${"%.1f".format(20.0 * kotlin.math.log10(speechGain.toDouble()))} dB",color=cyan,fontSize=12.sp)
+                        Slider(
+                            value=speechGain,
+                            onValueChange={gain->speechGain=gain.coerceIn(0.5f,2.5f);voicePrefs.edit().putFloat("speech_gain",speechGain).apply();multilingualTts.setSpeechGain(speechGain)},
+                            valueRange=0.5f..2.5f,
+                            modifier=Modifier.fillMaxWidth().testTag("settings-speech-gain-slider")
+                        )
+                        Text("App-only gain with soft limiter · Android system volume is unchanged",color=muted,fontSize=9.sp)
                         Text("Live end-of-speech pause · ${"%.1f".format(livePauseSeconds)} s",color=cyan,fontSize=12.sp)
                         Slider(
                             value=livePauseSeconds,

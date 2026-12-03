@@ -7,11 +7,23 @@ import kotlin.math.abs
 object TamilPhoneticCorrection {
     data class Candidate(val text: String, val distance: Int)
 
-    private val commandHints = listOf("open", "launch", "search", "play", "scroll", "back", "பண்ணு", "பண்ணேன்", "ஓபன்", "திற", "தேடு", "ப்ளே")
+    private val commandHints = listOf(
+        "open", "launch", "search", "play", "scroll", "back", "close", "next", "pause", "resume", "mute", "volume",
+        "call", "message", "camera", "photo", "dashboard", "edit", "பண்ணு", "பண்ணேன்", "பண்றேன்", "பண்ணுங்க", "பண்ணுடா",
+        "பண்ணிடு", "செய்", "செஞ்சிடு", "போடு", "போடுங்க", "தேடு", "திற", "மூடு", "நிறுத்து", "ஆரம்பி", "அனுப்பு",
+        "எடு", "காட்டு", "சொல்லு", "படி", "அழி", "மாத்து", "ஏத்து", "குறை", "ஓபன்", "ப்ளே", "சர்ச்", "டாஷ்போர்டு",
+        "pannu", "pannen", "panren", "pannunga", "pannuda", "pannidu", "panni", "sei", "seiyu", "senjidu",
+        "podu", "podunga", "thedu", "thira", "moodu", "niruthu", "aarambi", "anuppu", "edu", "kaatu",
+        "sollu", "padi", "azhi", "maathu", "ethu", "kurai", "start", "send", "take", "show", "tell", "read", "delete", "change", "increase", "decrease"
+    )
     private val commandVocabulary = listOf(
-        "கீழப்போ", "பண்ணு", "பண்ணுங்க", "பண்ணி", "ஓபன்", "திற", "தேடு", "ப்ளே", "பாடு", "பாடல்", "சாங்", "சாங்க", "யூடியூப்",
-        "scroll down", "scroll up", "go back", "open", "search", "play", "song", "YouTube", "Instagram", "Spotify", "Chrome",
-        "WhatsApp", "Telegram", "Facebook", "Gmail", "CapCut"
+        "கீழப்போ", "கேக்குதா", "கேட்குதா", "ஏக்குதா", "பண்ணு", "பண்ணேன்", "பண்றேன்", "பண்ணுங்க", "பண்ணுடா", "பண்ணிடு", "செய்", "செஞ்சிடு", "போடு", "போடுங்க",
+        "தேடு", "திற", "மூடு", "நிறுத்து", "ஆரம்பி", "அனுப்பு", "எடு", "காட்டு", "சொல்லு", "படி", "அழி", "மாத்து", "ஏத்து", "குறை",
+        "எடிட்டிங்", "சர்ச்", "ப்ளே", "சாங்", "சாங்க", "பாட்டு", "வீடியோ", "ஓபன்", "க்ளோஸ்", "நெக்ஸ்ட்", "பேக்", "மேல", "கீழ",
+        "பாஸ்", "ரிச்யூம்", "மியூட்", "வால்யூம் அப்", "வால்யூம் டவுன்", "கால்", "மெசேஜ்", "போட்டோ", "கேமரா", "ஸ்டாப்", "டாஷ்போர்டு",
+        "scroll down", "scroll up", "go back", "volume up", "volume down", "pause", "resume", "mute", "unmute", "next", "back", "close", "stop",
+        "open", "search", "play", "song", "video", "edit", "dashboard", "call", "message", "photo", "camera", "YouTube", "WhatsApp",
+        "Instagram", "CapCut", "Chrome", "Maps", "Camera", "Gallery", "Settings", "Phone", "Messages", "Spotify", "Telegram", "Facebook", "Gmail"
     )
 
     fun isCommandMode(input: String): Boolean {
@@ -107,6 +119,7 @@ object TamilPhoneticCorrection {
                     'ண', 'ன' -> 'ந'
                     'ற' -> 'ர'
                     'வ' -> 'ப'
+                    'ங' -> 'க'
                     'ஆ' -> 'அ'
                     'ஈ' -> 'இ'
                     'ஊ' -> 'உ'
