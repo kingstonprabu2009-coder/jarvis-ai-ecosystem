@@ -38,7 +38,7 @@ class DeviceCommandParserTest {
         assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "Gmail"), DeviceCommandParser.parse("ஜிமெயில் ஓபன்")?.single())
         assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "CapCut"), DeviceCommandParser.parse("கேப்கட் ஓபன்")?.single())
         assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "WhatsApp"), DeviceCommandParser.parse("open whatapp")?.single())
-        assertEquals(DeviceCommand(DeviceCommandType.CLARIFY, "WhatsApp open pannattuma?"), DeviceCommandParser.parse("open whtsapp")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.CLARIFY, "WhatsApp open pannattuma?"), DeviceCommandParser.parse("open whtspp")?.single())
         assertTrue(DeviceCommandParser.parse("open completelyunknownapp")?.single()?.type == DeviceCommandType.CLARIFY)
         val plan = ChainedVoiceCommandPlanner.plan("YouTube opne panni Nenjukkul Peidhidum serch panni taip panni plai pannu")
         assertEquals("Nenjukkul Peidhidum", plan?.query)

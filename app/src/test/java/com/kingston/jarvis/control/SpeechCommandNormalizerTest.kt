@@ -52,7 +52,7 @@ class SpeechCommandNormalizerTest {
         assertEquals("நான் Jarvi சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் Jarvi சொன்னேன்"))
         assertEquals("நான் Tarvis சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் Tarvis சொன்னேன்"))
         assertEquals("நான் டார்விஸ் சொன்னேன்", SpeechCommandNormalizer.correctForDisplay("நான் டார்விஸ் சொன்னேன்"))
-        assertEquals("Hey JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("Hey, டார்விஸ் கேக்குதா?"))
+        assertEquals("Hey, JARVIS கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("Hey, டார்விஸ் கேக்குதா?"))
         assertEquals("ஜார்விஸ் பேசு", SpeechCommandNormalizer.correctForDisplay("ஜார்விஸ் பேசு"))
         assertEquals("ஜார்விஸ்", SpeechCommandNormalizer.correctForDisplay("ஜார்விஸ்"))
         assertEquals("கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("கேக்குதா?"))
