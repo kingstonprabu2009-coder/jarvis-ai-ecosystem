@@ -259,8 +259,8 @@ private class OrbRenderer : GLSurfaceView.Renderer {
         void main(){
           vec2 p=gl_PointCoord-0.5;
           float d=length(p);
-          float core=1.0-smoothstep(0.0,0.18,d);
-          float halo=1.0-smoothstep(0.08,0.5,d);
+          float core=smoothstep(0.18,0.0,d);
+          float halo=smoothstep(0.5,0.08,d);
           float a=max(core,halo*0.88)*vGlow;
           gl_FragColor=vec4(uColor.rgb,a*uColor.a);
         }

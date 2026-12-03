@@ -11,6 +11,15 @@ data class DeviceCommand(val type: DeviceCommandType, val value: String = "")
 
 object DeviceCommandParser {
     fun parse(input: String): List<DeviceCommand>? {
+        // Apply safety policy to the untouched utterance before phonetic correction can
+        // turn sensitive words (for example, "bank" into "back") into another token.
+        if (com.kingston.jarvis.security.SafetyPolicy.isFinancialIntent(input) ||
+            com.kingston.jarvis.security.SafetyPolicy.isRestrictedIntent(input)) {
+            return listOf(DeviceCommand(DeviceCommandType.BLOCKED))
+        }
+        if (com.kingston.jarvis.security.SafetyPolicy.requiresConfirmation(input)) {
+            return listOf(DeviceCommand(DeviceCommandType.CONFIRM_REQUIRED))
+        }
         youtubeSongQuery(input)?.let { query -> return listOf(DeviceCommand(DeviceCommandType.CLARIFY, "YouTube-ல் '$query' song தேடட்டுமா?")) }
         TamilPhoneticCorrection.ambiguousSongSuggestion(input)?.let { return listOf(DeviceCommand(DeviceCommandType.CLARIFY, it)) }
         val raw = SpeechCommandNormalizer.normalizeCommand(input)
@@ -118,7 +127,7 @@ object DeviceCommandParser {
         if (s in setOf("editing", "edit", "edit video", "video editing")) return DeviceCommand(DeviceCommandType.CLARIFY, "CapCut open pannattuma?")
         if (s in setOf("play song", "song play", "பாட்டு போடு", "பாடல் போடு")) return DeviceCommand(DeviceCommandType.CLARIFY, "எந்த பாட்டை தேடணும்?")
         if (s in setOf("search youtube", "youtube search", "search on youtube")) return DeviceCommand(DeviceCommandType.CLARIFY, "YouTube-ல் என்ன தேடணும்?")
-        Regex("(?i)^(?:youtube )?search(?: on youtube)?\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
+        Regex("(?i)^(?:youtube\\s+search|search\\s+on\\s+youtube)\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
         if (s in setOf("volume up", "increase volume", "sound up", "saththam athigama")) return DeviceCommand(DeviceCommandType.VOLUME_UP)
         if (s in setOf("volume down", "decrease volume", "sound down", "saththam kammi")) return DeviceCommand(DeviceCommandType.VOLUME_DOWN)
         if (s in setOf("mute", "mute volume", "silent")) return DeviceCommand(DeviceCommandType.MUTE)
