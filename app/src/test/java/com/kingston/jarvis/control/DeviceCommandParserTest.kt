@@ -76,8 +76,8 @@ class DeviceCommandParserTest {
 
     @Test fun callSendDeleteAndPurchaseNeverExecuteWithoutExplicitConfirmation() {
         val protectedUtterances = listOf(
-            "call my friend", "dial my mother", "send a message", "delete this file",
-            "buy this product", "purchase this item"
+            "call my friend", "dial my mother", "send a message", "post this photo",
+            "publish this reel", "delete this file", "buy this product", "purchase this item"
         )
         protectedUtterances.forEach { utterance ->
             assertEquals("Must ask confirmation for: $utterance", DeviceCommandType.CONFIRM_REQUIRED, DeviceCommandParser.parse(utterance)?.single()?.type)
@@ -93,6 +93,9 @@ class DeviceCommandParserTest {
 
         val stopChain = requireNotNull(DeviceCommandParser.parse("Spotify open then STOP"))
         assertEquals(DeviceActionGateDecision.STOP, DeviceActionSafetyGate.evaluate(stopChain))
+        assertEquals(DeviceActionGateDecision.STOP, DeviceActionSafetyGate.evaluate(
+            listOf(DeviceCommand(DeviceCommandType.CLARIFY, "Which app?"), DeviceCommand(DeviceCommandType.STOP))
+        ))
 
         val blockedChain = requireNotNull(DeviceCommandParser.parse("open bank app"))
         assertEquals(DeviceActionGateDecision.BLOCKED, DeviceActionSafetyGate.evaluate(blockedChain))
@@ -189,6 +192,34 @@ class DeviceCommandParserTest {
             val parsed = requireNotNull(DeviceCommandParser.parse(utterance))
             assertTrue("Unsafe command escaped guard: $utterance", parsed.any { it.type == DeviceCommandType.BLOCKED || it.type == DeviceCommandType.CONFIRM_REQUIRED })
         }
+    }
+
+    @Test fun appOpenPhrasesResolveImmediatelyAcrossEnglishTamilAndPastTenseForms() {
+        val cases = listOf(
+            "YouTube open pannu" to "YouTube",
+            "Insta open pannu" to "Instagram",
+            "Instagram thora" to "Instagram",
+            "Instagram thora pannu" to "Instagram",
+            "open insta" to "Instagram",
+            "என் phone-ல YouTube open பண்ணேன்" to "YouTube",
+            "YouTube open பண்ணிட்டேன்" to "YouTube",
+            "YouTube open pannitten" to "YouTube",
+            "Instagram" to "Instagram"
+        )
+        cases.forEach { (phrase, app) ->
+            assertEquals("App-open command was not routed locally: $phrase",
+                DeviceCommand(DeviceCommandType.OPEN_APP, app), DeviceCommandParser.parse(phrase)?.single())
+        }
+    }
+
+    @Test fun anyInstalledLaunchableAppLabelCanBeSpokenWithoutAnOpenVerb() {
+        val installedLabels = listOf("Brave Browser", "VLC media player")
+        assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "Brave Browser"),
+            DeviceCommandParser.parse("Brave Browser", installedLabels)?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "VLC media player"),
+            DeviceCommandParser.parse("VLC media player open", installedLabels)?.single())
+        assertNull("Unknown dynamic labels must not become actions without installed-app evidence",
+            DeviceCommandParser.parse("Brave Browser"))
     }
 
     @Test fun dashboardFormatterReportsExactLabelsReadTimeAndOnlyExplicitDateRange() {

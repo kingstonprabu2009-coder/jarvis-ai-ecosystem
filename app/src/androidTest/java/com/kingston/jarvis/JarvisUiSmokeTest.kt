@@ -968,6 +968,27 @@ class JarvisUiSmokeTest {
             listOf("read dash board", "read dashboard", "dashboard read", "read insights", "read instagram insights", "read analytics", "analytics read", "டாஷ்போர்டு படி", "Jarvis read dashboard", "read dashboard please") to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.READ_DASHBOARD)
         ).flatMap { (utterances, expected) -> utterances.map { it to expected } }
         check(correctionCases.size == 100) { "Noisy command corpus must contain exactly 100 cases" }
+        val appOpenCases = listOf(
+            "YouTube open pannu" to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.OPEN_APP, "YouTube"),
+            "Insta open pannu" to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.OPEN_APP, "Instagram"),
+            "Instagram thora" to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.OPEN_APP, "Instagram"),
+            "என் phone-ல YouTube open பண்ணேன்" to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.OPEN_APP, "YouTube"),
+            "YouTube open பண்ணிட்டேன்" to com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.OPEN_APP, "YouTube")
+        )
+        appOpenCases.forEach { (utterance, expected) ->
+            check(com.kingston.jarvis.control.DeviceCommandParser.parse(utterance)?.singleOrNull() == expected) {
+                "App-open phrase did not resolve locally: $utterance"
+            }
+        }
+        val installedLabels = com.kingston.jarvis.control.DeviceActionExecutor.installedLaunchableAppLabels(context)
+        val ownAppLabel = context.packageManager.getApplicationLabel(context.applicationInfo).toString()
+        check(installedLabels.any { it.equals(ownAppLabel, true) }) {
+            "PackageManager did not expose this installed launcher app label"
+        }
+        check(com.kingston.jarvis.control.DeviceCommandParser.parse(ownAppLabel, installedLabels)?.singleOrNull() ==
+            com.kingston.jarvis.control.DeviceCommand(DeviceCommandType.OPEN_APP, ownAppLabel)) {
+            "An installed app's spoken label did not resolve to OPEN_APP"
+        }
         val correctionInputs = correctionCases.map { it.first }
         val correctionCorrect = correctionCases.count { (utterance, expected) ->
             com.kingston.jarvis.control.DeviceCommandParser.parse(utterance)?.singleOrNull() == expected

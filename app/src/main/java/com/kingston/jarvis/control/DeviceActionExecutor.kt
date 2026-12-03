@@ -24,15 +24,22 @@ object DeviceActionExecutor {
     }
 
     fun execute(context:Context,input:String):DeviceActionResult? {
-        val commands=DeviceCommandParser.parse(input)?:return null
-        commands.firstOrNull { it.type == DeviceCommandType.CLARIFY }?.let { return DeviceActionResult(it.value) }
+        val quickCommands=DeviceCommandParser.parse(input)
+        // STOP and known local commands never wait for package discovery. Only unknown or
+        // ambiguous short phrases consult launchable app labels before falling through to cloud.
+        val normalized=SpeechCommandNormalizer.normalizeCommand(input)
+        val needsAppLookup=quickCommands==null || quickCommands.any{it.type==DeviceCommandType.CLARIFY}
+        val commands=(if(needsAppLookup && normalized.length<=64 && normalized.split(Regex("\\s+")).size<=6){
+            DeviceCommandParser.parse(input, installedLaunchableAppLabels(context))?:quickCommands
+        }else quickCommands)?:return null
         when(DeviceActionSafetyGate.evaluate(commands)) {
             DeviceActionGateDecision.STOP -> {cancelPendingActions();return DeviceActionResult("Stopping the Live session.",stopSession=true)}
             DeviceActionGateDecision.BLOCKED -> return DeviceActionResult("Blocked by JARVIS safety policy.")
             DeviceActionGateDecision.CONFIRM_REQUIRED -> return DeviceActionResult("This action needs your confirmation. I will not call, send, post, delete, buy or share anything automatically.")
             DeviceActionGateDecision.ALLOW -> Unit
         }
-        val screenActions=setOf(DeviceCommandType.BACK,DeviceCommandType.HOME,DeviceCommandType.RECENTS,DeviceCommandType.SCROLL_UP,DeviceCommandType.SCROLL_DOWN,DeviceCommandType.MOVE_LEFT,DeviceCommandType.MOVE_RIGHT,DeviceCommandType.MOVE_UP,DeviceCommandType.MOVE_DOWN,DeviceCommandType.TAP,DeviceCommandType.READ_SCREEN,DeviceCommandType.READ_DASHBOARD,DeviceCommandType.OPEN_APP,DeviceCommandType.OPEN_AND_PLAY,DeviceCommandType.PLAY_LAST,DeviceCommandType.PAUSE_MEDIA,DeviceCommandType.SEARCH_WEB,DeviceCommandType.SEARCH_MUSIC,DeviceCommandType.SEARCH_VIDEO)
+        commands.firstOrNull { it.type == DeviceCommandType.CLARIFY }?.let { return DeviceActionResult(it.value) }
+        val screenActions=setOf(DeviceCommandType.BACK,DeviceCommandType.HOME,DeviceCommandType.RECENTS,DeviceCommandType.SCROLL_UP,DeviceCommandType.SCROLL_DOWN,DeviceCommandType.MOVE_LEFT,DeviceCommandType.MOVE_RIGHT,DeviceCommandType.MOVE_UP,DeviceCommandType.MOVE_DOWN,DeviceCommandType.TAP,DeviceCommandType.READ_SCREEN,DeviceCommandType.READ_DASHBOARD,DeviceCommandType.OPEN_AND_PLAY,DeviceCommandType.PLAY_LAST,DeviceCommandType.PAUSE_MEDIA,DeviceCommandType.SEARCH_WEB,DeviceCommandType.SEARCH_MUSIC,DeviceCommandType.SEARCH_VIDEO)
         if(commands.any{it.type in screenActions}&&JarvisAccessibilityService.active==null)return DeviceActionResult("Enable JARVIS Accessibility in Android Settings to verify the active screen before controlling it.")
         val messages=mutableListOf<String>()
         var sensitive=false
@@ -98,7 +105,9 @@ object DeviceActionExecutor {
                 val pkg=resolvePackage(context,command.value)?:return DeviceActionResult("Could not find an installed app named ${command.value}.")
                 if(SafetyPolicy.isBlockedPackage(pkg))return DeviceActionResult("Blocked by JARVIS safety policy.")
                 val launch=context.packageManager.getLaunchIntentForPackage(pkg)?:return DeviceActionResult("Could not launch ${command.value}.")
-                return try{context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));DeviceActionResult("Android accepted the launch request for ${command.value}; foreground app is not verified.")}catch(_:Exception){DeviceActionResult("Could not open ${command.value}.")}
+                // "OK" acknowledges that Android accepted startActivity; it does not claim
+                // foreground verification or say that the app was already opened.
+                return try{context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));DeviceActionResult("OK")}catch(_:Exception){DeviceActionResult("Could not open ${command.value}.")}
             }
             DeviceCommandType.OPEN_AND_PLAY->{
                 if(service!=null && !service.canControlCurrentWindow())return DeviceActionResult("Blocked: this screen is protected.")
@@ -126,6 +135,14 @@ object DeviceActionExecutor {
             DeviceCommandType.UNDO->DeviceActionResult("Say undo while Live is active to reverse the last verified multi-step command.")
             DeviceCommandType.BLOCKED,DeviceCommandType.CONFIRM_REQUIRED->error("Handled above")
         }
+    }
+
+    fun installedLaunchableAppLabels(context:Context):List<String>{
+        val manager=context.packageManager
+        return manager.getInstalledApplications(0).mapNotNull { app ->
+            val launchable=runCatching{manager.getLaunchIntentForPackage(app.packageName)!=null}.getOrDefault(false)
+            if(!launchable)null else manager.getApplicationLabel(app).toString().trim().takeIf{it.isNotEmpty()}
+        }.distinct()
     }
 
     private fun resolvePackage(context:Context,query:String):String?{

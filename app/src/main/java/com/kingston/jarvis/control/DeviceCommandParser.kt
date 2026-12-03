@@ -10,7 +10,7 @@ enum class DeviceCommandType {
 data class DeviceCommand(val type: DeviceCommandType, val value: String = "")
 
 object DeviceCommandParser {
-    fun parse(input: String): List<DeviceCommand>? {
+    fun parse(input: String, installedAppNames: Collection<String> = emptyList()): List<DeviceCommand>? {
         // Apply safety policy to the untouched utterance before phonetic correction can
         // turn sensitive words (for example, "bank" into "back") into another token.
         if (com.kingston.jarvis.security.SafetyPolicy.isFinancialIntent(input) ||
@@ -29,7 +29,7 @@ object DeviceCommandParser {
         }
         val clean = applyCorrection(raw.replace(Regex("(?i)^jarvis[, ]+"), "").trim())
         if (clean.isEmpty()) return null
-        Regex("(?i)^(?:open|launch)\\s+(yout|you|inst|insta|spot|spotif|chro|chrom)$").find(clean)?.let { match ->
+        Regex("(?i)^(?:open|launch)\\s+(yout|you|inst|spot|spotif|chro|chrom)$").find(clean)?.let { match ->
             val suggestion = when (match.groupValues[1].lowercase()) {
                 "yout", "you" -> "YouTube"
                 "inst", "insta" -> "Instagram"
@@ -46,7 +46,7 @@ object DeviceCommandParser {
         Regex("(?i)^(?:search(?: the)? web for|search for|google)\\s+(.+)$").find(clean)?.let { return listOf(DeviceCommand(DeviceCommandType.SEARCH_WEB,it.groupValues[1].trim())) }
         val parts = splitCommands(clean)
         if (parts.isEmpty()) return null
-        val parsed = parts.map { parseOne(it) ?: return null }
+        val parsed = parts.map { parseOne(it, installedAppNames) ?: return null }
         return parsed
     }
 
@@ -75,7 +75,7 @@ object DeviceCommandParser {
 
     private val knownApps = linkedMapOf(
         "youtube" to "YouTube", "you tube" to "YouTube", "utube" to "YouTube",
-        "instagram" to "Instagram", "insta gram" to "Instagram",
+        "instagram" to "Instagram", "insta" to "Instagram", "insta gram" to "Instagram",
         "spotify" to "Spotify", "spot ify" to "Spotify", "chrome" to "Chrome",
         "whatsapp" to "WhatsApp", "whats app" to "WhatsApp", "telegram" to "Telegram",
         "facebook" to "Facebook", "gmail" to "Gmail", "capcut" to "CapCut",
@@ -84,9 +84,15 @@ object DeviceCommandParser {
         "settings" to "Settings", "calculator" to "Calculator"
     )
 
-    private fun canonicalAppName(value: String): String? {
-        val key = value.trim().lowercase().removeSuffix(" app").trim()
+    private fun exactAppName(value: String, installedAppNames: Collection<String> = emptyList()): String? {
+        val key = value.trim().lowercase().removeSuffix(" app").trim().replace(Regex("\\s+"), " ")
         knownApps[key]?.let { return it }
+        return installedAppNames.firstOrNull { it.trim().lowercase().replace(Regex("\\s+"), " ") == key }?.trim()
+    }
+
+    private fun canonicalAppName(value: String, installedAppNames: Collection<String> = emptyList()): String? {
+        val key = value.trim().lowercase().removeSuffix(" app").trim().replace(Regex("\\s+"), " ")
+        exactAppName(value, installedAppNames)?.let { return it }
         val nearest = knownApps.entries.map { it.key to levenshtein(key, it.key) }.minByOrNull { it.second } ?: return null
         return when {
             nearest.second <= 1 -> nearest.first.let { knownApps[it] }
@@ -109,7 +115,7 @@ object DeviceCommandParser {
         return previous[b.length]
     }
 
-    private fun parseOne(input: String): DeviceCommand? {
+    private fun parseOne(input: String, installedAppNames: Collection<String> = emptyList()): DeviceCommand? {
         val s = input.lowercase().trim().trimEnd('.', '!', '?')
         if (s in setOf("undo", "undo that", "undo it")) return DeviceCommand(DeviceCommandType.UNDO)
         if (s in setOf("stop", "cancel", "niruthu", "நிறுத்து")) return DeviceCommand(DeviceCommandType.STOP)
@@ -125,6 +131,7 @@ object DeviceCommandParser {
         if (s in setOf("read screen", "what is on screen", "screen la enna irukku")) return DeviceCommand(DeviceCommandType.READ_SCREEN)
         if (s in setOf("read dashboard", "dashboard read", "read insights", "read instagram insights", "read analytics", "analytics read", "instagram dashboard", "show instagram dashboard", "instagram dashboard show", "instagram insights", "show dashboard")) return DeviceCommand(DeviceCommandType.READ_DASHBOARD)
         if (s in setOf("editing", "edit", "edit video", "video editing")) return DeviceCommand(DeviceCommandType.CLARIFY, "CapCut open pannattuma?")
+        exactAppName(s, installedAppNames)?.let { return DeviceCommand(DeviceCommandType.OPEN_APP, it) }
         if (s in setOf("play song", "song play", "பாட்டு போடு", "பாடல் போடு")) return DeviceCommand(DeviceCommandType.CLARIFY, "எந்த பாட்டை தேடணும்?")
         if (s in setOf("search youtube", "youtube search", "search on youtube")) return DeviceCommand(DeviceCommandType.CLARIFY, "YouTube-ல் என்ன தேடணும்?")
         Regex("(?i)^(?:youtube\\s+search|search\\s+on\\s+youtube)\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
@@ -152,13 +159,13 @@ object DeviceCommandParser {
         Regex("(?i)^open (?:app )?(.+)$").find(input)?.let {
             val requested = it.groupValues[1].trim().removeSuffix(" app")
             if (requested.isBlank() || requested in setOf("something","anything")) return null
-            canonicalAppName(requested)?.let { app -> return DeviceCommand(DeviceCommandType.OPEN_APP, app) }
+            canonicalAppName(requested, installedAppNames)?.let { app -> return DeviceCommand(DeviceCommandType.OPEN_APP, app) }
             val suggestion = nearestAppSuggestion(requested)
             return DeviceCommand(DeviceCommandType.CLARIFY, suggestion?.let { "$it open pannattuma?" } ?: "I couldn't confidently identify '$requested'. Which app should I open?")
         }
         Regex("(?i)^(.+)\\s+open$").find(input)?.let { match ->
             val requested = match.groupValues[1].trim()
-            canonicalAppName(requested)?.let { return DeviceCommand(DeviceCommandType.OPEN_APP, it) }
+            canonicalAppName(requested, installedAppNames)?.let { return DeviceCommand(DeviceCommandType.OPEN_APP, it) }
             val suggestion = nearestAppSuggestion(requested)
             return DeviceCommand(DeviceCommandType.CLARIFY, suggestion?.let { "$it open pannattuma?" } ?: "I couldn't confidently identify '$requested'. Which app should I open?")
         }

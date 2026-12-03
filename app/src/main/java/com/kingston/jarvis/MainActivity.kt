@@ -673,6 +673,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
             }else{
+            // Device commands and offline answers are resolved before any CloudBrainClient request.
             val deviceAction=DeviceActionExecutor.execute(context,transcript)
             if(deviceAction?.message?.contains("YouTube-ல்") == true){
                 pendingYouTubeSongQuery=com.kingston.jarvis.control.DeviceCommandParser.youtubeSongQuery(transcript) ?: "song"

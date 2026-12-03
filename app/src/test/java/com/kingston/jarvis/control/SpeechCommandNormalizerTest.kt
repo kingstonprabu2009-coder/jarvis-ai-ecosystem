@@ -84,6 +84,9 @@ class SpeechCommandNormalizerTest {
         assertEquals("கீழப்போ", SpeechCommandNormalizer.normalizeCommand("கீழப்பம்"))
         assertEquals("YouTube open", SpeechCommandNormalizer.normalizeCommand("YouTube open பண்ணேன்"))
         assertEquals("YouTube open", SpeechCommandNormalizer.normalizeCommand("YouTube open pannen"))
+        assertEquals("YouTube open", SpeechCommandNormalizer.normalizeCommand("YouTube open பண்ணிட்டேன்"))
+        assertEquals("YouTube open", SpeechCommandNormalizer.normalizeCommand("YouTube open pannitten"))
+        assertEquals("Instagram open", SpeechCommandNormalizer.normalizeCommand("Instagram thora"))
         assertEquals("கேக்குதா?", SpeechCommandNormalizer.correctForDisplay("கேக்குதா?"))
         assertEquals("நாளைக்கு பள்ளிக்கு போகணும்", SpeechCommandNormalizer.normalizeCommand("நாளைக்கு பள்ளிக்கு போகணும்"))
         assertEquals("play Nenjukkul Peidhidum song", SpeechCommandNormalizer.normalizeCommand("play Nenjukkul Peidhidum song"))
@@ -107,6 +110,7 @@ class SpeechCommandNormalizerTest {
     @Test fun phoneAndConversationalFillersAreStrippedBeforeAppCommandParsing() {
         val examples = listOf(
             "என் போன்ல YouTube open பண்ணு",
+            "என் phone-ல YouTube open பண்ணேன்",
             "போன்ல இப்போ YouTube open பண்ணு",
             "phone-la konjam YouTube open பண்ணு",
             "மொபைல்ல pls YouTube open பண்ணு",
