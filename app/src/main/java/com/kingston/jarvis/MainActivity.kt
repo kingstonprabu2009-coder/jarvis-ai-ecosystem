@@ -208,8 +208,6 @@ class MainActivity:ComponentActivity(){
     var modelChoice by remember{mutableStateOf(settingsPrefs.getString("model","Cloud")?:"Cloud")}
     var themeChoice by remember{mutableStateOf(settingsPrefs.getString("theme","Dark")?:"Dark")}
     var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
-    var advancedSettingsExpanded by remember{mutableStateOf(false)}
-    var adminToolsExpanded by remember{mutableStateOf(false)}
     var ttsEngineStatus by remember{mutableStateOf("Piper Rasa Male · preparing offline Tamil voice.")}
     var apiKeyDraft by remember{mutableStateOf("")}
     var apiKeyProvider by remember{mutableStateOf("OpenAI")}
@@ -1472,11 +1470,6 @@ class MainActivity:ComponentActivity(){
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
                         Text("Model",color=cyan,fontSize=14.sp)
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
-                        OutlinedButton(
-                            onClick={advancedSettingsExpanded=!advancedSettingsExpanded},
-                            modifier=Modifier.fillMaxWidth().testTag("settings-advanced-toggle")
-                        ){Text(if(advancedSettingsExpanded)"− ADVANCED SETTINGS · COLLAPSE" else "+ ADVANCED SETTINGS · EXPAND")}
-                        if(advancedSettingsExpanded){
                         Text("Diagnostics",color=cyan,fontSize=14.sp)
                         OutlinedButton(onClick={
                             if(!testConnectionBusy){testConnectionBusy=true;testConnectionStatus="Checking /health + authenticated profile…";cloud.testConnection{ok,result->main.post{testConnectionBusy=false;testConnectionStatus=result;logVoiceEvent("connection_test",if(ok)"OK · $result" else result)}}}
@@ -1519,11 +1512,6 @@ class MainActivity:ComponentActivity(){
                             OutlinedButton(onClick={crashReportManager.clear();pendingCrashReport=null;crashReportStatus="Pending report deleted from this device."},modifier=Modifier.fillMaxWidth()){Text("DELETE LOCAL CRASH REPORT")}
                         }
                         if(cloud.isAdmin()){
-                            OutlinedButton(
-                                onClick={adminToolsExpanded=!adminToolsExpanded},
-                                modifier=Modifier.fillMaxWidth().testTag("settings-admin-toggle")
-                            ){Text(if(adminToolsExpanded)"− ADMIN TOOLS · COLLAPSE" else "+ ADMIN TOOLS · EXPAND")}
-                            if(adminToolsExpanded){
                             Text("ADMIN CLOUD TOOLS",color=cyan,fontSize=14.sp)
                             Button(onClick={auditBusy=true;auditStatus="Running…";cloud.runSecurityAudit{ok,result->main.post{auditBusy=false;auditStatus=if(ok)result else "Audit failed · $result"}}},enabled=!auditBusy,modifier=Modifier.fillMaxWidth()){if(auditBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("RUN SECURITY AUDIT")}
                             Text(auditStatus,color=muted,fontSize=9.sp)
@@ -1531,7 +1519,6 @@ class MainActivity:ComponentActivity(){
                             Text(backupStatus,color=muted,fontSize=9.sp)
                             AdminInvitePanel(cloud=cloud)
                             AdminCrashReportsPanel(cloud=cloud)
-                            }
                         }
                         Text("Privacy",color=cyan,fontSize=14.sp)
                         SettingToggle("Private mode","Stops local chat-history persistence on future sends only; cloud memory policy remains server-controlled.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply()}
@@ -1548,7 +1535,6 @@ class MainActivity:ComponentActivity(){
                         Text("Local model runtime, live voice, updater and several settings integrations are NOT CONNECTED.",color=muted,fontSize=9.sp)
                         Button(onClick={cloud.setEndpoint(endpoint);verifyBusy=true;connectionStatus="CHECKING CLOUD CONNECTION…";cloud.check{ok,s->main.post{verifyBusy=false;connectionStatus=s;cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"}}},modifier=Modifier.fillMaxWidth(),enabled=!verifyBusy){if(verifyBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp);else Text("VERIFY CLOUD CONNECTION")}
                         if(authenticated)OutlinedButton(onClick={cloud.logout();authenticated=false;tab="LOGIN";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
-                        }
                     }
                     else->Column(Modifier.fillMaxSize().padding(bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text("CLOUD BRAIN CONNECTION",color=cyan,fontSize=18.sp)
