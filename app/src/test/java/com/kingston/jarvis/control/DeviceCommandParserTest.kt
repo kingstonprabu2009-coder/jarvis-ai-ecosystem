@@ -200,7 +200,6 @@ class DeviceCommandParserTest {
             "Insta open pannu" to "Instagram",
             "Instagram thora" to "Instagram",
             "Instagram thora pannu" to "Instagram",
-            "open insta" to "Instagram",
             "என் phone-ல YouTube open பண்ணேன்" to "YouTube",
             "YouTube open பண்ணிட்டேன்" to "YouTube",
             "YouTube open pannitten" to "YouTube",

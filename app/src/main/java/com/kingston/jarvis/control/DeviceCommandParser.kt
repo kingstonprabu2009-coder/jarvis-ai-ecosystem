@@ -75,7 +75,7 @@ object DeviceCommandParser {
 
     private val knownApps = linkedMapOf(
         "youtube" to "YouTube", "you tube" to "YouTube", "utube" to "YouTube",
-        "instagram" to "Instagram", "insta" to "Instagram", "insta gram" to "Instagram",
+        "instagram" to "Instagram", "insta gram" to "Instagram",
         "spotify" to "Spotify", "spot ify" to "Spotify", "chrome" to "Chrome",
         "whatsapp" to "WhatsApp", "whats app" to "WhatsApp", "telegram" to "Telegram",
         "facebook" to "Facebook", "gmail" to "Gmail", "capcut" to "CapCut",
