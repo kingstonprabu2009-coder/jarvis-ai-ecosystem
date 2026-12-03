@@ -1221,3 +1221,5 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - CI dispatch count is now **6/12**. Do not dispatch a replacement CI run without Kingston's explicit approval: the one authorized run was consumed by the old remote workflow. No further artifact downloads, artifact deletions, Worker deploy, D1 operations, secrets access, or phone launch were performed.
 
 - CI run `47048137359` — **SUCCESS** on `15c3d80`; read-only artifact guard/retention PASS; unit tests **123/123**, emulator **18/18**, `final-release-proof` PASS; IndicConformer benchmark and Worker typecheck PASS; produced signed APK **149,013,477 bytes**, APK SHA-256 `0cf1f5c2c9235c8f03cc26fc67a190e365f1fcb6a30511255d47811fb7a59b0d`, permanent signer SHA matched; T1/T2/D3/D5/H code + regression suite green, physical voice remains NEEDS-USER-TEST.
+
+- CI run 47055599347: QUEUED at dispatch; head SHA 56ec942c8961c8bb1d9ba52825993634ef4ec2a2 matched pre-dispatch HEAD and origin. Stage 1 voice/Tamil/chat-image fixes are under CI validation; artifact guard read-only PASS, Worker deploy and Tamil ingest disabled.
