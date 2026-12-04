@@ -255,9 +255,8 @@ show_current()
 # Current upstream recipe: clone ylacombe/finetune-hf-vits, install its requirements,
 # build monotonic_align, use ylacombe/mms-tts-tam-train and a JSON config.
 # One GPU is sufficient per upstream README. This uses GPU 0 on the T4 x2 runtime.
-# 80 epochs is a conservative starting experiment, not a quality promise.
-# Checkpoints are saved every 100 steps; rerunning in the same output directory resumes
-# from the newest checkpoint if the upstream Trainer script exposes standard resume logic.
+# Actual training configuration below uses 60 epochs; this is an experiment, not a quality promise.
+# Checkpoints are saved every 25 steps, and the config resumes from the latest checkpoint.
 
 # %%
 # Refuse to train with empty or unreviewed transcript rows.
