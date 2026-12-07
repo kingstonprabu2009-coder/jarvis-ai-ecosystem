@@ -70,6 +70,52 @@ class CloudBrainClient(context: Context) {
             }
         }
     }
+    /** Search summaries use the existing open-model brain route only after the shared 80% Neuron check. */
+    fun summarizeOpenSearch(prompt:String,callback:(Boolean,String,String)->Unit){
+        val epoch=dashboardGeneration
+        dashboardExecutor.execute {
+            fun finish(ok:Boolean,message:String,kind:String){if(epoch==dashboardGeneration)callback(ok,message,kind)}
+            try {
+                if(!dashboardCurrent(epoch))return@execute
+                if(token().isBlank()){finish(false,"ippo mudiyala","auth_required");return@execute}
+                var usageAttempt=0
+                var usage:JSONObject?=null
+                while(usage==null){
+                    try{usage=request("/v1/usage","GET",null,true,dashboardEpoch=epoch)}
+                    catch(error:Exception){
+                        val status=Regex("(?i)HTTP\\s+(\\d{3})").find(error.message.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
+                        if(usageAttempt==0&&(status==429||status==503||error is java.io.IOException)){usageAttempt++;Thread.sleep(500L);continue}
+                        throw error
+                    }
+                }
+                val usageResult=usage?:throw IllegalStateException("usage unavailable")
+                val used=usageResult.optInt("used_neurons",0);val limit=usageResult.optInt("daily_limit",0)
+                logDashboardUsage("search_usage",0,used,"ok")
+                if(limit<=0||used.toLong()*100L>=limit.toLong()*80L){finish(false,"Neuron 80% limit reach aachu; search summary pause panniten.","budget_guard");return@execute}
+                var attempt=0
+                while(attempt<2){
+                    try {
+                        if(!dashboardCurrent(epoch))return@execute
+                        val payload=JSONObject().put("prompt","Use an open-weight/open-source model only. Do not use a proprietary model. Summarize the following public search metadata in exactly 3-4 short sentences in natural Tamil/Thanglish. Mention source names and preserve source URLs as attribution. Do not invent facts.\n"+prompt)
+                        val result=request("/v1/brain/ask","POST",payload,true,dashboardEpoch=epoch,readTimeoutMs=60000)
+                        if(result.optString("status")!="ok")throw IllegalStateException("unavailable")
+                        val answer=result.optString("answer").trim();if(answer.isBlank())throw IllegalStateException("empty")
+                        val sentences=answer.split(Regex("(?<=[.!?।])\\s+|\\n+")).map{it.trim()}.filter{it.isNotBlank()}
+                        if(sentences.size !in 3..4)throw IllegalStateException("summary_format")
+                        finish(true,answer,"ok");return@execute
+                    }catch(error:Exception){
+                        val status=Regex("(?i)HTTP\\s+(\\d{3})").find(error.message.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
+                        if(attempt==0&&(status==429||status==503||error is java.io.IOException)){attempt++;Thread.sleep(500L);continue}
+                        throw error
+                    }
+                }
+                finish(false,"ippo mudiyala","unavailable")
+            }catch(error:Exception){
+                val status=Regex("(?i)HTTP\\s+(\\d{3})").find(error.message.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
+                finish(false,"ippo mudiyala",if(status==429)"http_429" else if(status==503)"http_503" else "unavailable")
+            }
+        }
+    }
     fun cancelDashboardRequests(){
         synchronized(dashboardLock){dashboardGeneration++;activeDashboardConnection?.disconnect();activeDashboardConnection=null}
     }

@@ -64,6 +64,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import com.kingston.jarvis.brain.CloudBrainClient
+import com.kingston.jarvis.search.SearchStore
+import com.kingston.jarvis.search.SearchItem
+import com.kingston.jarvis.search.SearchVoiceIntent
+import com.kingston.jarvis.search.SearchSafetyPolicy
+import com.kingston.jarvis.search.OpenSearchRepository
+import com.kingston.jarvis.search.NightSearchScheduler
 import com.kingston.jarvis.brain.KnowledgeSource
 import com.kingston.jarvis.brain.BrainTask
 import com.kingston.jarvis.brain.BrainTaskStore
@@ -355,6 +361,10 @@ class MainActivity:ComponentActivity(){
     var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
     var ttsEngineStatus by remember{mutableStateOf("Piper Rasa Male · preparing offline Tamil voice.")}
     val cloud=remember{CloudBrainClient(context)}
+    val searchStore=remember{SearchStore(context)}
+    var searchItems by remember{mutableStateOf(searchStore.latest())}
+    var searchSummary by remember{mutableStateOf("Voice command: search <topic> · night search on/off") }
+    var searchBusy by remember{mutableStateOf(false)}
     val crashReportManager=remember(context){CrashReportManager(context).also{it.install()}}
     var pendingCrashReport by remember{mutableStateOf(crashReportManager.readPending())}
     var crashReportStatus by remember{mutableStateOf(if(pendingCrashReport==null)"No pending crash report" else "A redacted crash report is stored locally.")}
@@ -657,6 +667,7 @@ class MainActivity:ComponentActivity(){
     val stopVoiceSession:()->Unit = {
         lastCorrectionCandidate=""
         cloud.cancelDashboardRequests()
+        searchBusy=false
         DeviceActionExecutor.cancelPendingActions()
         logVoiceEvent("state", "STOPPED")
         voiceSessionGate.stop()
@@ -785,7 +796,8 @@ class MainActivity:ComponentActivity(){
             logVoiceEvent("duplicate_turn_dropped", "same finalized capture · chars=${transcript.length} · speech_end_ms=$speechEndAtMs")
             return@submit
         }
-        if(!privateMode){
+        val detectedSearchIntent=SearchVoiceIntent.parse(transcript)
+        if(!privateMode && detectedSearchIntent==null && SearchSafetyPolicy.safeTopic(transcript)!=null){
             val learnedCommand=com.kingston.jarvis.control.DeviceCommandParser.parse(transcript)
             val commandRecognized=learnedCommand!=null && learnedCommand.none{it.type==com.kingston.jarvis.control.DeviceCommandType.CLARIFY}
             com.kingston.jarvis.control.VoiceLearningStore.recordUtterance(context, transcript, commandRecognized)
@@ -821,7 +833,7 @@ class MainActivity:ComponentActivity(){
                 if(!privateMode)saveLiveHistory(context,liveTranscript)
                 mode=3;speakLive(sessionId,message,replyEpoch)
                 return@submit
-            } else if(!privateMode){
+            } else if(!privateMode && detectedSearchIntent==null && SearchSafetyPolicy.safeTopic(transcript)!=null){
                 val parsedForLearning=com.kingston.jarvis.control.DeviceCommandParser.parse(transcript)
                 val commandLike=parsedForLearning?.any{it.type!=com.kingston.jarvis.control.DeviceCommandType.CLARIFY}==true ||
                     com.kingston.jarvis.control.TamilPhoneticCorrection.isCommandMode(transcript) ||
@@ -902,6 +914,61 @@ class MainActivity:ComponentActivity(){
                     }
                 }
                 return@submit
+            }
+            val searchIntent=detectedSearchIntent?.takeUnless{it==SearchVoiceIntent.More && tab!="SEARCH"}
+            if(searchIntent!=null){
+                when(searchIntent){
+                    is SearchVoiceIntent.LiveSearch->{
+                        if(privateMode || SearchSafetyPolicy.safeTopic(searchIntent.topic)==null || com.kingston.jarvis.security.SafetyPolicy.isFinancialIntent(searchIntent.topic) || com.kingston.jarvis.security.SafetyPolicy.isRestrictedIntent(searchIntent.topic)){
+                            liveTranscript=liveTranscript.dropLast(1)+("Sensitive search blocked" to "Not searched or stored")
+                            val message="Indha topic privacy/safety policy-la block pannirukken. Search/log pannala.";voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,message,replyEpoch);return@submit
+                        }
+                        searchBusy=true;searchSummary="Public open-source sources-la thedittu irukken…"
+                        liveCommandScope.launch {
+                            val found=runCatching{withContext(Dispatchers.IO){OpenSearchRepository().search(searchIntent.topic)}}.getOrDefault(emptyList())
+                            searchStore.cacheLatest(found)
+                            val prompt=found.take(10).joinToString("\n"){ "${it.provider}: ${it.title}. ${it.description.take(260)}. URL: ${it.url}. License: ${it.license}" }
+                            if(found.isEmpty()){
+                                main.post{searchBusy=false;searchItems=emptyList();searchSummary="ippo mudiyala";if(liveSessionActive&&liveSessionId==sessionId&&replyEpoch==liveReplyGeneration.get()){voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,"ippo mudiyala",replyEpoch)}}
+                            }else cloud.summarizeOpenSearch("Topic: ${searchIntent.topic}\nSources:\n$prompt"){ok,summary,kind->main.post{
+                                searchBusy=false;searchItems=found;searchSummary=if(ok)summary else "ippo mudiyala · $kind";tab="SEARCH"
+                                if(liveSessionActive&&liveSessionId==sessionId&&replyEpoch==liveReplyGeneration.get()){
+                                    voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3
+                                    val spoken=if(ok)summary else "ippo mudiyala. Source links SEARCH card-la irukku."
+                                    speakLive(sessionId,spoken.take(650),replyEpoch)
+                                }
+                            }}
+                        }
+                        return@submit
+                    }
+                    SearchVoiceIntent.NightOn->{
+                        if(privateMode){val msg="Private Mode active; night search start pannala.";voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg,replyEpoch);return@submit}
+                        searchStore.setEnabled(true);NightSearchScheduler.enable(context)
+                        val msg="Night Search ON. Charging, unmetered Wi-Fi, screen off irukkumbodhu mattum metadata collect aagum. Approval illama brain-ku pogadhu."
+                        voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg,replyEpoch);return@submit
+                    }
+                    SearchVoiceIntent.NightOff->{searchStore.setEnabled(false);NightSearchScheduler.disable(context);val msg="Night Search OFF. Background collection cancel panniten.";voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg,replyEpoch);return@submit}
+                    SearchVoiceIntent.Topics->{val msg="Search topics: "+searchStore.topics().joinToString(", ");voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg.take(500),replyEpoch);return@submit}
+                    is SearchVoiceIntent.AddTopic->{val next=(searchStore.topics()+searchIntent.topic).distinct().take(20);searchStore.setTopics(next);val msg=if(searchStore.topics().contains(searchIntent.topic))"Topic add panniten: ${searchIntent.topic}" else "Topic safe list-la add aagala.";voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg,replyEpoch);return@submit}
+                    is SearchVoiceIntent.RemoveTopic->{val next=searchStore.topics().filterNot{it.equals(searchIntent.topic,true)};searchStore.setTopics(next);val msg="Topic list update panniten.";voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg,replyEpoch);return@submit}
+                    SearchVoiceIntent.Approve->{val count=searchStore.approvePending();val msg=if(count>0)"${count} item(s) approval mark panniten. Brain/training-ku promote pannala." else "Approval queue empty.";voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg,replyEpoch);return@submit}
+                    SearchVoiceIntent.MorningSummary->{
+                        val pending=searchStore.pendingItems(12)
+                        if(pending.isEmpty()){val msg=searchStore.summary();voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg,replyEpoch)}
+                        else {
+                            val prompt=pending.joinToString("\n"){ "${it.provider}: ${it.title}. ${it.description.take(220)}. URL: ${it.url}. License: ${it.license}. Topic: ${it.topic}" }
+                            cloud.summarizeOpenSearch("Morning review of staged public metadata. Do not approve anything. Summarize in 3-4 short sentences and state that voice approval is still required.\n$prompt"){ok,summary,kind->main.post{
+                                if(liveSessionActive&&liveSessionId==sessionId&&replyEpoch==liveReplyGeneration.get()){
+                                    val msg=if(ok)summary+" Voice-la ‘approve search’ sonna mattum approval mark aagum." else "ippo mudiyala. ${pending.size} item(s) approval queue-la irukku."
+                                    voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg.take(650),replyEpoch)
+                                }
+                            }}
+                        }
+                        return@submit
+                    }
+                    SearchVoiceIntent.More->{val msg=searchStore.latest().take(8).joinToString(". "){ "${it.provider}: ${it.title}. ${it.description.take(180)}. ${it.url}" }.ifBlank{"Search results cache-la illa."};voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg.take(650),replyEpoch);return@submit}
+                    SearchVoiceIntent.EmergencyStop->{searchStore.setEnabled(false);NightSearchScheduler.disable(context);cloud.cancelDashboardRequests();stopVoiceSession();return@submit}
+                }
             }
             val dashboardIntent=com.kingston.jarvis.control.DashboardVoiceIntent.parse(transcript)
             if(dashboardIntent!=null){
@@ -1476,6 +1543,7 @@ class MainActivity:ComponentActivity(){
             Box(Modifier.weight(1f).fillMaxWidth()){
                 when(tab){
                     "DASHBOARD"->DashboardCardsScreen(cards=dashboardCards,onClose={tab=dashboardReturnTab},motionEnabled=android.animation.ValueAnimator.areAnimatorsEnabled())
+                    "SEARCH"->SearchResultsScreen(items=searchItems,summary=searchSummary,busy=searchBusy,onClose={tab="LIVE"},onOpen={url->runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}})
                     "LOGIN"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Spacer(Modifier.height(24.dp))
                         Text("J A R V I S",color=cyan,fontSize=30.sp)
@@ -2005,7 +2073,7 @@ class MainActivity:ComponentActivity(){
                             Text("ANIMATION",color=cyan,fontSize=13.sp)
                             SettingChoice("Animation level",animationChoice){animationChoice=when(animationChoice){"High"->"Balanced";"Balanced"->"Low";else->"High"};settingsPrefs.edit().putString("animation",animationChoice).apply();orbView?.setQualityLevel(when(animationChoice){"Low"->0;"Balanced"->1;else->2})}
                             Text("PRIVACY",color=cyan,fontSize=13.sp)
-                            SettingToggle("Private mode","Keep new chat history off on this device.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply()}
+                            SettingToggle("Private mode","Keep new chat history off on this device.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply();if(it){searchStore.setEnabled(false);NightSearchScheduler.disable(context)}}
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(onClick={advancedSettingsOpen=true},modifier=Modifier.fillMaxWidth()) { Text("ADVANCED SETTINGS  →") }
                         } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -2070,6 +2138,9 @@ class MainActivity:ComponentActivity(){
                         TextButton(onClick={orbView?.resetFrameSamples()}){Text("RESET FPS SAMPLE RECORDING",color=cyan,fontSize=9.sp)}
                         Text("Shared daily Neuron budget: $neuronUsageSummary",color=muted,fontSize=9.sp)
                         if(authenticated)OutlinedButton(onClick={neuronUsageSummary="Refreshing…";cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}},modifier=Modifier.fillMaxWidth()){Text("REFRESH NEURON USAGE")}
+                        Text("Hidden Search · voice only",color=cyan,fontSize=13.sp)
+                        Text("Search: ‘search <topic>’ · Night mode: ‘night search on/off’ · Topics: ‘search topic add/remove <topic>’ · Morning: ‘morning search summary’ · Approval: ‘approve search’. Night collection only 10 PM–7 AM, charging + unmetered Wi-Fi + screen off + cool thermal state. Private Mode disables it.",color=muted,fontSize=10.sp)
+                        Text("Night Search: ${if(searchStore.enabled()&&!privateMode)"ON · pending ${searchStore.pendingCount()}" else "OFF"} · ${searchItems.size} latest live results",color=muted,fontSize=9.sp)
                         Text("Background Live",color=cyan,fontSize=13.sp)
                         Text("Android Settings → Apps → JARVIS → Battery: allow background activity where available. Allow notifications. Menu names vary by Android version and manufacturer; the persistent Live notification provides STOP.",color=muted,fontSize=10.sp)
                         Text("JARVIS blocks protected/restricted apps and credential screens. Calls, messages, posts, deletes, purchases and shares require user confirmation.",color=muted,fontSize=9.sp)
@@ -2438,5 +2509,26 @@ private fun HardwareVideoTimelinePreview(segments:List<VideoSegment>,muted:Boole
                     .background(Color(caption.backgroundColorArgb),RoundedCornerShape(8.dp)).padding(horizontal=10.dp,vertical=6.dp))
         }
         Text("CLIP ${currentIndex+1}/${segments.size} · ${currentPosition} ms",color=Color.White,fontSize=9.sp,modifier=Modifier.align(Alignment.BottomStart).background(Color.Black.copy(alpha=0.65f)).padding(5.dp))
+    }
+}
+
+@Composable
+private fun SearchResultsScreen(items:List<SearchItem>,summary:String,busy:Boolean,onClose:()->Unit,onOpen:(String)->Unit){
+    val cyan=Color(0xFF62E6FF);val muted=Color(0xFF9DB4C5)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("JARVIS · SEARCH",color=cyan,fontSize=19.sp);TextButton(onClick=onClose){Text("CLOSE",color=cyan)}}
+        Text(if(busy)"Searching public open sources…" else summary,color=Color.White,fontSize=13.sp)
+        if(items.isEmpty())Text("No verified results available. Try another topic.",color=muted,fontSize=11.sp)
+        items.forEach{item->
+            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF0B2035))){
+                Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                    Text(item.title,color=Color.White,fontSize=13.sp)
+                    Text("${item.provider} · ${item.license}",color=cyan,fontSize=9.sp)
+                    Text(item.description.take(420),color=muted,fontSize=11.sp)
+                    TextButton(onClick={onOpen(item.url)}){Text("OPEN SOURCE PAGE",color=cyan,fontSize=10.sp)}
+                }
+            }
+        }
+        Text("Live search uses public APIs/RSS only. Night staging accepts allowlisted open licences; RSS headlines are never staged. No account/private data is read.",color=muted,fontSize=9.sp)
     }
 }

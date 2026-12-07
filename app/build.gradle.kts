@@ -31,6 +31,7 @@ android {
         jniLibs.pickFirsts += "**/libc++_shared.so"
     }
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/piperRasaAssets"))
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/dailySearchAssets"))
     sourceSets.getByName("test").resources.srcDir("src/main/assets")
 }
 dependencies {
@@ -42,6 +43,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.work:work-runtime:2.10.0")
     implementation(files("libs/sherpa-onnx-2.0.3.aar"))
     implementation("com.github.csukuangfj.piper-phonemize:piper-phonemize:v1.6.1")
     implementation("androidx.media3:media3-common:1.5.1")
@@ -59,3 +61,9 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+val copyDailySearchSources by tasks.registering(Copy::class) {
+    from(rootProject.file("data_pipeline/daily_sources.json"))
+    into(layout.buildDirectory.dir("generated/dailySearchAssets"))
+}
+tasks.named("preBuild").configure { dependsOn(copyDailySearchSources) }
