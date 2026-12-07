@@ -109,6 +109,8 @@ object DeviceCommandParser {
     private fun dashboardAppRequest(input: String, installedAppNames: Collection<String>): String? {
         val value = input.trim()
         if (Regex("(?i)^read\\b").containsMatchIn(value)) return null
+        val engagement = Regex("(?i)^(.+?)\\s+(?:engagement|engagement rate|tips|comments)\\s+(?:kaattu|kaatu|kattu|show|please|evvalo|evvalavu)$").matchEntire(value)
+        if (engagement != null) return canonicalAppName(engagement.groupValues[1], installedAppNames) ?: engagement.groupValues[1]
         val suffix = "(?:\\s+(?:screen|show|kaattu|kaatu|kattu))?"
         val forMatch = Regex("(?i)^(?:(?:show|open|go to|navigate to)\\s+)?(?:the\\s+)?(?:dashboard|insights|analytics|statistics)\\s+(?:for|of)\\s+(.+?)$suffix$").matchEntire(value)
         val appFirst = Regex("(?i)^(?:(?:show|open|go to|navigate to)\\s+)?(.+?)\\s+(?:dashboard|insights|analytics|statistics)$suffix$").matchEntire(value)

@@ -254,6 +254,12 @@ private fun DashboardHolographicCard(card:com.kingston.jarvis.control.DashboardC
                 }
             }
         }
+        if(card.insights.isNotEmpty()){
+            Column(Modifier.fillMaxWidth().background(Color(0xFF0A1D2D),RoundedCornerShape(14.dp)).border(1.dp,Color(0xFF00D8F0).copy(alpha=.45f),RoundedCornerShape(14.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                Text("INSIGHTS · evidence only",color=cyan,fontSize=10.sp)
+                card.insights.forEach { Text("• "+it,color=Color.White,fontSize=10.sp,maxLines=3) }
+            }
+        }
         Spacer(Modifier.height(2.dp))
         Text("கடைசியாக update: "+card.lastUpdated,color=muted,fontSize=9.sp)
         if(card.dateRange.isNotBlank())Text("Period: "+card.dateRange,color=muted,fontSize=9.sp)
@@ -371,10 +377,24 @@ class MainActivity:ComponentActivity(){
     var dashboardReturnTab by remember{mutableStateOf("LIVE")}
     var dashboardCards by remember{mutableStateOf(emptyList<com.kingston.jarvis.control.DashboardCard>())}
     fun presentDashboardCard(appName:String,snapshot:String){
+        if(!privateMode)com.kingston.jarvis.control.DashboardSnapshotCache.save(context,appName,snapshot)
         val card=com.kingston.jarvis.control.DashboardCardFactory.fromSnapshot(context,appName,snapshot)
         dashboardCards=(dashboardCards+card).takeLast(12)
         if(tab!="DASHBOARD")dashboardReturnTab=tab
         tab="DASHBOARD"
+    }
+    fun presentCachedDashboardCard(appName:String):String {
+        if(privateMode)return "Private Mode active; dashboard cache skip panniten."
+        val cached=com.kingston.jarvis.control.DashboardSnapshotCache.load(context,appName)
+            ?: return "${appName} dashboard cache-la data illa. Background refresh innum setup aagala; app screen touch pannala."
+        val card=com.kingston.jarvis.control.DashboardCardFactory.fromSnapshot(context,appName,cached.first)
+        val ageMinutes=((System.currentTimeMillis()-cached.second).coerceAtLeast(0L)/60000L)
+        val ageText=if(ageMinutes<1)"ippodhu" else "${ageMinutes} nimidam munnaadi"
+        val cachedCard=card.copy(lastUpdated=ageText,status=card.status+" · cached snapshot")
+        dashboardCards=(dashboardCards+cachedCard).takeLast(12)
+        if(tab!="DASHBOARD")dashboardReturnTab=tab
+        tab="DASHBOARD"
+        return if(card.summary.isBlank())"Data pothaadhu. ${card.status}" else card.summary
     }
     var mode by remember{mutableIntStateOf(0)}
     var input by remember{mutableStateOf("")}
@@ -827,19 +847,18 @@ class MainActivity:ComponentActivity(){
                 ?.takeIf{it.type==com.kingston.jarvis.control.DeviceCommandType.SHOW_APP_DASHBOARD}
             if(dashboardRequest!=null){
                 liveCommandScope.launch{
-                    val action=runCatching{DeviceActionExecutor.executeDashboard(context,transcript)}.getOrNull()
-                    val message=action?.message?:"I couldn't complete the dashboard request safely."
+                    val appName=dashboardRequest.value.ifBlank { "current_app" }
+                    val message=runCatching{presentCachedDashboardCard(appName)}.getOrElse{"Dashboard cache read panna mudiyala."}
                     main.post{
                         if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
                             localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
                             voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
                             brainStepStatus="ON-DEVICE DASHBOARD · safe navigation allowlist · no cloud AI"
                             liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
-                            if(action?.sensitive!=true)saveLiveHistory(context,liveTranscript)
-                            modelLabel="LOCAL DASHBOARD · no Neurons used"
-                            presentDashboardCard(dashboardRequest.value,message)
+                            if(!privateMode)saveLiveHistory(context,liveTranscript)
+                            modelLabel="LOCAL DASHBOARD CACHE · no Neurons used"
                             mode=3
-                            speakLive(sessionId,message,replyEpoch)
+                            speakLive(sessionId,message.take(420),replyEpoch)
                         }
                     }
                 }
@@ -1515,18 +1534,18 @@ class MainActivity:ComponentActivity(){
                                     val localDeviceCommand=if(selectedUris.isEmpty())com.kingston.jarvis.control.DeviceCommandParser.parse(prompt)?.singleOrNull() else null
                                     val dashboardRequest=localDeviceCommand?.takeIf{it.type==com.kingston.jarvis.control.DeviceCommandType.SHOW_APP_DASHBOARD}
                                     if(dashboardRequest!=null){
-                                        chatBusy=true;chatSources=emptyList();taskSource="On-device dashboard";taskStatus="Opening the selected app and checking safe navigation labels";mode=2
-                                        chatMessages=chatMessages+(displayPrompt to "Checking dashboard locally…")
+                                        chatBusy=true;chatSources=emptyList();taskSource="On-device dashboard cache";taskStatus="Reading local verified cache only · active app untouched";mode=2
+                                        chatMessages=chatMessages+(displayPrompt to "Checking cached dashboard locally…")
                                         chatDraft="";keyboard?.hide()
                                         chatScope.launch{
-                                            val result=runCatching{DeviceActionExecutor.executeDashboard(context,prompt)}.getOrNull()
+                                            val appName=dashboardRequest.value.ifBlank { "current_app" }
+                                            val message=runCatching{presentCachedDashboardCard(appName)}.getOrElse{"Dashboard cache read panna mudiyala."}
                                             main.post{
                                                 chatBusy=false
-                                                val message=result?.message?:"I couldn't complete the dashboard request safely."
                                                 val updated=chatMessages.toMutableList();if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to message;chatMessages=updated
-                                                if(!privateMode&&result?.sensitive!=true)saveChatHistory(context,chatMessages)
-                                                taskStatus=if(message.startsWith("READ-ONLY DASHBOARD"))"Dashboard read verified from visible screen text" else "Dashboard not verified · no guessed numbers"
-                                                modelLabel="LOCAL DASHBOARD · no Neurons used";reply=message;presentDashboardCard(dashboardRequest.value,message);mode=if(message.startsWith("READ-ONLY DASHBOARD"))3 else 5
+                                                if(!privateMode)saveChatHistory(context,chatMessages)
+                                                taskStatus="Local cache only · active app untouched"
+                                                modelLabel="LOCAL DASHBOARD CACHE · no Neurons used";reply=message;mode=3
                                             }
                                         }
                                     }

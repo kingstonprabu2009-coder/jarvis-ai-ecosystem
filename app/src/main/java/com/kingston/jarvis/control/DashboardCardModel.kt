@@ -6,7 +6,7 @@ import java.util.UUID
 import kotlin.math.abs
 
 data class DashboardMetricCard(val key:String,val label:String,val value:String,val trend:String?=null,val trendDirection:Int=0)
-data class DashboardCard(val id:String,val appName:String,val lastUpdated:String,val status:String,val metrics:List<DashboardMetricCard>,val dateRange:String)
+data class DashboardCard(val id:String,val appName:String,val lastUpdated:String,val status:String,val metrics:List<DashboardMetricCard>,val dateRange:String,val insights:List<String> = emptyList(),val summary:String = "")
 
 /** Converts only the exact text snapshot emitted by Part A into displayable card data. */
 object DashboardCardFactory {
@@ -64,7 +64,8 @@ object DashboardCardFactory {
             if(current!=null) prefs.edit().putString(historyKey+"_value",current.toString()).putString(historyKey+"_range",range).apply()
             card
         }
-        return DashboardCard(UUID.randomUUID().toString(),appName,updated,if(metrics.isEmpty())"முக்கிய எண்கள் படிக்க முடியல" else "Accessibility-la visible-a irundha data mattum",metrics,range)
+        val insight = DashboardInsightEngine.analyze(appName, metrics)
+        return DashboardCard(UUID.randomUUID().toString(),appName,updated,if(metrics.isEmpty())"முக்கிய எண்கள் படிக்க முடியல" else "Accessibility-la visible-a irundha data mattum",metrics,range,insight.details,insight.summary)
     }
 
     private fun toNumber(match:MatchResult):Double?{

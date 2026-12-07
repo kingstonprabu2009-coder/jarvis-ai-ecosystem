@@ -1269,3 +1269,10 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - `84e3a88` — Added a scheduled daily open-data staging collector, source manifest and source documentation; **IMPLEMENTED-NOT-TESTED**.
 - `34ea28e` — Added holographic dashboard insight cards using the existing read-only dashboard snapshot path; **IMPLEMENTED-NOT-TESTED**.
 - `b61fc3f` — Added fixed-category Worker inference failure logging and phase/reason error codes for 503 responses; **IMPLEMENTED-NOT-TESTED** (local code commit only; no deploy or typecheck run in this housekeeping task).
+
+## Dashboard Part C (partial local implementation)
+- Added `DashboardInsightEngine` to calculate an interaction rate only when visible views plus at least one visible interaction metric are available; reuses Part B's prior-read trend values and does not invent benchmarks.
+- Extended the existing holographic dashboard card with evidence-only insight details and added a local snapshot cache. Cache persistence is disabled in Private Mode and strips non-metric visible lines so comment authors/text are not persisted as dashboard cache data.
+- Dashboard display requests now read the local cache only and do not open or navigate the active app. The card reports when no cached snapshot exists; the idle/screen-off/charging refresh scheduler is NOT implemented.
+- Dashboard Part C remains incomplete: no idle background refresh, stale-cache refresh approval flow, Cloud Brain tips/idea request, comments theme/content-idea analysis, Neuron budget logging/80% guard, or complete Tamil/English/Tanglish follow-up command handling. No claims of these features being available.
+- IMPLEMENTED-NOT-TESTED. No build, tests, CI, push, Worker/D1/secrets access, or device UI actions performed for this change.
