@@ -67,14 +67,14 @@ class OpenSearchRepository {
         };return result
     }
     private fun huggingFace(q:String,topic:String=q,kind:String="datasets"):List<SearchItem>{
-        val data=getJson("https://huggingface.co/api/$kind?search=${enc(q)}&limit=12&full=true")
+        val data=getJsonArray("https://huggingface.co/api/$kind?search=${enc(q)}&limit=12&full=true")
         val result=mutableListOf<SearchItem>();for(i in 0 until data.length()){
             val p=data.getJSONObject(i);val id=p.optString("id");val card=p.optJSONObject("cardData")?:JSONObject();val lic=card.optString("license");val desc=card.optString("description").ifBlank{p.optString("pipeline_tag")};val url="https://huggingface.co/$kind/$id"
             if(SearchSafetyPolicy.accept(id,desc,lic,url))result+=SearchItem(SearchSafetyPolicy.stableId("Hugging Face $kind",id),"Hugging Face $kind",id,desc,url,SearchSafetyPolicy.normalizeLicense(lic),topic)
         };return result
     }
     private fun kaggle(q:String,topic:String=q):List<SearchItem>{
-        val data=getJson("https://www.kaggle.com/api/v1/datasets/list?search=${enc(q)}&pageSize=10")
+        val data=getJsonArray("https://www.kaggle.com/api/v1/datasets/list?search=${enc(q)}&pageSize=10")
         val result=mutableListOf<SearchItem>();for(i in 0 until data.length()){
             val p=data.getJSONObject(i);val ref=p.optString("ref");val title=p.optString("title");val desc=p.optString("subtitle");val lic=p.optString("licenseName").ifBlank{p.optString("license")};val url="https://www.kaggle.com/datasets/$ref"
             if(ref.isNotBlank()&&SearchSafetyPolicy.accept(title,desc,lic,url))result+=SearchItem(SearchSafetyPolicy.stableId("Kaggle",ref),"Kaggle",title,desc,url,SearchSafetyPolicy.normalizeLicense(lic),topic)
@@ -90,6 +90,7 @@ class OpenSearchRepository {
     }
     private fun enc(value:String)=URLEncoder.encode(value,Charsets.UTF_8.name())
     private fun getJson(url:String)=JSONObject(String(getBytes(url,2_000_000),Charsets.UTF_8))
+    private fun getJsonArray(url:String)=JSONArray(String(getBytes(url,2_000_000),Charsets.UTF_8))
     private fun getBytes(url:String,max:Int):ByteArray{
         var attempt=0;var last:Exception?=null;var retryDelayMs=500L
         while(attempt<2){var c:HttpURLConnection?=null;try{c=URL(url).openConnection() as HttpURLConnection;c.connectTimeout=8000;c.readTimeout=12000;c.setRequestProperty("User-Agent","JARVIS-Open-Search/1.0 (metadata only)");c.setRequestProperty("Accept","application/json, application/rss+xml, application/xml");val code=c.responseCode;if(code !in 200..299){if(code==429||code==503){val retry=c.getHeaderField("Retry-After")?.toLongOrNull()?.times(1000L);if(retry!=null&&retry>15_000L)retryDelayMs=16_000L else if(retry!=null)retryDelayMs=retry};throw SearchHttpException(code)};val bytes=c.inputStream.use{input->val out=ByteArrayOutputStream();val buffer=ByteArray(8192);while(true){val n=input.read(buffer);if(n<0)break;if(out.size()+n>max)throw IOException("Response too large");out.write(buffer,0,n)};out.toByteArray()};Thread.sleep(250L);return bytes}catch(e:Exception){last=e;val transient=when(e){is SearchHttpException->e.status==429||e.status==503;is IOException->true;else->false};if(!transient||attempt>=1||retryDelayMs>15_000L)throw e;attempt++;Thread.sleep(retryDelayMs)}finally{c?.disconnect()}}
