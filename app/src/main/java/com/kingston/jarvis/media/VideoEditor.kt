@@ -7,11 +7,14 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
@@ -35,6 +38,8 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.EncoderSelector
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Size
 import androidx.media3.effect.OverlaySettings
@@ -43,6 +48,21 @@ import java.io.File
 
 data class SpeedKeyframe(val timeMs:Long,val speed:Float)
 data class VideoExportResult(val file:File,val mediaStoreUri:Uri?)
+private data class VideoOutputCheck(val durationMs:Long,val error:String?=null,val actualFps:Int?=null,val actualMime:String?=null)
+
+private data class ActiveVideoExport(
+    val transformer: Transformer,
+    val output: File,
+    val journal: VideoExportJournal,
+    val handler: Handler,
+    val monitor: Runnable,
+    var userCancelled: Boolean = false,
+    var safetyStopReason: String? = null
+)
+
+private object VideoExportActive {
+    @Volatile var current: ActiveVideoExport? = null
+}
 
 @OptIn(UnstableApi::class)
 class SpeedRampProvider(keyframes:List<SpeedKeyframe>):SpeedProvider{
@@ -64,20 +84,44 @@ class VideoEditor(private val context:Context){
             Handler(Looper.getMainLooper()).post { exportProject(project,onProgress,onFinished) }
             return
         }
+        if(VideoExportActive.current!=null){onFinished(Result.failure(IllegalStateException("An export is already running. / ஏற்றுமதி ஏற்கனவே இயங்குகிறது.")));return}
         if(project.segments.isEmpty()){onFinished(Result.failure(IllegalArgumentException("At least one main video clip is required")));return}
         if(project.meeshoMode&&project.segments.any{it.productName.isBlank()||it.priceBadge.isBlank()}){onFinished(Result.failure(IllegalArgumentException("Add the supplied product name and individual price badge for every Meesho clip.")));return}
         val videoTracks=VideoTrackPlanner.effectiveTracks(project)
         if(videoTracks.isEmpty()){onFinished(Result.failure(IllegalArgumentException("At least one video track is required")));return}
+        val capabilities = runCatching { VideoExportPolicy.detect(context) }.getOrElse { onFinished(Result.failure(IllegalStateException("Could not inspect this device's video codecs. / இந்த சாதனத்தின் வீடியோ கோடெக்குகளைச் சரிபார்க்க முடியவில்லை."))); return }
+        val choice = runCatching { VideoExportPolicy.choose(capabilities, project.aspectRatio, VideoExportOverrideStore.get(context)) }.getOrElse { onFinished(Result.failure(it)); return }
+        val thermal = VideoExportSafety.thermalStatus(context)
+        if (Build.VERSION.SDK_INT >= 29 && thermal >= PowerManager.THERMAL_STATUS_SEVERE) {
+            onProgress("Device is too hot to start export; let it cool and retry. / சாதனம் அதிகமாக சூடாக உள்ளது; குளிர்ந்த பிறகு மீண்டும் முயற்சிக்கவும்.")
+            onFinished(Result.failure(IllegalStateException("Thermal safety stopped export. / அதிக வெப்பத்தால் ஏற்றுமதி தொடங்கப்படவில்லை."))); return
+        }
+        if (VideoExportSafety.availableMemoryBytes(context) < 96L * VideoExportPreflight.MIB) {
+            onProgress("Not enough free memory; close other apps and retry. / நினைவகம் போதவில்லை; மற்ற செயலிகளை மூடி மீண்டும் முயற்சிக்கவும்.")
+            onFinished(Result.failure(IllegalStateException("Low available memory. / பயன்பாட்டிற்கு நினைவகம் போதவில்லை."))); return
+        }
         val exportDir=File(context.getExternalFilesDir(null)?:context.filesDir,"exports")
-        if(!exportDir.exists()&&!exportDir.mkdirs()){onFinished(Result.failure(IllegalStateException("Could not create the export folder")));return}
-        val output=File(exportDir,"JARVIS-REEL-1080P-${System.currentTimeMillis()}.mp4")
+        if(!exportDir.exists()&&!exportDir.mkdirs()){onFinished(Result.failure(IllegalStateException("Could not create the export folder / ஏற்றுமதி கோப்புறையை உருவாக்க முடியவில்லை")));return}
+        val estimatedDurationMs = videoTracks.first().segments.sumOf { clipDurationMs(it) }.coerceAtLeast(1L)
+        val requiredBytes = VideoExportPreflight.requiredBytes(estimatedDurationMs, choice.width, choice.height, choice.fps)
+        val availableBytes = VideoExportPreflight.availableBytes(exportDir)
+        if (!VideoExportPreflight.hasEnoughSpace(availableBytes, requiredBytes)) {
+            onProgress("Low storage: need about ${requiredBytes / VideoExportPreflight.MIB} MiB, available ${availableBytes / VideoExportPreflight.MIB} MiB. / சேமிப்பிடம் போதவில்லை.")
+            onFinished(Result.failure(IllegalStateException("Low storage. Free space and retry. / சேமிப்பிடம் போதவில்லை; இடத்தை காலி செய்து மீண்டும் முயற்சிக்கவும்."))); return
+        }
+        val output=File(exportDir,"JARVIS-REEL-${choice.width}x${choice.height}-${choice.fps}fps-${System.currentTimeMillis()}.mp4")
+        val journal = VideoExportJournal(context)
+        try { journal.begin(output.absolutePath, project) } catch (error: Exception) {
+            onFinished(Result.failure(IllegalStateException("Could not save export recovery state. / ஏற்றுமதி மீட்பு நிலையைச் சேமிக்க முடியவில்லை.",error)))
+            return
+        }
         val exportStartedAtMs=SystemClock.elapsedRealtime()
         val audioTracks=AudioTrackPlanner.effectiveTracks(project)
         val overlays=mutableListOf<Pair<BitmapOverlay,Bitmap>>()
         val temporaryFiles=mutableListOf<File>()
         try{
-            val width=if(project.aspectRatio=="16:9")1920 else 1080
-            val height=if(project.aspectRatio=="16:9")1080 else 1920
+            val width=choice.width
+            val height=choice.height
             val sequences=mutableListOf<EditedMediaItemSequence>()
             val transitionInputs=mutableMapOf<Int,TimelineClipPlacement>()
             val transitionSegments=mutableMapOf<Int,VideoSegment>()
@@ -164,7 +208,7 @@ class VideoEditor(private val context:Context){
                             effects.add(0,pairedSpeedEffects.second)
                         }
                     }
-                    EditedMediaItem.Builder(media).setFrameRate(30).setRemoveAudio(removeSourceAudio).setEffects(Effects(audioProcessors,effects)).build()
+                    EditedMediaItem.Builder(media).setFrameRate(choice.fps).setRemoveAudio(removeSourceAudio).setEffects(Effects(audioProcessors,effects)).build()
                 }
                 if(trackIndex==0){
                     val durations=track.segments.mapIndexed{index,segment->clipDurationMs(segment).takeIf{it>0L}?:((segment.endMs?:0L)-segment.startMs).coerceAtLeast(1L)}
@@ -175,7 +219,7 @@ class VideoEditor(private val context:Context){
                         if(placement.startMs>0L){
                             val transparentFrame=createTransparentFrameFile(width,height);temporaryFiles+=transparentFrame
                             val blankMedia=MediaItem.Builder().setUri(Uri.fromFile(transparentFrame)).setImageDurationMs(placement.startMs).build()
-                            sequenceBuilder.addItem(EditedMediaItem.Builder(blankMedia).setDurationUs(placement.startMs*1000L).setFrameRate(30).setRemoveAudio(true).build())
+                            sequenceBuilder.addItem(EditedMediaItem.Builder(blankMedia).setDurationUs(placement.startMs*1000L).setFrameRate(choice.fps).setRemoveAudio(true).build())
                         }
                         sequenceBuilder.addItem(item)
                         val inputId=sequences.size
@@ -189,7 +233,7 @@ class VideoEditor(private val context:Context){
                     if(trackOffsetMs>0L){
                         val transparentFrame=createTransparentFrameFile(width,height);temporaryFiles+=transparentFrame
                         val blankMedia=MediaItem.Builder().setUri(Uri.fromFile(transparentFrame)).setImageDurationMs(trackOffsetMs).build()
-                        val blankItem=EditedMediaItem.Builder(blankMedia).setDurationUs(trackOffsetMs*1000L).setFrameRate(30).setRemoveAudio(true).build()
+                        val blankItem=EditedMediaItem.Builder(blankMedia).setDurationUs(trackOffsetMs*1000L).setFrameRate(choice.fps).setRemoveAudio(true).build()
                         sequenceBuilder.addItem(blankItem)
                     }
                     sequenceBuilder.addItems(videoItems)
@@ -219,21 +263,123 @@ class VideoEditor(private val context:Context){
                 }
             }
             val composition=Composition.Builder(sequences).setVideoCompositorSettings(compositorSettings).build()
-            val transformer=Transformer.Builder(context).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC).addListener(object:Transformer.Listener{
+            val encoderFactory=DefaultEncoderFactory.Builder(context)
+                .setVideoEncoderSelector(EncoderSelector.DEFAULT)
+                .setEnableFallback(true)
+                .build()
+            val transformer=Transformer.Builder(context).setEncoderFactory(encoderFactory).setVideoMimeType(choice.mime).setAudioMimeType(MimeTypes.AUDIO_AAC).addListener(object:Transformer.Listener{
                 override fun onCompleted(composition:Composition,exportResult:ExportResult){
+                    stopSafetyMonitor()
                     releaseOverlays(overlays)
                     temporaryFiles.forEach{runCatching{it.delete()}}
-                    val published=publishToMediaStore(output)
+                    VideoExportActive.current = null
                     val renderMs=SystemClock.elapsedRealtime()-exportStartedAtMs
-                    onProgress(if(published!=null)"1080p export saved to Movies/JARVIS · ${output.length()} bytes · ${videoTracks.size} video tracks · render ${renderMs} ms" else "1080p export saved in app exports · ${output.length()} bytes · ${videoTracks.size} video tracks · render ${renderMs} ms")
-                    onFinished(Result.success(VideoExportResult(output,published)))
+                    val actualEncoder = runCatching {
+                        exportResult.javaClass.methods.firstOrNull { it.name == "getVideoEncoderName" }?.invoke(exportResult)?.toString()
+                            ?: exportResult.javaClass.fields.firstOrNull { it.name == "videoEncoderName" }?.get(exportResult)?.toString()
+                    }.getOrNull()
+                    Thread({
+                        val verification = verifyOutput(output, width, height, estimatedDurationMs)
+                        if (verification.error != null) {
+                            VideoExportSpeedLog.write(context, choice, verification.durationMs.takeIf { it > 0L } ?: estimatedDurationMs, renderMs, actualEncoder, null, "VERIFY_FAILED")
+                            output.delete(); journal.fail()
+                            Handler(Looper.getMainLooper()).post {
+                                onProgress("Export verification failed: ${verification.error} / ஏற்றுமதி சரிபார்ப்பு தோல்வியடைந்தது.")
+                                onFinished(Result.failure(IllegalStateException(verification.error)))
+                            }
+                        } else {
+                            VideoExportSpeedLog.write(context, choice, verification.durationMs, renderMs, actualEncoder, capabilities.codecs.firstOrNull { it.encoder && it.name == actualEncoder }?.hardware, actualFps = verification.actualFps, actualMime = verification.actualMime)
+                            journal.complete()
+                            val published=publishToMediaStore(output)
+                            Handler(Looper.getMainLooper()).post {
+                                onProgress(if(published!=null)"Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} export saved to Movies/JARVIS · ${output.length()} bytes · ${renderMs} ms" else "Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} export saved in app exports · ${output.length()} bytes · ${renderMs} ms")
+                                onFinished(Result.success(VideoExportResult(output,published)))
+                            }
+                        }
+                    },"JarvisExportFinalize").start()
                 }
-                override fun onError(composition:Composition,exportResult:ExportResult,exportException:ExportException){releaseOverlays(overlays);temporaryFiles.forEach{runCatching{it.delete()}};val renderMs=SystemClock.elapsedRealtime()-exportStartedAtMs;onProgress("Export failed: ${exportException.errorCodeName} · elapsed ${renderMs} ms");onFinished(Result.failure(exportException))}
+                override fun onError(composition:Composition,exportResult:ExportResult,exportException:ExportException){
+                    stopSafetyMonitor();releaseOverlays(overlays);temporaryFiles.forEach{runCatching{it.delete()}};output.delete()
+                    val active=VideoExportActive.current
+                    val reason=active?.safetyStopReason
+                    if(active?.userCancelled==true)journal.cancel() else if(reason==null)journal.fail()
+                    val renderMs=SystemClock.elapsedRealtime()-exportStartedAtMs
+                    val message=when { active?.userCancelled==true -> "Export cancelled. / ஏற்றுமதி ரத்து செய்யப்பட்டது."; reason!=null -> reason; else -> "Export failed: ${exportException.errorCodeName}. / ஏற்றுமதி தோல்வியடைந்தது." }
+                    VideoExportSpeedLog.write(context, choice, estimatedDurationMs, renderMs, null, null, if(active?.userCancelled==true)"CANCELLED" else if(reason!=null)"SAFETY_STOP" else "FAILED")
+                    onProgress("$message · ${renderMs} ms")
+                    VideoExportActive.current=null
+                    onFinished(Result.failure(IllegalStateException(message,exportException)))
+                }
             }).build()
+            val handler = Handler(Looper.getMainLooper())
+            lateinit var monitor: Runnable
+            monitor = Runnable {
+                val current = VideoExportActive.current
+                if (current != null && current.transformer === transformer) {
+                    val thermalNow = VideoExportSafety.thermalStatus(context)
+                    val memoryNow = VideoExportSafety.availableMemoryBytes(context)
+                    val stopReason = VideoExportSafetyPolicy.stopReason(Build.VERSION.SDK_INT >= 29, thermalNow, memoryNow)
+                    val reason = when(stopReason) {
+                        "THERMAL" -> "Export stopped for thermal safety. Let the phone cool, then resume. / அதிக வெப்பத்தால் ஏற்றுமதி நிறுத்தப்பட்டது; குளிர்ந்த பிறகு Resume செய்யவும்."
+                        "MEMORY" -> "Export stopped because available memory became critically low. Resume after closing other apps. / நினைவகம் மிகவும் குறைந்ததால் ஏற்றுமதி நிறுத்தப்பட்டது."
+                        else -> null
+                    }
+                    if (reason != null) { current.safetyStopReason=reason; transformer.cancel() }
+                    else handler.postDelayed(monitor, 3000L)
+                }
+            }
+            VideoExportActive.current=ActiveVideoExport(transformer,output,journal,handler,monitor)
+            handler.postDelayed(monitor,3000L)
             val clipCount=videoTracks.sumOf{it.segments.size}
-            onProgress("Rendering $clipCount clips across ${videoTracks.size} composited video tracks · ${audioTracks.size} parallel SFX tracks · $width×$height · H.264/AAC · MediaCodec…")
+            onProgress("Rendering $clipCount clips · ${videoTracks.size} video tracks · ${audioTracks.size} SFX tracks · ${width}×${height} · ${choice.fps}fps · ${if(choice.mime==android.media.MediaFormat.MIMETYPE_VIDEO_HEVC)"HEVC" else "H.264"} · ${when(choice.preferredHardware){true->"hardware preferred";false->"software fallback available";null->"platform encoder selector"}}…")
             transformer.start(composition,output.absolutePath)
-        }catch(e:Exception){releaseOverlays(overlays);temporaryFiles.forEach{runCatching{it.delete()}};onFinished(Result.failure(e))}
+        }catch(e:Exception){
+            VideoExportActive.current?.takeIf { it.output == output }?.let { active -> active.handler.removeCallbacks(active.monitor) }
+            if(VideoExportActive.current?.output==output)VideoExportActive.current=null
+            journal.fail();output.delete();releaseOverlays(overlays);temporaryFiles.forEach{runCatching{it.delete()}}
+            VideoExportSpeedLog.write(context, choice, estimatedDurationMs, SystemClock.elapsedRealtime()-exportStartedAtMs, null, null, "SETUP_FAILED")
+            onFinished(Result.failure(e))
+        }
+    }
+
+    private fun stopSafetyMonitor(){
+        VideoExportActive.current?.let{it.handler.removeCallbacks(it.monitor)}
+    }
+
+    private fun verifyOutput(file:File,width:Int,height:Int,expectedDurationMs:Long):VideoOutputCheck{
+        if(!file.isFile||file.length()<=0L)return VideoOutputCheck(0L,"Export output file is missing or empty.")
+        val retriever=MediaMetadataRetriever()
+        return try{
+            retriever.setDataSource(file.absolutePath)
+            val duration=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:0L
+            val encodedWidth=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()?:0
+            val encodedHeight=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?:0
+            val rotation=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()?:0
+            val actualWidth=if(rotation%180!=0)encodedHeight else encodedWidth
+            val actualHeight=if(rotation%180!=0)encodedWidth else encodedHeight
+            val error=VideoExportVerificationPolicy.error(width,height,expectedDurationMs,encodedWidth,encodedHeight,rotation,duration)
+            val extractor=MediaExtractor()
+            var actualMime:String?=null
+            val actualFps=runCatching {
+                extractor.setDataSource(file.absolutePath)
+                val track=(0 until extractor.trackCount).firstOrNull { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/")==true } ?: return@runCatching null
+                val format=extractor.getTrackFormat(track)
+                actualMime=format.getString(MediaFormat.KEY_MIME)
+                if(format.containsKey(MediaFormat.KEY_FRAME_RATE))format.getInteger(MediaFormat.KEY_FRAME_RATE).takeIf{it>0} else null
+            }.getOrNull()
+            runCatching{extractor.release()}
+            VideoOutputCheck(duration,error,actualFps,actualMime)
+        }catch(error:Exception){VideoOutputCheck(0L,"Export verification failed: ${error.message?:"could not read output metadata"}.")}
+        finally{runCatching{retriever.release()}}
+    }
+
+    companion object {
+        fun isExportRunning():Boolean = VideoExportActive.current != null
+        fun cancelCurrentExport(){
+            val active=VideoExportActive.current?:return
+            active.userCancelled=true
+            active.transformer.cancel()
+        }
     }
 
     private fun createTransparentFrameFile(width:Int,height:Int):File{

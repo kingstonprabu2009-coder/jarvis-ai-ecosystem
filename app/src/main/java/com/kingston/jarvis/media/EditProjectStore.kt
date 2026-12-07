@@ -32,7 +32,7 @@ class EditProjectStore(context:Context){
         }
     }
 
-    fun save(project:VideoEditProject){
+    fun save(project:VideoEditProject,durable:Boolean=false){
         val clips=encodeSegments(project.segments)
         val sfx=JSONArray().apply{project.sfxUris.forEach{put(it.toString())}}
         val audioTracks=JSONArray().apply{project.audioTracks.forEach{track->put(JSONObject().put("name",track.name).put("clips",JSONArray().apply{track.clips.forEach{put(it.toString())}}))}}
@@ -41,7 +41,8 @@ class EditProjectStore(context:Context){
             .put("speed",project.speed.toDouble()).put("speed_ramp",project.speedRamp)
             .put("saturation",project.saturation.toDouble()).put("lightness",project.lightness.toDouble()).put("hue",project.hue.toDouble())
             .put("title",project.title).put("caption",project.caption).put("meesho",project.meeshoMode).put("mute_source_audio",project.muteSourceAudio)
-        prefs.edit().putString("project",json.toString()).apply()
+        val editor=prefs.edit().putString("project",json.toString())
+        if(durable)editor.commit() else editor.apply()
     }
 
     fun load():VideoEditProject? = runCatching{

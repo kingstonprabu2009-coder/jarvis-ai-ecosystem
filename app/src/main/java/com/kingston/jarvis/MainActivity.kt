@@ -66,6 +66,11 @@ import com.kingston.jarvis.control.SpeechCommandNormalizer
 import com.kingston.jarvis.brain.LocalModelManager
 import com.kingston.jarvis.media.VideoEditor
 import com.kingston.jarvis.media.VideoExportResult
+import com.kingston.jarvis.media.VideoExportPolicy
+import com.kingston.jarvis.media.VideoExportChoice
+import com.kingston.jarvis.media.DeviceVideoCapabilities
+import com.kingston.jarvis.media.VideoExportOverrideStore
+import com.kingston.jarvis.media.VideoExportJournal
 import com.kingston.jarvis.media.AudioTrack
 import com.kingston.jarvis.media.AudioTrackPlanner
 import com.kingston.jarvis.media.MotionKeyframe
@@ -1413,6 +1418,7 @@ class MainActivity:ComponentActivity(){
                             }
                         }
                         if(localEditSummary.isNotBlank())Text(localEditSummary,color=cyan,fontSize=10.sp,modifier=Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(8.dp))
+                        if(VideoEditor.isExportRunning()) OutlinedButton(onClick={VideoEditor.cancelCurrentExport()},modifier=Modifier.fillMaxWidth()){Text("CANCEL CURRENT EXPORT")}
                         if(pendingEditExport){
                             Text("EDIT PLAN READY · export has not started",color=green,fontSize=10.sp)
                             Button(onClick={
@@ -1792,12 +1798,40 @@ private fun VideoEditorScreen(
     var meeshoPrompt by remember{mutableStateOf("")}
     var lastExportUri by remember{mutableStateOf<Uri?>(null)}
     var editorMessage by remember{mutableStateOf("")}
+    var exportOverride by remember{mutableStateOf(VideoExportOverrideStore.get(context))}
+    var detectedExportChoice by remember{mutableStateOf<VideoExportChoice?>(null)}
+    var detectedCapabilities by remember{mutableStateOf<DeviceVideoCapabilities?>(null)}
+    LaunchedEffect(exportOverride,editProject.aspectRatio) {
+        val detected = withContext(Dispatchers.IO) { runCatching { VideoExportPolicy.detect(context) }.getOrNull() }
+        detectedCapabilities = detected
+        detectedExportChoice = detected?.let { runCatching { VideoExportPolicy.choose(it,editProject.aspectRatio,exportOverride) }.getOrNull() }
+    }
     val firstPreviewUri=editProject.segments.firstOrNull()?.uri
     var previewPlayheadMs by remember(firstPreviewUri){mutableLongStateOf(0L)}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
         TextButton(onClick=onBack){Text("← WORKSPACE",color=cyan)}
-        Text("VIDEO WORKBENCH · 1080P",color=cyan,fontSize=18.sp)
-        Text("Media3 GPU decode preview · hardware export · local autosave + undo",color=muted,fontSize=10.sp)
+        Text("VIDEO WORKBENCH · ADAPTIVE EXPORT",color=cyan,fontSize=18.sp)
+        Text("Device codec detection · automatic quality · local autosave + undo",color=muted,fontSize=10.sp)
+        Text("Export quality override",color=Color.White,fontSize=10.sp)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
+            listOf(VideoExportPolicy.AUTO to "AUTO",VideoExportPolicy.FULL_HD_30 to "1080p30",VideoExportPolicy.FULL_HD_60 to "1080p60",VideoExportPolicy.HD_30 to "720p30").forEach { (value,label) ->
+                TextButton(onClick={exportOverride=value;VideoExportOverrideStore.set(context,value)},modifier=Modifier.weight(1f)) { Text(label,color=if(exportOverride==value)cyan else muted,fontSize=9.sp) }
+            }
+        }
+        if(Build.VERSION.SDK_INT<29) Text("This Android version does not expose hardware-codec flags; Media3 uses the platform encoder selector.",color=muted,fontSize=9.sp)
+        detectedCapabilities?.let { caps ->
+            val largest = (caps.h264Encoders + caps.hevcEncoders).maxByOrNull { it.maxWidth.toLong()*it.maxHeight }
+            val largestDecoder = caps.videoDecoders.maxByOrNull { it.maxWidth.toLong()*it.maxHeight }
+            Text("Codec inventory: ${caps.h264Encoders.count{it.hardware==true}} known hardware H.264 encoders · ${caps.hevcEncoders.count{it.hardware==true}} known hardware HEVC encoders · ${caps.h264Decoders.count{it.hardware==true}} known H.264 decoders · ${caps.hevcDecoders.count{it.hardware==true}} known HEVC decoders · RAM class ${caps.memoryClassMb} MiB",color=muted,fontSize=9.sp)
+            if(largest!=null)Text("Reported encoder maximum: ${largest.maxWidth}×${largest.maxHeight} · max 1080p ${largest.maxFps1080}fps · max any-size ${largest.maxFps}fps",color=muted,fontSize=9.sp)
+            if(largestDecoder!=null)Text("Reported decoder maximum: ${largestDecoder.maxWidth}×${largestDecoder.maxHeight} · up to ${largestDecoder.maxFps}fps",color=muted,fontSize=9.sp)
+        }
+        detectedExportChoice?.let { choice -> Text("Selected: ${choice.width}×${choice.height} · ${choice.fps}fps · ${if(choice.mime==android.media.MediaFormat.MIMETYPE_VIDEO_HEVC)"HEVC" else "H.264"} · ${when(choice.preferredHardware){true->"hardware preferred";false->"software fallback";null->"platform selector"}} · ${if(choice.weakDevice)"conservative device profile" else "full device profile"}",color=cyan,fontSize=10.sp) }
+        if(VideoExportJournal(context).needsRecovery() && editProject.segments.isNotEmpty() && !VideoEditor.isExportRunning()) {
+            Text(VideoExportJournal(context).recoveryMessage().orEmpty(),color=Color(0xFFFFC66D),fontSize=10.sp)
+            OutlinedButton(onClick={onExportProject(editProject){result->editorMessage=if(result.isSuccess)"Recovered export completed." else "Resume failed: ${result.exceptionOrNull()?.message?:"unknown error"}"}},modifier=Modifier.fillMaxWidth()){Text("RESUME INTERRUPTED EXPORT · RESTART FROM BEGINNING")}
+        }
+        if(renderStatus.contains("Rendering",true) && VideoEditor.isExportRunning()) OutlinedButton(onClick={VideoEditor::cancelCurrentExport},modifier=Modifier.fillMaxWidth()){Text("CANCEL EXPORT") }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
             Button(onClick=onPickVideo,modifier=Modifier.weight(1f)){Text("MAIN CLIPS",fontSize=10.sp)}
             OutlinedButton(onClick=onPickOverlayVideo,modifier=Modifier.weight(1f)){Text("ADD VIDEO TRACK",fontSize=10.sp)}
@@ -1838,7 +1872,7 @@ private fun VideoEditorScreen(
             OutlinedButton(onClick={val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS Meesho reel prompt",meeshoPrompt));editorMessage="Meesho prompt copied"},modifier=Modifier.fillMaxWidth()){Text("COPY PROMPT")}
         }
         if(editProject.meeshoMode&&editProject.segments.any{it.productName.isBlank()||it.priceBadge.isBlank()})Text("Enter a supplied product name and price for every clip before exporting a Meesho reel.",color=cyan,fontSize=10.sp)
-        Button(onClick={onExportProject(editProject){result->lastExportUri=if(result.isSuccess)result.getOrNull()?.mediaStoreUri else null;editorMessage=if(result.isSuccess)"Export complete · Share is ready" else "Export failed · ${result.exceptionOrNull()?.message?:"unknown error"}"}},modifier=Modifier.fillMaxWidth(),enabled=editProject.segments.isNotEmpty()&&(!editProject.meeshoMode||editProject.segments.all{it.productName.isNotBlank()&&it.priceBadge.isNotBlank()}) ){Text("EXPORT 1080P REEL")}
+        Button(onClick={onExportProject(editProject){result->lastExportUri=if(result.isSuccess)result.getOrNull()?.mediaStoreUri else null;editorMessage=if(result.isSuccess)"Export complete · Share is ready" else "Export failed · ${result.exceptionOrNull()?.message?:"unknown error"}"}},modifier=Modifier.fillMaxWidth(),enabled=editProject.segments.isNotEmpty()&&(!editProject.meeshoMode||editProject.segments.all{it.productName.isNotBlank()&&it.priceBadge.isNotBlank()}) ){Text("EXPORT ADAPTIVE-QUALITY REEL")}
         if(lastExportUri!=null)OutlinedButton(onClick={
             val share=Intent(Intent.ACTION_SEND).apply{type="video/mp4";putExtra(Intent.EXTRA_STREAM,lastExportUri);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)}
             context.startActivity(Intent.createChooser(share,"Share JARVIS video"))
@@ -1847,7 +1881,7 @@ private fun VideoEditorScreen(
         Text("Render: $renderStatus",color=Color.White,fontSize=10.sp)
         Text("Implemented: full multi-clip preview; overlapping Media3 clip transitions (crossfade, zoom, swipe/slide, whip, flash and approximate glitch); animated Tamil/English caption presets with word highlight, outline, shadow and box; trim, speed/transform keyframes, HSL grade, overlays, autosave and undo. Export uses the same timeline.",color=muted,fontSize=10.sp)
         Text("Still unfinished: automatic beat detection, masks/chroma key, background removal, object tracking, stabilization, advanced noise cleanup, voice corrections, advanced templates and external editor control. Screen recording is not included in the FPS sample recorder.",color=muted,fontSize=10.sp)
-        Text("POCO M3: 1080p output and a 30fps maximum are configured; Android selects an available encoder. Multi-effect rendering and 4K source files may be slow or memory-limited. Real-device export speed, heat and quality are NEEDS-USER-TEST.",color=cyan,fontSize=10.sp)
+        Text("Automatic codec selection checks available H.264/HEVC encoders, decoder capabilities, supported frame size/rate and device RAM. Export logs are stored only in app-private storage. Thermal or critical-memory conditions stop the render safely; resume restarts it from the beginning. Real-device codec choice, speed, thermal response and output compatibility remain NEEDS-USER-TEST.",color=cyan,fontSize=10.sp)
     }
 }
 

@@ -8,6 +8,8 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.media.MediaCodecList
+import android.os.Build
 import android.net.Uri
 import com.kingston.jarvis.workspace.WorkspaceFolderStore
 import java.io.File
@@ -177,6 +179,9 @@ class ReferenceVideoAnalyzer(private val context: Context) {
             r.setDataSource(context, uri)
             val duration = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             require(duration > 0L) { "Could not read reference video duration." }
+            val cache = VideoStyleProfileStore(context)
+            val cacheKey = cache.cacheKey(uri, duration)
+            cache.loadCached(cacheKey)?.let { return it }
             val fps = sourceFrameRate(uri).coerceIn(12f, 120f)
             val frameStepMs = (1000f / fps).toLong().coerceAtLeast(1L)
             val interval = max(180L, (duration / 900L).coerceAtLeast(1L))
@@ -184,7 +189,7 @@ class ReferenceVideoAnalyzer(private val context: Context) {
             var previous: ByteArray? = null
             var time = 0L
             while (time < duration) {
-                val bitmap = r.getFrameAtTime(time * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                val bitmap = scaledFrame(r, time)
                 if (bitmap != null) {
                     val pair = signature(bitmap, time, previous)
                     coarse += pair.first; previous = pair.second; bitmap.recycle()
@@ -195,16 +200,23 @@ class ReferenceVideoAnalyzer(private val context: Context) {
             val frames = mutableListOf<VideoFrameSignature>()
             previous = null
             refinedTimes.forEach { frameTime ->
-                val bitmap = r.getFrameAtTime(frameTime * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                val bitmap = scaledFrame(r, frameTime)
                 if (bitmap != null) {
                     val pair = signature(bitmap, frameTime, previous)
                     frames += pair.first; previous = pair.second; bitmap.recycle()
                 }
             }
             val audio = runCatching { LocalAudioBeatAnalyzer(context).analyze(uri) }.getOrDefault(VideoAudioBeatMap(null, emptyList(), 0f))
-            return VideoStyleAnalyzerLogic.buildProfile(duration, frameStepMs, frames, audio, interval)
+            val profile = VideoStyleAnalyzerLogic.buildProfile(duration, frameStepMs, frames, audio, interval)
+            runCatching { cache.saveCached(cacheKey, profile) }
+            return profile
         } finally { runCatching { r.release() } }
     }
+
+    @Suppress("DEPRECATION")
+    private fun scaledFrame(retriever: MediaMetadataRetriever, timeMs: Long): Bitmap? =
+        if (Build.VERSION.SDK_INT >= 27) runCatching { retriever.getScaledFrameAtTime(timeMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST, 256, 144) }.getOrNull()
+        else retriever.getFrameAtTime(timeMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
 
     private fun sourceFrameRate(uri: Uri): Float {
         val extractor = MediaExtractor()
@@ -285,7 +297,13 @@ private class LocalAudioBeatAnalyzer(private val context: Context) {
             val format = extractor.getTrackFormat(track)
             val mime = format.getString(MediaFormat.KEY_MIME) ?: return VideoAudioBeatMap(null, emptyList(), 0f)
             extractor.selectTrack(track)
-            val decoder = MediaCodec.createDecoderByType(mime)
+            val preferredHardwareDecoder = runCatching {
+                MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { info ->
+                    !info.isEncoder && mime in info.supportedTypes && Build.VERSION.SDK_INT >= 29 && info.isHardwareAccelerated
+                }?.name
+            }.getOrNull()
+            val decoder = preferredHardwareDecoder?.let { runCatching { MediaCodec.createByCodecName(it) }.getOrNull() }
+                ?: MediaCodec.createDecoderByType(mime)
             codec = decoder
             decoder.configure(format, null, null, 0)
             decoder.start()
@@ -390,12 +408,42 @@ private class LocalAudioBeatAnalyzer(private val context: Context) {
     }
 }
 
-class VideoStyleProfileStore(context: Context) {
+class VideoStyleProfileStore(private val context: Context) {
     private val folder = File(context.filesDir, "video-style-profiles")
     fun save(profile: VideoStyleProfile): File {
         check(folder.exists() || folder.mkdirs()) { "Could not create local style profile folder." }
         return File(folder, "last-reference-style.json").apply { writeText(profile.toJson(), Charsets.UTF_8) }
     }
+    fun cacheKey(uri: Uri, durationMs: Long): String {
+        val size = runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L }.getOrDefault(-1L)
+        return VideoAnalysisCacheKey.create(uri, durationMs, size)
+    }
+    fun saveCached(key: String, profile: VideoStyleProfile) {
+        if (!folder.exists()) folder.mkdirs()
+        File(folder, "analysis-$key.json").writeText(profile.toJson(), Charsets.UTF_8)
+    }
+    fun loadCached(key: String): VideoStyleProfile? = runCatching {
+        val file = File(folder, "analysis-$key.json")
+        if (!file.isFile || file.length() <= 0L || file.length() > 4L * 1024L * 1024L) return null
+        val json = org.json.JSONObject(file.readText(Charsets.UTF_8))
+        val shotsJson = json.optJSONArray("shots") ?: org.json.JSONArray()
+        val shots = buildList { for (i in 0 until shotsJson.length()) { val v=shotsJson.optJSONObject(i)?:continue; add(VideoStyleShot(v.optLong("start_ms"),v.optLong("end_ms"),if(v.isNull("cut_on_beat"))null else v.optBoolean("cut_on_beat"))) } }
+        val speedJson = json.optJSONArray("speed_changes") ?: org.json.JSONArray()
+        val speeds = buildList { for (i in 0 until speedJson.length()) { val v=speedJson.optJSONObject(i)?:continue; add(VideoStyleSpeedChange(v.optLong("start_ms"),v.optLong("end_ms"),v.optString("kind"),v.optDouble("confidence").toFloat(),v.optDouble("speed_factor",1.0).toFloat())) } }
+        val audioJson = json.optJSONObject("audio") ?: org.json.JSONObject()
+        val beatsJson = audioJson.optJSONArray("beats_ms") ?: org.json.JSONArray()
+        val beats = buildList { for(i in 0 until beatsJson.length()) add(beatsJson.optLong(i)) }
+        val pitchJson = audioJson.optJSONArray("pitch_windows_hz") ?: org.json.JSONArray()
+        val pitches = buildList { for(i in 0 until pitchJson.length()){val v=pitchJson.optJSONObject(i)?:continue;add(v.optLong("time_ms") to v.optDouble("hz").toFloat())} }
+        val audio = VideoAudioBeatMap(if(audioJson.isNull("bpm"))null else audioJson.optDouble("bpm").toFloat(),beats,audioJson.optDouble("confidence").toFloat(),pitches,audioJson.optDouble("pitch_confidence").toFloat())
+        val captionsJson = json.optJSONArray("captions") ?: org.json.JSONArray()
+        val captions = buildList { for(i in 0 until captionsJson.length()){val v=captionsJson.optJSONObject(i)?:continue;val b=v.optJSONObject("position")?:continue;add(VideoStyleCaption(v.optLong("start_ms"),v.optLong("end_ms"),NormalizedTextBox(b.optDouble("left").toFloat(),b.optDouble("top").toFloat(),b.optDouble("right").toFloat(),b.optDouble("bottom").toFloat()),v.optDouble("font_scale",1.0).toFloat(),v.optString("animation_guess"),v.optDouble("confidence").toFloat(),if(v.isNull("estimated_color_argb"))null else v.optInt("estimated_color_argb"),v.optString("style_preset","POP_BOUNCE_OUTLINE_SHADOW")))} }
+        val transitionsJson = json.optJSONArray("transitions") ?: org.json.JSONArray()
+        val transitions = buildList { for(i in 0 until transitionsJson.length()){val v=transitionsJson.optJSONObject(i)?:continue;add(VideoStyleTransition(v.optLong("at_ms"),v.optString("type"),v.optDouble("confidence").toFloat(),v.optLong("duration_ms",360L)))} }
+        val limitsJson = json.optJSONArray("limitations") ?: org.json.JSONArray()
+        val limits = buildList { for(i in 0 until limitsJson.length()) add(limitsJson.optString(i)) }
+        VideoStyleProfile(json.optLong("duration_ms"),json.optLong("sample_interval_ms"),shots,speeds,audio,captions,transitions,limits,json.optJSONObject("frame_accuracy")?.optLong("coarse_recall_limit_ms",180L)?:180L)
+    }.getOrNull()
 }
 
 data class VideoClipSource(val uri: Uri, val durationMs: Long)
