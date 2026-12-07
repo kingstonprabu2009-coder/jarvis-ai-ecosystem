@@ -38,7 +38,7 @@ class JarvisAccessibilityService:AccessibilityService(){
   collectVisibleLabels(root,labels,clickable)
   val protected=!isSafeWindow()||labels.any{label->
    val value=label.lowercase()
-   listOf("payment","pay now","subscribe","purchase","bank","otp","password","publish","post","delete").any{it in value}
+   listOf("payment","pay now","subscribe","purchase","bank","upi","otp","password","publish","post","delete").any{it in value}
   }
   return CapCutVisibleScreen(pkg,labels.distinct().take(300),clickable.map{nodeLabel(it)}.filter{it.isNotBlank()}.distinct().take(120),protected)
  }
@@ -59,6 +59,39 @@ class JarvisAccessibilityService:AccessibilityService(){
   CapCutOperatorLatencyStore(this).record(kind.name,SystemClock.elapsedRealtime()-started,success)
   return success
  }
+ /** Exact-label action with read-before/read-after verification; no coordinates or ambiguous matching. */
+ fun capCutTapAndVerify(kind:CapCutStepKind,label:String,expectedLabels:List<String>):com.kingston.jarvis.media.CapCutStepVerification {
+  val started=SystemClock.elapsedRealtime()
+  val before=capCutVisibleScreen()
+  if(before==null||!CapCutScreenMapper.safeToContinue(before)){
+   val elapsed=SystemClock.elapsedRealtime()-started
+   CapCutOperatorLatencyStore(this).record(kind.name,elapsed,false)
+   com.kingston.jarvis.media.CapCutLearnLogStore(this).record(kind,before?.labels.orEmpty(),"BLOCKED",elapsed)
+   val fingerprint=before?.let{com.kingston.jarvis.media.CapCutScreenVerification.fingerprint(it)}.orEmpty()
+   return com.kingston.jarvis.media.CapCutStepVerification(kind,com.kingston.jarvis.media.CapCutVerificationStatus.BLOCKED,fingerprint,fingerprint, emptyList(),emptyList(),elapsed)
+  }
+  val tapped=capCutTapVisibleLabel(label)
+  val after=capCutVisibleScreen()
+  val elapsed=SystemClock.elapsedRealtime()-started
+  val result=if(!tapped||after==null){
+   com.kingston.jarvis.media.CapCutStepVerification(kind,if(after==null)com.kingston.jarvis.media.CapCutVerificationStatus.BLOCKED else com.kingston.jarvis.media.CapCutVerificationStatus.FAILED,
+    com.kingston.jarvis.media.CapCutScreenVerification.fingerprint(before),after?.let{com.kingston.jarvis.media.CapCutScreenVerification.fingerprint(it)}.orEmpty(),emptyList(),emptyList(),elapsed)
+  }else com.kingston.jarvis.media.CapCutScreenVerification.verify(before,after,kind,expectedLabels,elapsed)
+  CapCutOperatorLatencyStore(this).record(kind.name,elapsed,result.status==com.kingston.jarvis.media.CapCutVerificationStatus.SUCCESS)
+  com.kingston.jarvis.media.CapCutLearnLogStore(this).record(kind,before.labels+after?.labels.orEmpty(),result.status.name,elapsed)
+  return result
+ }
+
+ /** Export is the only action accepted here, and only after explicit voice/chat confirmation. */
+ fun capCutConfirmExportAfterUserOk(gate:com.kingston.jarvis.media.CapCutExportGate):Boolean {
+  val screen=capCutVisibleScreen()?:return false
+  if(!CapCutScreenMapper.safeToContinue(screen))return false
+  val exact=screen.clickableLabels.filter{it.trim().equals("Export",true)}.distinct().singleOrNull()?:return false
+  if(!gate.consumeAuthorization())return false
+  val result=capCutTapAndVerify(CapCutStepKind.SAVE_DRAFT,exact,listOf("Exporting","Preparing export","Resolution","Frame rate","Export"))
+  return result.status==com.kingston.jarvis.media.CapCutVerificationStatus.SUCCESS
+ }
+
  fun capCutTapVisibleLabel(label:String):Boolean{
   if(label.isBlank()||label.length>80)return false
   val screen=capCutVisibleScreen()?:return false

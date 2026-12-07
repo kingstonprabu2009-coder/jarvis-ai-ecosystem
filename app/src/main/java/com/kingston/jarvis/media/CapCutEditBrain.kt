@@ -263,8 +263,90 @@ object CapCutScreenMapper {
     fun safeToContinue(screen: CapCutVisibleScreen): Boolean =
         isCapCut(screen.packageName) && !screen.protected && screen.labels.none { label ->
             val value = label.lowercase()
-            listOf("payment", "pay now", "subscribe", "purchase", "bank", "otp", "password", "publish", "post", "delete").any { it in value }
+            listOf("payment", "pay now", "subscribe", "purchase", "bank", "upi", "otp", "password", "publish", "post", "delete").any { it in value }
         }
+}
+
+enum class CapCutVerificationStatus { SUCCESS, FAILED, BLOCKED }
+enum class CapCutRetryDecision { RETRY_ALTERNATE, SKIP, STOP }
+
+data class CapCutStepVerification(
+    val kind: CapCutStepKind,
+    val status: CapCutVerificationStatus,
+    val beforeFingerprint: String,
+    val afterFingerprint: String,
+    val appearedLabels: List<String>,
+    val disappearedLabels: List<String>,
+    val elapsedMs: Long
+)
+
+/** Pure retry/skip bookkeeping for the future runner; it never performs UI actions. */
+class CapCutRetrySkipLedger(private val maxAttempts: Int = 2) {
+    private val attempts = linkedMapOf<String, Int>()
+    private val skipped = mutableListOf<String>()
+    fun recordFailure(stepId: String): CapCutRetryDecision {
+        val count = (attempts[stepId] ?: 0) + 1
+        attempts[stepId] = count
+        return if (count < maxAttempts.coerceAtLeast(1)) CapCutRetryDecision.RETRY_ALTERNATE
+        else { if (stepId !in skipped) skipped += stepId; CapCutRetryDecision.SKIP }
+    }
+    fun skippedSteps(): List<String> = skipped.toList()
+    fun attemptCount(stepId: String): Int = attempts[stepId] ?: 0
+}
+
+/** Export remains locked until a user confirmation is explicitly recorded. */
+class CapCutExportGate(context: Context) {
+    private val prefs = context.getSharedPreferences("jarvis_capcut_export_gate_v1", Context.MODE_PRIVATE)
+    fun requestConfirmation(skippedSteps: List<String>): String {
+        prefs.edit().putBoolean("awaiting_confirmation", true).putBoolean("authorized", false)
+            .putString("skipped", JSONArray(skippedSteps.take(100)).toString()).apply()
+        val skipped = skippedSteps.take(100).takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "0"
+        return "Edit mudinjadhu. Ivlo steps skip aachu: $skipped. Export pannattuma?"
+    }
+    fun confirm(affirmative: Boolean): Boolean {
+        if (!prefs.getBoolean("awaiting_confirmation", false)) return false
+        prefs.edit().putBoolean("awaiting_confirmation", false).putBoolean("authorized", affirmative).apply()
+        return affirmative
+    }
+    fun consumeAuthorization(): Boolean {
+        if (!prefs.getBoolean("authorized", false)) return false
+        prefs.edit().putBoolean("authorized", false).apply()
+        return true
+    }
+    fun cancel() { prefs.edit().putBoolean("awaiting_confirmation", false).putBoolean("authorized", false).apply() }
+}
+
+/** Stores only generic CapCut control labels and outcomes, never project/user text. */
+class CapCutLearnLogStore(context: Context) {
+    private val prefs = context.getSharedPreferences("jarvis_capcut_learn_log_v1", Context.MODE_PRIVATE)
+    private val allowed = setOf("New project", "Create project", "Add", "Import", "Albums", "Split", "Divide", "Speed", "Curve", "Normal", "Transition", "Text", "Add text", "Style", "Animation", "Effects", "Video effects", "Mask", "Video mask", "Keyframe", "Add keyframe", "Audio", "Sound effects", "SFX", "Export", "Cancel", "Back")
+    fun record(kind: CapCutStepKind, observedLabels: List<String>, result: String, elapsedMs: Long) {
+        val safe = observedLabels.map { it.trim() }.filter { it in allowed }.distinct().take(40)
+        val rows = JSONArray(prefs.getString("events", "[]") ?: "[]")
+        rows.put(JSONObject().put("kind", kind.name).put("labels", JSONArray(safe))
+            .put("result", result.take(24)).put("latency_ms", elapsedMs.coerceAtLeast(0L)))
+        while (rows.length() > 300) rows.remove(0)
+        prefs.edit().putString("events", rows.toString()).apply()
+    }
+}
+
+object CapCutScreenVerification {
+    fun fingerprint(screen: CapCutVisibleScreen): String =
+        (screen.labels.sorted().joinToString("|") + "#" + screen.clickableLabels.sorted().joinToString("|"))
+            .hashCode().toUInt().toString(16)
+
+    fun verify(before: CapCutVisibleScreen, after: CapCutVisibleScreen, kind: CapCutStepKind, expectedLabels: List<String>, elapsedMs: Long): CapCutStepVerification {
+        val beforeLabels = before.labels.toSet()
+        val afterLabels = after.labels.toSet()
+        val appeared = (afterLabels - beforeLabels).filter { it.length <= 64 }.take(30)
+        val disappeared = (beforeLabels - afterLabels).filter { it.length <= 64 }.take(30)
+        val expected = expectedLabels.map { it.trim() }.filter { it.isNotEmpty() }
+        val expectedEvidence = expected.any { wanted -> appeared.any { it.equals(wanted, true) } || after.clickableLabels.any { it.equals(wanted, true) && it !in before.clickableLabels } }
+        val meaningfulChange = appeared.isNotEmpty() || disappeared.isNotEmpty() || before.clickableLabels.toSet() != after.clickableLabels.toSet()
+        val safe = CapCutScreenMapper.safeToContinue(before) && CapCutScreenMapper.safeToContinue(after)
+        val status = when { !safe -> CapCutVerificationStatus.BLOCKED; meaningfulChange && expected.isNotEmpty() && expectedEvidence -> CapCutVerificationStatus.SUCCESS; else -> CapCutVerificationStatus.FAILED }
+        return CapCutStepVerification(kind, status, fingerprint(before), fingerprint(after), appeared, disappeared, elapsedMs)
+    }
 }
 
 class CapCutOperatorLatencyStore(context: Context) {
