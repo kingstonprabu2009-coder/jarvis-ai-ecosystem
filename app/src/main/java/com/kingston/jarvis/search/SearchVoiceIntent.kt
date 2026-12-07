@@ -25,7 +25,15 @@ sealed class SearchVoiceIntent {
             if(text.startsWith("search topic add "))return AddTopic(text.removePrefix("search topic add ").trim()).takeIf{it.topic.isNotBlank()}
             if(text.startsWith("search topic remove "))return RemoveTopic(text.removePrefix("search topic remove ").trim()).takeIf{it.topic.isNotBlank()}
             if(text in setOf("jarvis nillu","nillu","நில்லு","நிறுத்து","ஜார்விஸ் நில்லு","ஜார்விஸ் நிறுத்து","stop everything","emergency stop"))return EmergencyStop
-            val topic=when{ text.startsWith("search ")->text.removePrefix("search ").trim();text.startsWith("thedu ")->text.removePrefix("thedu ").trim();text.startsWith("தேடு ")->text.removePrefix("தேடு ").trim();else->"" }
+            val topic=when{
+                text.startsWith("search ")->text.removePrefix("search ").trim()
+                text.startsWith("thedu ")->text.removePrefix("thedu ").trim()
+                text.startsWith("தேடு ")->text.removePrefix("தேடு ").trim()
+                text.contains("weather") || text.contains("வானிலை")->"weather today"
+                text.contains("cricket score") || text.contains("கிரிக்கெட் ஸ்கோர்")->"latest cricket score"
+                text.contains("petrol vilai") || text.contains("petrol price") || text.contains("பெட்ரோல் விலை")->"petrol price today"
+                else->""
+            }
             if(topic.length>=2)return LiveSearch(topic)
             return null
         }

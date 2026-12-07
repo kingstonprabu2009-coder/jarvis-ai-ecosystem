@@ -8,6 +8,7 @@ sealed class DailyVoiceCommand {
     data class Remember(val text: String) : DailyVoiceCommand()
     data object ListTodos : DailyVoiceCommand()
     data object Undo : DailyVoiceCommand()
+    data object RepeatLast : DailyVoiceCommand()
     data object Stop : DailyVoiceCommand()
     data class ConfirmCall(val contactQuery: String) : DailyVoiceCommand()
     data class ConfirmMessage(val targetQuery: String, val message: String) : DailyVoiceCommand()
@@ -32,13 +33,20 @@ object DailyVoiceCommandParser {
             .replace("ஜார்விஸ் நில்லு", "stop all")
             .replace("நிறுத்து", "stop all")
         if (s in setOf("stop all", "stop", "cancel everything", "ellathayum nillu")) return DailyVoiceCommand.Stop
-        if (s in setOf("undo", "idhu vendaam", "thirumba pannu", "வேண்டாம்", "திரும்ப பண்ணு")) return DailyVoiceCommand.Undo
+        if (s in setOf("undo", "idhu vendaam", "வேண்டாம்", "திரும்ப பண்ணு")) return DailyVoiceCommand.Undo
+        if (s in setOf("thirumba sollu", "repeat that", "say that again", "மீண்டும் சொல்லு", "திரும்ப சொல்லு")) return DailyVoiceCommand.RepeatLast
         if (s.contains("innaiku enna pannina") || s.contains("what did you do today") || s.contains("இன்னைக்கு என்ன பண்ணின")) return DailyVoiceCommand.ActivitySummary
         if (s in setOf("naalaiku enna velai", "what are my tasks tomorrow", "என்ன வேலை")) return DailyVoiceCommand.ListTodos
 
         Regex("^(?:([0-9]{1,2})\\s*)?(?:nimisham|minutes?|mins?)\\s*(?:timer|таймер)?\\s*(?:vai|set|start)?$").matchEntire(s)?.let {
             val n = it.groupValues[1].toIntOrNull() ?: return null
             if (n in 1..1440) return DailyVoiceCommand.Timer(n)
+        }
+        Regex("^(?:naalaiku|tomorrow)\\s+([0-9]{1,2})(?::([0-9]{2}))?\\s*(?:manikku|am|pm)?\\s+(.+?)\\s+(?:nu )?(?:ninaivu paduthu|remind me|reminder)$").matchEntire(s)?.let {
+            var h=it.groupValues[1].toInt(); val m=it.groupValues[2].toIntOrNull() ?: 0
+            if (s.contains(" pm") && h<12) h+=12
+            if (s.contains(" am") && h==12) h=0
+            if (h in 0..23 && m in 0..59) return DailyVoiceCommand.Reminder(it.groupValues[3].trim(),h,m)
         }
         Regex("^(?:set )?(?:an )?alarm (?:for )?([0-9]{1,2})(?::([0-9]{2}))?$").matchEntire(s)?.let {
             val h = it.groupValues[1].toInt(); val m = it.groupValues[2].toIntOrNull() ?: 0
@@ -82,8 +90,7 @@ object DailyVoiceCommandParser {
             val enabled = when { s.endsWith(" on") || s.endsWith(" enable") -> true; s.endsWith(" off") || s.endsWith(" disable") -> false; else -> null }
             return DailyVoiceCommand.PhoneSetting(setting, enabled)
         }
-        if (s.startsWith("weather") || s.startsWith("innaiku weather") || s.startsWith("cricket score") || s.startsWith("petrol vilai") || s.startsWith("search "))
-            return DailyVoiceCommand.QuickAnswer(raw)
+        if (s.startsWith("weather") || s.startsWith("innaiku weather") || s.startsWith("cricket score") || s.startsWith("petrol vilai") || s.startsWith("search ")) return DailyVoiceCommand.QuickAnswer(raw)
         return null
     }
 }
