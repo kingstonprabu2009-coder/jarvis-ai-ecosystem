@@ -1543,7 +1543,7 @@ class MainActivity:ComponentActivity(){
             Box(Modifier.weight(1f).fillMaxWidth()){
                 when(tab){
                     "DASHBOARD"->DashboardCardsScreen(cards=dashboardCards,onClose={tab=dashboardReturnTab},motionEnabled=android.animation.ValueAnimator.areAnimatorsEnabled())
-                    "SEARCH"->SearchResultsScreen(items=searchItems,summary=searchSummary,busy=searchBusy,onClose={tab="LIVE"},onOpen={url->runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}})
+                    "SEARCH"->SearchResultsScreen(items=searchItems,summary=searchSummary,busy=searchBusy)
                     "LOGIN"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Spacer(Modifier.height(24.dp))
                         Text("J A R V I S",color=cyan,fontSize=30.sp)
@@ -2513,10 +2513,10 @@ private fun HardwareVideoTimelinePreview(segments:List<VideoSegment>,muted:Boole
 }
 
 @Composable
-private fun SearchResultsScreen(items:List<SearchItem>,summary:String,busy:Boolean,onClose:()->Unit,onOpen:(String)->Unit){
+private fun SearchResultsScreen(items:List<SearchItem>,summary:String,busy:Boolean){
     val cyan=Color(0xFF62E6FF);val muted=Color(0xFF9DB4C5)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("JARVIS · SEARCH",color=cyan,fontSize=19.sp);TextButton(onClick=onClose){Text("CLOSE",color=cyan)}}
+        Text("JARVIS · SEARCH",color=cyan,fontSize=19.sp)
         Text(if(busy)"Searching public open sources…" else summary,color=Color.White,fontSize=13.sp)
         if(items.isEmpty())Text("No verified results available. Try another topic.",color=muted,fontSize=11.sp)
         items.forEach{item->
@@ -2525,7 +2525,7 @@ private fun SearchResultsScreen(items:List<SearchItem>,summary:String,busy:Boole
                     Text(item.title,color=Color.White,fontSize=13.sp)
                     Text("${item.provider} · ${item.license}",color=cyan,fontSize=9.sp)
                     Text(item.description.take(420),color=muted,fontSize=11.sp)
-                    TextButton(onClick={onOpen(item.url)}){Text("OPEN SOURCE PAGE",color=cyan,fontSize=10.sp)}
+                    Text(item.url,color=cyan,fontSize=9.sp)
                 }
             }
         }
