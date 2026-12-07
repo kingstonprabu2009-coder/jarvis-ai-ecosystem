@@ -394,7 +394,7 @@ object CapCutVoiceWorkflow {
             brain.approveCorrection(key, correction)
             brain.clearCachedPlan(key)
         }
-        val plan = if (correction == null) brain.cachedPlan(key)?.let { CapCutEditPlan.fromJson(it) } else null
+        val plan: CapCutEditPlan = if (correction == null) brain.cachedPlan(key)?.let { CapCutEditPlan.fromJson(it) } else null
             ?: brain.saveReference(key, profile, CapCutEditPlanBuilder.from(key, profile)).also {
                 com.kingston.jarvis.workspace.WorkspaceFolderStore.saveTextFile(
                     context, "JARVIS-CapCut-plan-" + key.take(16) + ".json", "application/json", it.toJson()

@@ -146,7 +146,7 @@ object DailyVoiceCommandExecutor {
             DailyVoiceCommand.Media.Operation.VOLUME_UP -> {val old=audio.getStreamVolume(AudioManager.STREAM_MUSIC);saveUndo(context,"volume",old);audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_RAISE,0);return "Volume increase panniten."}
             DailyVoiceCommand.Media.Operation.VOLUME_DOWN -> {val old=audio.getStreamVolume(AudioManager.STREAM_MUSIC);saveUndo(context,"volume",old);audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_LOWER,0);return "Volume decrease panniten."}
             DailyVoiceCommand.Media.Operation.REPEAT -> return "Music repeat mode-ஐ media app expose pannala; change pannala."
-            else -> { val key=when(op){DailyVoiceCommand.Media.Operation.NEXT->android.view.KeyEvent.KEYCODE_MEDIA_NEXT;DailyVoiceCommand.Media.Operation.PAUSE->android.view.KeyEvent.KEYCODE_MEDIA_PAUSE;DailyVoiceCommand.Media.Operation.PLAY->android.view.KeyEvent.KEYCODE_MEDIA_PLAY;else->return "Media action unavailable."}; val now=System.currentTimeMillis();audio.dispatchMediaKeyEvent(android.view.KeyEvent(now,now,android.view.KeyEvent.ACTION_DOWN,key));audio.dispatchMediaKeyEvent(android.view.KeyEvent(now,now,android.view.KeyEvent.ACTION_UP,key));return "Media ${op.name.lowercase()} command அனுப்பினேன்; playback verify ஆகலை." }
+            else -> { val key: Int=when(op){DailyVoiceCommand.Media.Operation.NEXT->android.view.KeyEvent.KEYCODE_MEDIA_NEXT;DailyVoiceCommand.Media.Operation.PAUSE->android.view.KeyEvent.KEYCODE_MEDIA_PAUSE;DailyVoiceCommand.Media.Operation.PLAY->android.view.KeyEvent.KEYCODE_MEDIA_PLAY;else->return "Media action unavailable."}; val now: Long=System.currentTimeMillis();audio.dispatchMediaKeyEvent(android.view.KeyEvent(now,now,android.view.KeyEvent.ACTION_DOWN,key));audio.dispatchMediaKeyEvent(android.view.KeyEvent(now,now,android.view.KeyEvent.ACTION_UP,key));return "Media ${op.name.lowercase()} command அனுப்பினேன்; playback verify ஆகலை." }
         }
     }
     private fun phoneSetting(context: Context, prefs: android.content.SharedPreferences, setting: DailyVoiceCommand.PhoneSetting.Setting, enabled: Boolean?): String {
@@ -155,7 +155,7 @@ object DailyVoiceCommandExecutor {
                 if(enabled==null)return "Flashlight on அல்லது off எது வேண்டும் என்று சொல்லுங்கள்."
                 val manager=context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
                 val id=manager.cameraIdList.firstOrNull{manager.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE)==true} ?: return "Flashlight hardware கிடைக்கலை."
-                val old=runCatching{manager.getTorchMode(id)}.getOrDefault(false);saveUndo(context,"torch",if(old)1 else 0);manager.setTorchMode(id,enabled);return if(enabled)"Flashlight ON." else "Flashlight OFF."
+                val old=prefs.getInt("torch_state",0)==1;saveUndo(context,"torch",if(old)1 else 0);manager.setTorchMode(id,enabled);prefs.edit().putInt("torch_state",if(enabled)1 else 0).apply();return if(enabled)"Flashlight ON." else "Flashlight OFF."
             }
             DailyVoiceCommand.PhoneSetting.Setting.DO_NOT_DISTURB -> {
                 val nm=context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -179,7 +179,7 @@ object DailyVoiceCommandExecutor {
         val message=when(kind){
             "volume"->{(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).setStreamVolume(AudioManager.STREAM_MUSIC,value.coerceAtLeast(0),0);"Previous volume restore panniten."}
             "brightness"->if(Settings.System.canWrite(context)){Settings.System.putInt(context.contentResolver,Settings.System.SCREEN_BRIGHTNESS,value.coerceIn(0,255));"Previous brightness restore panniten."}else "Brightness permission allow pannunga; undo pending."
-            "torch"->{val cm=context.getSystemService(Context.CAMERA_SERVICE) as CameraManager;val id=cm.cameraIdList.firstOrNull{cm.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE)==true};if(id!=null){cm.setTorchMode(id,value==1);"Previous flashlight state restore panniten."}else "Flashlight கிடைக்கலை."}
+            "torch"->{val cm=context.getSystemService(Context.CAMERA_SERVICE) as CameraManager;val id=cm.cameraIdList.firstOrNull{cameraId:String->cm.getCameraCharacteristics(cameraId).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE)==true};if(id!=null){cm.setTorchMode(id,value==1);prefs.edit().putInt("torch_state",value.coerceIn(0,1)).apply();"Previous flashlight state restore panniten."}else "Flashlight கிடைக்கலை."}
             "dnd"->{val nm=context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager;if(nm.isNotificationPolicyAccessGranted){nm.setInterruptionFilter(value);"Previous DND state restore panniten."}else "DND permission allow pannunga; undo pending."}
             "note"->{val rows=readArray(prefs.getString(NOTES,"[]"));if(rows.length()>0)rows.remove(rows.length()-1);prefs.edit().putString(NOTES,rows.toString()).remove("undo_kind").apply();"Last saved note undo panniten."}
             "reminder"->"Android Clock alarm already handed off; automatic cancellation available illa."

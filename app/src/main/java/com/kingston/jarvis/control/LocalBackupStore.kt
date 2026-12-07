@@ -40,7 +40,7 @@ object LocalBackupStore {
             .put("voice",JSONObject().put("speech_speed",voice.getFloat("speech_speed",1f).toDouble()).put("speech_gain",voice.getFloat("speech_gain",1f).toDouble()))
             .put("night_search_topics",JSONArray(SearchStoreTopics.read(app)))
         val backup=JSONObject().put("format","jarvis-local-backup").put("version",VERSION).put("created_at",System.currentTimeMillis()).put("data",data)
-        validate(backup)
+        validate(backup.toString())
         return backup.toString(2)
     }
 
@@ -101,7 +101,28 @@ object LocalBackupStore {
         return "Mundhaiyaana local data safety copy restore pannitten."
     }
 
-    private fun containsForbiddenKey(value:Any):Boolean=when(value){is JSONObject->{val it=value.keys();while(it.hasNext()){val k=it.next();if(sensitive.containsMatchIn(k)||containsForbiddenKey(value.opt(k)?:continue))return true};false};is JSONArray->(0 until value.length()).any{containsForbiddenKey(value.opt(it)?:"")};else->false}
+    private fun containsForbiddenKey(value:Any):Boolean {
+        return when(value) {
+            is JSONObject -> {
+                val keys=value.keys()
+                while(keys.hasNext()) {
+                    val key=keys.next()
+                    if(sensitive.containsMatchIn(key)) return true
+                    val child=value.opt(key)
+                    if(child!=null && containsForbiddenKey(child)) return true
+                }
+                false
+            }
+            is JSONArray -> {
+                for(index in 0 until value.length()) {
+                    val child=value.opt(index)
+                    if(child!=null && containsForbiddenKey(child)) return true
+                }
+                false
+            }
+            else -> false
+        }
+    }
 
     private object SearchStoreTopics { fun read(context:Context):List<String> = runCatching{val a=org.json.JSONArray(context.getSharedPreferences("jarvis_search_v1",0).getString("topics","[]")?:"[]");(0 until a.length()).mapNotNull{a.optString(it).takeIf(String::isNotBlank)}.take(20)}.getOrDefault(emptyList()) }
 }
