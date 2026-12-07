@@ -1335,3 +1335,10 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - Added `DailyVoiceCommand` intent model and multilingual phrase parser as a first-stage command classification layer; emits confirmation-required call/message intents and never performs UI taps.
 - Full Android action execution, persistence, private-mode integration, undo/activity-log wiring, Live Search dispatch, and voice/TTS confirmation integration remain incomplete and are not claimed as implemented.
 - No tests/build/CI/push/device UI/cloud operations performed for this phase.
+
+## Phase 2A-2 — Daily Commands Wiring (2026-12-07)
+- Wired the daily-command parser into the Live transcript router before cloud fallback; local responses use the existing Piper-backed `speakLive` path and stop command ends the Live session.
+- Implemented Android Clock alarm/timer intents, local notes and to-do recall, non-sensitive activity summaries, media next/play/pause and volume changes, Android settings panels for restricted phone controls, and reversible volume adjustment.
+- Private Mode skips notes and activity logging. Activity records contain action labels only; no message body, OTP, password, or contact number is recorded.
+- Explicitly incomplete: call/message contact resolution and confirmation, natural-language reminder scheduling, Live Search quick-answer dispatch, repeat mode, flashlight/DND direct toggle, brightness adjustment/undo, and full cancellation of all Android intents. These paths do not claim success or perform the sensitive action.
+- No tests/build/CI/push/phone UI/cloud/Worker/D1/secrets operations performed.

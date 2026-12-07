@@ -1057,6 +1057,20 @@ class MainActivity:ComponentActivity(){
                 }
                 return@submit
             }
+            val dailyCommand=com.kingston.jarvis.control.DailyVoiceCommandExecutor.execute(context,transcript,privateMode)
+            if(dailyCommand!=null){
+                if(dailyCommand.stopSession){stopVoiceSession();return@submit}
+                localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
+                voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                val visibleReply=if(dailyCommand.sensitive)"Sensitive action handled locally." else dailyCommand.message
+                liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to visibleReply)).takeLast(100)
+                if(!privateMode && !dailyCommand.sensitive)saveLiveHistory(context,liveTranscript)
+                modelLabel="DAILY COMMAND · on-device"
+                brainStepStatus="DAILY COMMAND: local Android action; no cloud request"
+                mode=3
+                speakLive(sessionId,dailyCommand.message,replyEpoch)
+                return@submit
+            }
             val chainedPlan=com.kingston.jarvis.control.ChainedVoiceCommandPlanner.plan(transcript)
             val isUndo=com.kingston.jarvis.control.DeviceCommandParser.parse(transcript)?.singleOrNull()?.type==com.kingston.jarvis.control.DeviceCommandType.UNDO
             if(chainedPlan!=null || isUndo){

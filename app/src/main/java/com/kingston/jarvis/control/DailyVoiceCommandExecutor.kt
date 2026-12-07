@@ -1,0 +1,159 @@
+package com.kingston.jarvis.control
+
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.provider.AlarmClock
+import android.provider.Settings
+import android.net.Uri
+import android.os.Build
+import android.view.KeyEvent
+import org.json.JSONArray
+import org.json.JSONObject
+
+ data class DailyCommandResult(val message: String, val stopSession: Boolean = false, val sensitive: Boolean = false)
+
+/** Local-only daily command actions. Settings that Android restricts are opened, never bypassed. */
+object DailyVoiceCommandExecutor {
+    private const val PREFS = "jarvis_daily_commands_v1"
+    private const val NOTES = "notes"
+    private const val LOG = "activity"
+
+    fun execute(context: Context, utterance: String, privateMode: Boolean): DailyCommandResult? {
+        val command = DailyVoiceCommandParser.parse(utterance) ?: return null
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (command is DailyVoiceCommand.Stop) return DailyCommandResult("சரி, JARVIS எல்லா Live வேலைகளையும் நிறுத்துகிறது.", true)
+        if (command is DailyVoiceCommand.ConfirmCall || command is DailyVoiceCommand.ConfirmMessage)
+            return DailyCommandResult("இந்த contact/message action-க்கு contact identity + explicit confirmation flow இன்னும் wire ஆகலை. எதையும் செய்யலை.")
+        if (command is DailyVoiceCommand.QuickAnswer)
+            return DailyCommandResult("இந்த quick answer-ஐ Live Search-க்கு route செய்ய வேண்டிய wiring இன்னும் முடியலை. Fake answer சொல்ல மாட்டேன்.")
+        if (command is DailyVoiceCommand.Remember && privateMode)
+            return DailyCommandResult("Private Mode active; note save pannala.")
+
+        val result = try {
+            when (command) {
+                is DailyVoiceCommand.Alarm -> {
+                    val i = Intent(AlarmClock.ACTION_SET_ALARM)
+                        .putExtra(AlarmClock.EXTRA_HOUR, command.hour)
+                        .putExtra(AlarmClock.EXTRA_MINUTES, command.minute)
+                        .putExtra(AlarmClock.EXTRA_MESSAGE, command.label)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    app.startActivity(i)
+                    "${command.hour} மணிக்கு alarm set panna Clock app-ku request அனுப்பினேன்."
+                }
+                is DailyVoiceCommand.Timer -> {
+                    val i = Intent(AlarmClock.ACTION_SET_TIMER)
+                        .putExtra(AlarmClock.EXTRA_LENGTH, command.minutes * 60 + command.seconds)
+                        .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    app.startActivity(i)
+                    "${command.minutes} நிமிட timer-ஐ Clock app-la set panna அனுப்பினேன்."
+                }
+                is DailyVoiceCommand.Remember -> saveNote(prefs, command.text)
+                is DailyVoiceCommand.ListTodos -> listNotes(prefs)
+                is DailyVoiceCommand.ActivitySummary -> if (privateMode) "Private Mode active; activity log save pannala." else activitySummary(prefs)
+                is DailyVoiceCommand.Undo -> undo(app, prefs)
+                is DailyVoiceCommand.Media -> media(app, command.operation)
+                is DailyVoiceCommand.PhoneSetting -> phoneSetting(app, command.setting, command.enabled)
+                is DailyVoiceCommand.Reminder -> "Reminder parser/execution complete ஆகலை; reminder create pannala."
+                is DailyVoiceCommand.ConfirmCall, is DailyVoiceCommand.ConfirmMessage, is DailyVoiceCommand.QuickAnswer, is DailyVoiceCommand.Stop -> ""
+            }
+        } catch (_: Exception) {
+            "Android action start ஆகலை. Settings/Clock permission check pannunga."
+        }
+        if (!privateMode) appendLog(prefs, safeLabel(command), result)
+        return DailyCommandResult(result)
+    }
+
+    private fun saveNote(prefs: android.content.SharedPreferences, text: String): String {
+        val safe = text.trim().take(500)
+        if (safe.isBlank()) return "Note text கிடைக்கலை; save pannala."
+        val rows = readArray(prefs.getString(NOTES, "[]"))
+        rows.put(JSONObject().put("text", safe).put("created", System.currentTimeMillis()))
+        prefs.edit().putString(NOTES, rows.toString()).apply()
+        return "சரி, note local-la save panniten."
+    }
+
+    private fun listNotes(prefs: android.content.SharedPreferences): String {
+        val rows = readArray(prefs.getString(NOTES, "[]"))
+        if (rows.length() == 0) return "To-do note எதுவும் save ஆகலை."
+        return (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.optString("text")?.takeIf(String::isNotBlank) }
+            .takeLast(8).joinToString(". ").ifBlank { "To-do list empty." }
+    }
+
+    private fun media(context: Context, op: DailyVoiceCommand.Media.Operation): String {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        when (op) {
+            DailyVoiceCommand.Media.Operation.VOLUME_UP -> { val old=audio.getStreamVolume(AudioManager.STREAM_MUSIC); saveUndo(context, "volume", old); audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0); return "Volume increase panniten." }
+            DailyVoiceCommand.Media.Operation.VOLUME_DOWN -> { val old=audio.getStreamVolume(AudioManager.STREAM_MUSIC); saveUndo(context, "volume", old); audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0); return "Volume decrease panniten." }
+            else -> {
+                val key = when(op) {
+                    DailyVoiceCommand.Media.Operation.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+                    DailyVoiceCommand.Media.Operation.PAUSE -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                    DailyVoiceCommand.Media.Operation.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
+                    DailyVoiceCommand.Media.Operation.REPEAT -> return "Repeat mode-ஐ எல்லா media apps-லும் Android பொதுவாக control செய்ய விடாது; change pannala."
+                    else -> error("handled")
+                }
+                val now=System.currentTimeMillis()
+                audio.dispatchMediaKeyEvent(KeyEvent(now,now,KeyEvent.ACTION_DOWN,key))
+                audio.dispatchMediaKeyEvent(KeyEvent(now,now,KeyEvent.ACTION_UP,key))
+                return "Media ${op.name.lowercase()} key அனுப்பினேன்; playback verify ஆகலை."
+            }
+        }
+    }
+
+    private fun phoneSetting(context: Context, setting: DailyVoiceCommand.PhoneSetting.Setting, enabled: Boolean?): String {
+        val intent = when(setting) {
+            DailyVoiceCommand.PhoneSetting.Setting.WIFI -> Intent(Settings.Panel.ACTION_WIFI)
+            DailyVoiceCommand.PhoneSetting.Setting.BLUETOOTH -> if (Build.VERSION.SDK_INT >= 29) Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY) else Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            DailyVoiceCommand.PhoneSetting.Setting.BRIGHTNESS -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            DailyVoiceCommand.PhoneSetting.Setting.VOLUME -> Intent(Settings.ACTION_SOUND_SETTINGS)
+            DailyVoiceCommand.PhoneSetting.Setting.FLASHLIGHT -> Intent(Settings.ACTION_SETTINGS)
+            DailyVoiceCommand.PhoneSetting.Setting.DO_NOT_DISTURB -> Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
+        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        return "Android settings panel open panninen. Anga ${setting.name.lowercase()}-ஐ neenga change pannunga; JARVIS permission bypass pannala."
+    }
+
+    private fun undo(context: Context, prefs: android.content.SharedPreferences): String {
+        val kind = prefs.getString("undo_kind", null) ?: return "Revert panna recent reversible action illa."
+        val value = prefs.getInt("undo_value", -1)
+        return when(kind) {
+            "volume" -> { (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).setStreamVolume(AudioManager.STREAM_MUSIC, value.coerceAtLeast(0), 0); prefs.edit().remove("undo_kind").apply(); "Previous volume restore panniten." }
+            "brightness" -> if (Settings.System.canWrite(context)) { Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, value.coerceIn(0,255)); prefs.edit().remove("undo_kind").apply(); "Previous brightness restore panniten." } else "Settings-la allow pannunga; brightness undo pannala."
+            else -> "இந்த action-ஐ automatic-ah revert panna mudiyadhu."
+        }
+    }
+
+    private fun saveUndo(context: Context, kind: String, value: Int) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("undo_kind",kind).putInt("undo_value",value).apply()
+    private fun safeLabel(c: DailyVoiceCommand) = when(c) {
+        is DailyVoiceCommand.Remember -> "note_saved"
+        is DailyVoiceCommand.Alarm -> "alarm_requested"
+        is DailyVoiceCommand.Timer -> "timer_requested"
+        is DailyVoiceCommand.Media -> "media_${c.operation.name.lowercase()}"
+        is DailyVoiceCommand.PhoneSetting -> "settings_${c.setting.name.lowercase()}"
+        is DailyVoiceCommand.ConfirmCall -> "call_confirmation_unavailable"
+        is DailyVoiceCommand.ConfirmMessage -> "message_confirmation_unavailable"
+        is DailyVoiceCommand.QuickAnswer -> "search_unavailable"
+        is DailyVoiceCommand.ListTodos -> "todo_list_read"
+        is DailyVoiceCommand.ActivitySummary -> "activity_summary_read"
+        is DailyVoiceCommand.Undo -> "undo_requested"
+        is DailyVoiceCommand.Reminder -> "reminder_unavailable"
+        DailyVoiceCommand.Stop -> "stop"
+    }
+    private fun appendLog(prefs: android.content.SharedPreferences, action: String, result: String) {
+        val rows=readArray(prefs.getString(LOG,"[]")); rows.put(JSONObject().put("at",System.currentTimeMillis()).put("action",action).put("result",result.take(120)))
+        while(rows.length()>80) rows.remove(0)
+        prefs.edit().putString(LOG,rows.toString()).apply()
+    }
+    private fun activitySummary(prefs: android.content.SharedPreferences): String {
+        val rows=readArray(prefs.getString(LOG,"[]")); if(rows.length()==0)return "இன்னைக்கு JARVIS activity log empty."
+        val today=java.time.LocalDate.now()
+        val actions=(0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.filter{runCatching{java.time.Instant.ofEpochMilli(it.optLong("at")).atZone(java.time.ZoneId.systemDefault()).toLocalDate()==today}.getOrDefault(false)}
+        return if(actions.isEmpty()) "இன்னைக்கு activity எதுவும் பதிவு ஆகலை." else "இன்னைக்கு ${actions.size} action பதிவு: "+actions.takeLast(6).joinToString(", "){it.optString("action")}
+    }
+    private fun readArray(raw:String?)=runCatching{JSONArray(raw?:"[]")}.getOrDefault(JSONArray())
+}
