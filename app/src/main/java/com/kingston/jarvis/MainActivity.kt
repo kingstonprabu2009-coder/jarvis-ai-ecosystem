@@ -1474,7 +1474,7 @@ class MainActivity:ComponentActivity(){
                                                     pendingEditExport=false
                                                     val supported=plan.editPlan.steps.count{it.supported}
                                                     val unknown=plan.editPlan.steps.count{!it.supported}
-                                                    localEditSummary="CapCut plan ready · "+supported+" mapped steps · "+unknown+" items need visual confirmation."+
+                                                    localEditSummary="CapCut plan ready · "+supported+" directly mapped items · "+unknown+" items need visual confirmation."+
                                                         (plan.referenceName?.let{"\nReference: "+it} ?: "")+
                                                         "\nSource clips found: "+plan.sourceClipCount+
                                                         "\nSaved locally in Edit Brain. No internal JARVIS timeline or export was created."+
@@ -1561,7 +1561,7 @@ class MainActivity:ComponentActivity(){
                             },modifier=Modifier.fillMaxWidth()){Text("CONFIRM & EXPORT")}
                             OutlinedButton(onClick={pendingEditExport=false;localEditSummary += "\nExport cancelled; project remains editable."},modifier=Modifier.fillMaxWidth()){Text("CANCEL EXPORT")}
                         }
-                        if(chatBusy)Text(if(localEditInProgress)"JARVIS is analysing and editing on this device only…" else "JARVIS is processing the request and contacting the real cloud brain…",color=muted,fontSize=10.sp)
+                        if(chatBusy)Text(if(localEditInProgress)"JARVIS is analysing the reference and preparing CapCut steps locally…" else "JARVIS is processing the request and contacting the real cloud brain…",color=muted,fontSize=10.sp)
                     }
                     "EDIT"->VideoEditorScreen(
                         editProject=editProject,

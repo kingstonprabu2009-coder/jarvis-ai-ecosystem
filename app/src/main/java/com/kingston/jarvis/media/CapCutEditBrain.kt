@@ -68,23 +68,22 @@ object CapCutEditPlanBuilder {
         profile.shots.drop(1).forEach { shot ->
             steps += CapCutPlanStep(CapCutStepKind.SPLIT_CLIP, shot.startMs, null,
                 "Move playhead to " + shot.startMs + " ms and split at the detected cut.",
-                listOf("Split", "Divide", "Split clip"), 0.72f, true)
+                listOf("Split", "Divide", "Split clip"), 0.72f, false)
         }
         profile.speedChanges.forEach { speed ->
             val confirmed = speed.kind == "CONFIRMED_SPEED_RAMP_PITCH_AND_MOTION"
             steps += CapCutPlanStep(CapCutStepKind.SPEED, speed.startMs, speed.endMs - speed.startMs,
                 if (confirmed) "Check preview, then set estimated speed factor " + speed.speedFactor + "x."
                 else "Speed change is unconfirmed; do not apply a speed ramp.",
-                listOf("Speed", "Curve", "Normal"), speed.confidence, confirmed)
+                listOf("Speed", "Curve", "Normal"), speed.confidence, false)
         }
         profile.transitions.forEach { transition ->
-            val known = transition.type == "FADE" || transition.type == "HARD_CUT"
             steps += CapCutPlanStep(CapCutStepKind.TRANSITION, transition.atMs, transition.durationMs,
                 when (transition.type) {
                     "HARD_CUT" -> "Keep a direct cut; do not add a transition."
                     "FADE" -> "Inspect preview and choose a fade only if confirmed."
                     else -> "Transition is unknown; do not guess a CapCut transition."
-                }, listOf("Transition", "Animation", "Effects"), transition.confidence, known)
+                }, listOf("Transition", "Animation", "Effects"), transition.confidence, false)
         }
         profile.captions.forEach { caption ->
             steps += CapCutPlanStep(CapCutStepKind.CAPTION, caption.startMs, caption.endMs-caption.startMs,
@@ -211,6 +210,7 @@ class CapCutEditBrainStore(context: Context) {
             item?.optString("reference_key") == referenceKey && item.optString("correction").equals(clean, true)
         }
         if (!duplicate) array.put(JSONObject().put("reference_key", referenceKey).put("correction", clean).put("approved_at_ms", System.currentTimeMillis()))
+        while (array.length() > 100) array.remove(0)
         prefs.edit().putString("approved_corrections", array.toString()).apply()
         return true
     }
@@ -239,7 +239,8 @@ object CapCutScreenMapper {
     fun operationCandidates(kind: CapCutStepKind): List<String> = when (kind) {
         CapCutStepKind.OPEN_PROJECT -> listOf("New project", "Create project")
         CapCutStepKind.IMPORT_MEDIA -> listOf("Add", "Import", "Albums")
-        CapCutStepKind.SPLIT_CLIP -> listOf("Split", "Divide")
+        // A split is never a blind tap: the playhead must first be positioned and verified at atMs.
+        CapCutStepKind.SPLIT_CLIP -> emptyList()
         CapCutStepKind.SPEED -> listOf("Speed", "Curve", "Normal")
         CapCutStepKind.TRANSITION -> listOf("Transition")
         CapCutStepKind.CAPTION -> listOf("Text", "Add text")
@@ -247,7 +248,8 @@ object CapCutScreenMapper {
         CapCutStepKind.MASK -> listOf("Mask", "Video mask")
         CapCutStepKind.KEYFRAME -> listOf("Keyframe", "Add keyframe")
         CapCutStepKind.AUDIO_SFX -> listOf("Audio", "Sound effects", "SFX")
-        CapCutStepKind.SAVE_DRAFT -> listOf("Save", "Done")
+        // CapCut normally autosaves drafts; avoid ambiguous Done/Save controls.
+        CapCutStepKind.SAVE_DRAFT -> emptyList()
     }
 
     fun effectLibraryFailureHint(labels: List<String>): String? {

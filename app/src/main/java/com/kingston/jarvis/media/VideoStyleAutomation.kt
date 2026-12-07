@@ -469,7 +469,7 @@ object VideoStyleMapping {
         "WHIP"->VideoTransitionMapping("WHIP",360L,"Detected whip mapped to the approximate whip preset.")
         "FLASH"->VideoTransitionMapping("FLASH",360L,"Detected flash mapped to a white flash preset.")
         "GLITCH"->VideoTransitionMapping("GLITCH",360L,"Detected glitch mapped to jitter; RGB-split distortion is not reproduced.")
-        "UNKNOWN"->VideoTransitionMapping("CROSSFADE",360L,"Unknown transition mapped to the nearest supported crossfade; source effect is not identified.")
+        "UNKNOWN"->VideoTransitionMapping("NONE",0L,"Transition is unidentified. Do not substitute a guessed effect; ask Kingston to approve an alternative.")
         null->VideoTransitionMapping("NONE",0L,null)
         else->VideoTransitionMapping("NONE",0L,null)
     }
@@ -598,12 +598,12 @@ object NoReferenceReelRules {
 object VideoEditChatIntent {
     fun isRequest(text: String): Boolean {
         val value = text.lowercase()
-        return listOf("reference video", "same style", "same as this", "match this video", "copy this style", "edit my video", "make a reel", "create a reel", "fast cuts", "video edit", "reel from", "last uploaded video", "last video", "last-aa potta video", "last ah potta video", "indha reference", "intha reference", "this reference", "capcut edit", "capcut-kulla", "capcut correction").any { it in value } || ("reference" in value && ("edit" in value || "style" in value))
+        return listOf("reference video", "same style", "same as this", "match this video", "copy this style", "edit my video", "make a reel", "create a reel", "fast cuts", "video edit", "reel from", "last uploaded video", "last video", "latest file", "most recent video", "last-aa potta video", "last ah potta video", "indha reference", "intha reference", "this reference", "capcut edit", "capcut-kulla", "capcut correction").any { it in value } || ("reference" in value && ("edit" in value || "style" in value))
     }
 
     fun requestsLatestReference(text: String): Boolean {
         val value = text.lowercase()
-        return listOf("last uploaded", "last video", "last-aa potta", "last ah potta", "latest reference", "most recent reference").any { it in value }
+        return listOf("last uploaded", "last video", "latest file", "most recent video", "last-aa potta", "last ah potta", "latest reference", "most recent reference").any { it in value }
     }
     fun requestedDurationMs(text: String): Long {
         val match = Regex("(\\d{1,3})\\s*(seconds?|secs?|s)\\b", RegexOption.IGNORE_CASE).find(text)
