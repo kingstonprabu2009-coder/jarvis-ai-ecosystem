@@ -915,7 +915,17 @@ class MainActivity:ComponentActivity(){
                 }
                 return@submit
             }
-            val searchIntent=detectedSearchIntent?.takeUnless{it==SearchVoiceIntent.More && tab!="SEARCH"}
+            val datasetIntent=DatasetVoiceIntent.parse(transcript)
+        if(datasetIntent!=null){
+            when(datasetIntent){
+                DatasetVoiceIntent.Approve->{val count=searchStore.approvePending();if(count>0){searchStore.setDatasetStatus("queued");ApprovedDatasetScheduler.start(context)};val msg=if(count>0)"${count} approved source(s). Open-license text download queue start panniten." else "Approval queue-la pending source illa.";voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg,replyEpoch)}
+                DatasetVoiceIntent.Reject->{val ok=searchStore.rejectLatestPending();val msg=if(ok)"Latest pending dataset reject panniten. Download panna maatten." else "Reject panna pending dataset illa.";voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg,replyEpoch)}
+                DatasetVoiceIntent.Summary->{val msg=searchStore.datasetSummary();voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg,replyEpoch)}
+                DatasetVoiceIntent.Stop->{ApprovedDatasetScheduler.stop(context);searchStore.setDatasetStatus("stopped");voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,"Dataset download/filter stop panniten.",replyEpoch)}
+            }
+            return@submit
+        }
+        val searchIntent=detectedSearchIntent?.takeUnless{it==SearchVoiceIntent.More && tab!="SEARCH"}
             if(searchIntent!=null){
                 when(searchIntent){
                     is SearchVoiceIntent.LiveSearch->{
@@ -967,7 +977,7 @@ class MainActivity:ComponentActivity(){
                         return@submit
                     }
                     SearchVoiceIntent.More->{val msg=searchStore.latest().take(8).joinToString(". "){ "${it.provider}: ${it.title}. ${it.description.take(180)}. ${it.url}" }.ifBlank{"Search results cache-la illa."};voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,msg.take(650),replyEpoch);return@submit}
-                    SearchVoiceIntent.EmergencyStop->{searchStore.setEnabled(false);NightSearchScheduler.disable(context);cloud.cancelDashboardRequests();stopVoiceSession();return@submit}
+                    SearchVoiceIntent.EmergencyStop->{searchStore.setEnabled(false);NightSearchScheduler.disable(context);ApprovedDatasetScheduler.stop(context);cloud.cancelDashboardRequests();stopVoiceSession();return@submit}
                 }
             }
             val dashboardIntent=com.kingston.jarvis.control.DashboardVoiceIntent.parse(transcript)
@@ -2073,7 +2083,7 @@ class MainActivity:ComponentActivity(){
                             Text("ANIMATION",color=cyan,fontSize=13.sp)
                             SettingChoice("Animation level",animationChoice){animationChoice=when(animationChoice){"High"->"Balanced";"Balanced"->"Low";else->"High"};settingsPrefs.edit().putString("animation",animationChoice).apply();orbView?.setQualityLevel(when(animationChoice){"Low"->0;"Balanced"->1;else->2})}
                             Text("PRIVACY",color=cyan,fontSize=13.sp)
-                            SettingToggle("Private mode","Keep new chat history off on this device.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply();if(it){searchStore.setEnabled(false);NightSearchScheduler.disable(context)}}
+                            SettingToggle("Private mode","Keep new chat history off on this device.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply();if(it){searchStore.setEnabled(false);NightSearchScheduler.disable(context);ApprovedDatasetScheduler.stop(context)}}
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(onClick={advancedSettingsOpen=true},modifier=Modifier.fillMaxWidth()) { Text("ADVANCED SETTINGS  →") }
                         } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){

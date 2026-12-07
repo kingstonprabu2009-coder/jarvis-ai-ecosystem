@@ -41,7 +41,7 @@ class SearchStore(context:Context){
         queue.bufferedReader().useLines{lines->temp.bufferedWriter().use{out->lines.forEach{line->
             val row=runCatching{JSONObject(line)}.getOrNull()
             if(row==null){out.write(line);out.newLine();return@forEach}
-            if(!row.optBoolean("approved")){row.put("approved",true);pending++}
+            if(!row.optBoolean("approved")&&!row.optBoolean("rejected")){row.put("approved",true);pending++}
             out.write(row.toString());out.newLine()
         }}}
         if(pending==0){temp.delete();return 0}
@@ -49,7 +49,24 @@ class SearchStore(context:Context){
     }
     @Synchronized fun pendingItems(limit:Int=12):List<SearchItem>{
         if(!queue.exists())return emptyList();val out=mutableListOf<SearchItem>()
-        queue.useLines{lines->lines.forEach{line->if(out.size<limit){runCatching{val o=JSONObject(line);if(!o.optBoolean("approved"))out.add(SearchItem(o.getString("id"),o.getString("provider"),o.getString("title"),o.optString("description"),o.getString("url"),o.getString("license"),o.optString("topic"),o.optLong("collected_at"),false))}}}};return out
+        queue.useLines{lines->lines.forEach{line->if(out.size<limit){runCatching{val o=JSONObject(line);if(!o.optBoolean("approved")&&!o.optBoolean("rejected"))out.add(SearchItem(o.getString("id"),o.getString("provider"),o.getString("title"),o.optString("description"),o.getString("url"),o.getString("license"),o.optString("topic"),o.optLong("collected_at"),false))}}}};return out
+    }
+    @Synchronized fun approvedItems():List<SearchItem>{
+        if(!queue.exists())return emptyList();val out=mutableListOf<SearchItem>()
+        queue.useLines{lines->lines.forEach{line->runCatching{val o=JSONObject(line);if(o.optBoolean("approved")&&!o.optBoolean("rejected"))out.add(SearchItem(o.getString("id"),o.getString("provider"),o.getString("title"),o.optString("description"),o.getString("url"),o.getString("license"),o.optString("topic"),o.optLong("collected_at"),true))}}};return out
+    }
+    @Synchronized fun rejectLatestPending():Boolean{
+        if(!queue.exists())return false;val temp=File(root,"staging.reject.tmp");var rejected=false
+        queue.bufferedReader().useLines{lines->temp.bufferedWriter().use{out->lines.forEach{line->val o=runCatching{JSONObject(line)}.getOrNull();if(o!=null&&!o.optBoolean("approved")&&!o.optBoolean("rejected")&&(o.optString("provider")=="Hugging Face datasets"||o.optString("provider").startsWith("GitHub"))&&!rejected){o.put("rejected",true);o.put("approved",false);rejected=true};out.write(o?.toString()?:line);out.newLine()}}}
+        if(rejected){temp.copyTo(queue,true)};temp.delete();return rejected
+    }
+    fun recordDataset(report:JSONObject){synchronized(this){val file=File(root,"dataset_reports.jsonl");file.appendText(report.toString()+"\n")}}
+    fun setDatasetStatus(value:String){prefs.edit().putString("dataset_status",value.take(40)).apply()}
+    fun datasetSummary():String{
+        val file=File(root,"dataset_reports.jsonl");var datasets=0;var accepted=0;var rejected=0;var bytes=0L
+        if(file.exists())file.useLines{lines->lines.forEach{line->runCatching{val o=JSONObject(line);datasets++;accepted+=o.optInt("records_accepted");rejected+=o.optInt("records_rejected_or_duplicate");bytes+=o.optLong("source_bytes_downloaded")}}}
+        val status=prefs.getString("dataset_status","")?:""
+        return if(datasets==0) when(status){"unavailable"->"ippo mudiyala. Approved dataset download fail aachu.";"no_approved_datasets"->"Approved dataset queue empty. Approve pannina dataset illa.";"paused_private"->"Private Mode active; dataset work stop panniten.";else->"Dataset download innum start aagala."} else "$datasets approved dataset(s) process panninen. $accepted text records accepted; $rejected reject/duplicate. Download bytes $bytes. Training/brain promotion pannala. Status $status."
     }
     @Synchronized fun cacheLatest(items:List<SearchItem>){
         val rows=JSONArray();items.take(30).forEach{rows.put(JSONObject().put("id",it.id).put("provider",it.provider).put("title",it.title).put("description",it.description).put("url",it.url).put("license",it.license).put("topic",it.topic))};prefs.edit().putString("latest_results",rows.toString()).apply()
