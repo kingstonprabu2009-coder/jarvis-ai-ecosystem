@@ -239,4 +239,26 @@ class DeviceCommandParserTest {
         assertFalse(report.contains("101"))
     }
 
+
+    @Test fun dashboardRequestsResolveNamedAppsAndCurrentForegroundAppInTanglish() {
+        assertEquals(DeviceCommand(DeviceCommandType.SHOW_APP_DASHBOARD, ""),
+            DeviceCommandParser.parse("indha app-oda dashboard kaattu")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.SHOW_APP_DASHBOARD, "Instagram"),
+            DeviceCommandParser.parse("Instagram-oda insights kaattu")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.SHOW_APP_DASHBOARD, "Instagram"),
+            DeviceCommandParser.parse("show dashboard for Instagram")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.SHOW_APP_DASHBOARD, "Meesho"),
+            DeviceCommandParser.parse("Meesho analytics show")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.SHOW_APP_DASHBOARD, "Meesho"),
+            DeviceCommandParser.parse("மீஷோ dashboard kaattu")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.SHOW_APP_DASHBOARD, "Instagram"),
+            DeviceCommandParser.parse("dashboard for Instagram")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.SHOW_APP_DASHBOARD, "YouTube Studio"),
+            DeviceCommandParser.parse("YT Studio statistics kaattu")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.SHOW_APP_DASHBOARD, "Brave Browser"),
+            DeviceCommandParser.parse("Brave Browser dashboard show", listOf("Brave Browser"))?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.BLOCKED),
+            DeviceCommandParser.parse("open bank dashboard")?.single())
+    }
+
 }

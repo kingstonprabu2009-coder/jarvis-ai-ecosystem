@@ -698,6 +698,27 @@ class MainActivity:ComponentActivity(){
             }
             if(pendingSong!=null) pendingYouTubeSongQuery=null
             val localStarted=SystemClock.elapsedRealtime()
+            val dashboardRequest=com.kingston.jarvis.control.DeviceCommandParser.parse(transcript)?.singleOrNull()
+                ?.takeIf{it.type==com.kingston.jarvis.control.DeviceCommandType.SHOW_APP_DASHBOARD}
+            if(dashboardRequest!=null){
+                liveCommandScope.launch{
+                    val action=runCatching{DeviceActionExecutor.executeDashboard(context,transcript)}.getOrNull()
+                    val message=action?.message?:"I couldn't complete the dashboard request safely."
+                    main.post{
+                        if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
+                            localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
+                            voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                            brainStepStatus="ON-DEVICE DASHBOARD · safe navigation allowlist · no cloud AI"
+                            liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
+                            if(action?.sensitive!=true)saveLiveHistory(context,liveTranscript)
+                            modelLabel="LOCAL DASHBOARD · no Neurons used"
+                            mode=3
+                            speakLive(sessionId,message,replyEpoch)
+                        }
+                    }
+                }
+                return@submit
+            }
             val chainedPlan=com.kingston.jarvis.control.ChainedVoiceCommandPlanner.plan(transcript)
             val isUndo=com.kingston.jarvis.control.DeviceCommandParser.parse(transcript)?.singleOrNull()?.type==com.kingston.jarvis.control.DeviceCommandType.UNDO
             if(chainedPlan!=null || isUndo){
@@ -1327,7 +1348,24 @@ class MainActivity:ComponentActivity(){
                                 val prompt=typedPrompt.ifBlank{"Please inspect and summarize the attached media or file."}
                                 val displayPrompt=prompt+(if(selectedUris.isNotEmpty())"\nAttachments: "+selectedUris.joinToString{ChatAttachmentProcessor.displayName(context,it)} else "")
                                 if((typedPrompt.isNotEmpty()||selectedUris.isNotEmpty())&&!chatBusy){
-                                    if(!SafetyPolicy.authorizeChat(prompt)){taskStatus="Blocked by safety policy";taskSource="Chat";mode=5}
+                                    val dashboardRequest=if(selectedUris.isEmpty())com.kingston.jarvis.control.DeviceCommandParser.parse(prompt)?.singleOrNull()?.takeIf{it.type==com.kingston.jarvis.control.DeviceCommandType.SHOW_APP_DASHBOARD}else null
+                                    if(dashboardRequest!=null){
+                                        chatBusy=true;chatSources=emptyList();taskSource="On-device dashboard";taskStatus="Opening the selected app and checking safe navigation labels";mode=2
+                                        chatMessages=chatMessages+(displayPrompt to "Checking dashboard locally…")
+                                        chatDraft="";keyboard?.hide()
+                                        chatScope.launch{
+                                            val result=runCatching{DeviceActionExecutor.executeDashboard(context,prompt)}.getOrNull()
+                                            main.post{
+                                                chatBusy=false
+                                                val message=result?.message?:"I couldn't complete the dashboard request safely."
+                                                val updated=chatMessages.toMutableList();if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to message;chatMessages=updated
+                                                if(!privateMode&&result?.sensitive!=true)saveChatHistory(context,chatMessages)
+                                                taskStatus=if(message.startsWith("READ-ONLY DASHBOARD"))"Dashboard read verified from visible screen text" else "Dashboard not verified · no guessed numbers"
+                                                modelLabel="LOCAL DASHBOARD · no Neurons used";reply=message;mode=if(message.startsWith("READ-ONLY DASHBOARD"))3 else 5
+                                            }
+                                        }
+                                    }
+                                    else if(!SafetyPolicy.authorizeChat(prompt)){taskStatus="Blocked by safety policy";taskSource="Chat";mode=5}
                                     else if(VideoEditChatIntent.isRequest(prompt)){
                                         chatBusy=true;localEditInProgress=true;chatSources=emptyList();taskSource="On-device video editor";taskStatus="Analysing selected reference and Workspace clips locally";task=prompt;taskPlan=listOf("Find reference video and user clips in Chat/Workspace","Analyse shot rhythm, visual transitions, caption windows and audio beats on-device","Apply an editable timeline plan; wait for export confirmation")
                                         chatMessages=chatMessages+(displayPrompt to "Thinking locally…")

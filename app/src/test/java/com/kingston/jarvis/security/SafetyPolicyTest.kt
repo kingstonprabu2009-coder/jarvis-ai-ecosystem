@@ -69,5 +69,7 @@ class SafetyPolicyTest {
         assertTrue(SafetyPolicy.isPasswordScreen("android.widget.EditText", "Enter PIN"))
         assertTrue(SafetyPolicy.isPasswordScreen("android.widget.EditText", "Verification code"))
         assertFalse(SafetyPolicy.isPasswordScreen("android.widget.Button", "Continue"))
+        assertFalse("Ordinary shipping text must not be mistaken for a PIN prompt", SafetyPolicy.isPasswordScreen("android.widget.TextView", "Shipping address"))
+        assertTrue("A standalone OTP label must stop navigation", SafetyPolicy.isPasswordScreen("android.widget.TextView", "OTP"))
     }
 }

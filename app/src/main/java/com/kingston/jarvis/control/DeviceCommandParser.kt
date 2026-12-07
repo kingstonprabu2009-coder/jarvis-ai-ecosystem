@@ -3,7 +3,7 @@ package com.kingston.jarvis.control
 /** Deterministic, offline parser for common safe device commands. Unknown speech is not an action. */
 enum class DeviceCommandType {
     STOP, BACK, HOME, RECENTS, SCROLL_UP, SCROLL_DOWN, MOVE_LEFT, MOVE_RIGHT, MOVE_UP, MOVE_DOWN,
-    TAP, READ_SCREEN, READ_DASHBOARD, VOLUME_UP, VOLUME_DOWN, MUTE, BRIGHTNESS, OPEN_APP,
+    TAP, READ_SCREEN, READ_DASHBOARD, SHOW_APP_DASHBOARD, VOLUME_UP, VOLUME_DOWN, MUTE, BRIGHTNESS, OPEN_APP,
     OPEN_AND_PLAY, PLAY_LAST, PAUSE_MEDIA, SEARCH_WEB, SEARCH_MUSIC, SEARCH_VIDEO, BLOCKED, CONFIRM_REQUIRED, CLARIFY, UNDO
 }
 
@@ -29,6 +29,7 @@ object DeviceCommandParser {
         }
         val clean = applyCorrection(raw.replace(Regex("(?i)^jarvis[, ]+"), "").trim())
         if (clean.isEmpty()) return null
+        dashboardAppRequest(clean, installedAppNames)?.let { return listOf(DeviceCommand(DeviceCommandType.SHOW_APP_DASHBOARD, it)) }
         Regex("(?i)^(?:open|launch)\\s+(yout|you|inst|spot|spotif|chro|chrom)$").find(clean)?.let { match ->
             val suggestion = when (match.groupValues[1].lowercase()) {
                 "yout", "you" -> "YouTube"
@@ -75,8 +76,9 @@ object DeviceCommandParser {
 
     private val knownApps = linkedMapOf(
         "youtube" to "YouTube", "you tube" to "YouTube", "utube" to "YouTube",
-        "instagram" to "Instagram", "insta gram" to "Instagram",
+        "instagram" to "Instagram", "insta gram" to "Instagram", "insta" to "Instagram",
         "spotify" to "Spotify", "spot ify" to "Spotify", "chrome" to "Chrome",
+        "meesho" to "Meesho", "mee sho" to "Meesho", "youtube studio" to "YouTube Studio", "yt studio" to "YouTube Studio",
         "whatsapp" to "WhatsApp", "whats app" to "WhatsApp", "telegram" to "Telegram",
         "facebook" to "Facebook", "gmail" to "Gmail", "capcut" to "CapCut",
         "maps" to "Maps", "google maps" to "Google Maps", "camera" to "Camera",
@@ -93,11 +95,31 @@ object DeviceCommandParser {
     private fun canonicalAppName(value: String, installedAppNames: Collection<String> = emptyList()): String? {
         val key = value.trim().lowercase().removeSuffix(" app").trim().replace(Regex("\\s+"), " ")
         exactAppName(value, installedAppNames)?.let { return it }
+        val dynamic = installedAppNames.map { it.trim() }.filter { it.isNotEmpty() }
+            .map { it to levenshtein(key, it.lowercase().replace(Regex("\\s+"), " ")) }
+            .minByOrNull { it.second }
+        if (dynamic != null && dynamic.second <= 1) return dynamic.first
         val nearest = knownApps.entries.map { it.key to levenshtein(key, it.key) }.minByOrNull { it.second } ?: return null
         return when {
             nearest.second <= 1 -> nearest.first.let { knownApps[it] }
             else -> null
         }
+    }
+
+    private fun dashboardAppRequest(input: String, installedAppNames: Collection<String>): String? {
+        val value = input.trim()
+        if (Regex("(?i)^read\\b").containsMatchIn(value)) return null
+        val suffix = "(?:\\s+(?:screen|show|kaattu|kaatu|kattu))?"
+        val forMatch = Regex("(?i)^(?:(?:show|open|go to|navigate to)\\s+)?(?:the\\s+)?(?:dashboard|insights|analytics|statistics)\\s+(?:for|of)\\s+(.+?)$suffix$").matchEntire(value)
+        val appFirst = Regex("(?i)^(?:(?:show|open|go to|navigate to)\\s+)?(.+?)\\s+(?:dashboard|insights|analytics|statistics)$suffix$").matchEntire(value)
+        val requested = when {
+            forMatch != null -> forMatch.groupValues[1].trim()
+            appFirst != null -> appFirst.groupValues[1].trim()
+            Regex("(?i)^(?:show|open|go to|navigate to)?\\s*(?:dashboard|insights|analytics|statistics)$suffix$").matches(value) -> ""
+            else -> return null
+        }.removeSuffix(" app").trim()
+        if (requested.isBlank() || requested in setOf("this app", "current app", "indha app", "intha app", "this", "current")) return ""
+        return canonicalAppName(requested, installedAppNames) ?: requested
     }
 
     private fun nearestAppSuggestion(value: String): String? = knownApps.entries

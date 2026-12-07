@@ -17,7 +17,7 @@ object SafetyPolicy {
     fun isPasswordScreen(className: CharSequence?, text: CharSequence?): Boolean {
         val c=className?.toString()?.lowercase().orEmpty(); val t=text?.toString()?.lowercase().orEmpty()
         return c.contains("password") || c.contains("cvv") || c.contains("otp") || c.contains("pinentry") ||
-            t.contains("enter password") || t.contains("passcode") || t.contains("cvv") || t.contains("one-time password") ||
+            Regex("\\b(?:password|passcode|pin|otp|cvv)\\b").containsMatchIn(t) || t.contains("one-time password") ||
             t.contains("one time password") || t.contains("verification code") || t.contains("enter otp") || t.contains("enter pin") || t.contains("security code")
     }
 

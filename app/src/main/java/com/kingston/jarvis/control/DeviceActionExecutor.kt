@@ -9,6 +9,9 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.provider.Settings
 import com.kingston.jarvis.security.SafetyPolicy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
  data class DeviceActionResult(val message:String,val sensitive:Boolean=false,val stopSession:Boolean=false)
 
@@ -21,6 +24,64 @@ object DeviceActionExecutor {
     fun cancelPendingActions(){
         VerifiedLiveCommandRunner.cancel()
         synchronized(pendingLock){pendingMediaCallbacks.forEach{mediaHandler.removeCallbacks(it)};pendingMediaCallbacks.clear()}
+    }
+
+    /** Dashboard navigation is a bounded, offline-only workflow. Accessibility actions stay on Main. */
+    suspend fun executeDashboard(context: Context, input: String): DeviceActionResult? {
+        val command = withContext(Dispatchers.IO) {
+            val labels = installedLaunchableAppLabels(context)
+            DeviceCommandParser.parse(input, labels)?.singleOrNull()
+        } ?: return null
+        if (command.type != DeviceCommandType.SHOW_APP_DASHBOARD) return null
+        if (SafetyPolicy.isFinancialIntent(input) || SafetyPolicy.isRestrictedIntent(input) || SafetyPolicy.requiresConfirmation(input)) {
+            return DeviceActionResult("Blocked by JARVIS safety policy.")
+        }
+        val service = JarvisAccessibilityService.active
+            ?: return DeviceActionResult("Enable JARVIS Accessibility to navigate and verify the dashboard.")
+        return withContext(Dispatchers.Main.immediate) {
+            if (!service.canControlCurrentWindow()) return@withContext DeviceActionResult("Blocked: bank, payment or credential screen detected. Stopped immediately.")
+            val targetPackage = if (command.value.isBlank()) {
+                service.lastExternalPackageName()
+            } else {
+                withContext(Dispatchers.IO) { resolvePackage(context, command.value) }
+            } ?: return@withContext DeviceActionResult("I couldn't confidently identify the app. Say its installed app name, then ask for its dashboard.")
+            if (SafetyPolicy.isBlockedPackage(targetPackage)) return@withContext DeviceActionResult("Blocked: this app is protected by JARVIS safety policy.")
+            if (service.activePackageName() != targetPackage) {
+                if (!service.safeOpenApp(targetPackage)) return@withContext DeviceActionResult("Could not safely open the selected app.")
+                var ready = false
+                var waitAttempts = 0
+                while (!ready && waitAttempts < 12) {
+                    delay(250)
+                    if (!service.canControlCurrentWindow()) return@withContext DeviceActionResult("Blocked: a protected bank, payment or credential screen appeared. Stopped immediately.")
+                    ready = service.activePackageName() == targetPackage
+                    waitAttempts++
+                }
+                if (!ready) return@withContext DeviceActionResult("Android accepted the app-open request, but the app screen did not become available for verification. No dashboard taps were made.")
+            }
+            var taps = 0
+            var scrolls = 0
+            repeat(9) {
+                if (!service.canControlCurrentWindow()) return@withContext DeviceActionResult("Blocked: a protected bank, payment or credential screen appeared. Stopped immediately.")
+                when (service.advanceDashboardNavigation()) {
+                    JarvisAccessibilityService.DashboardStep.FOUND -> {
+                        val snapshot = service.readDashboardSnapshot()
+                        return@withContext DeviceActionResult(snapshot, sensitive = true)
+                    }
+                    JarvisAccessibilityService.DashboardStep.TARGET_TAPPED,
+                    JarvisAccessibilityService.DashboardStep.NAVIGATION_TAPPED -> {
+                        taps++
+                        if (taps >= 6) return@withContext DeviceActionResult("I couldn't verify a dashboard after six safe navigation taps. I stopped without tapping unrelated controls.")
+                        delay(350)
+                    }
+                    JarvisAccessibilityService.DashboardStep.NOT_FOUND -> {
+                        if (scrolls < 2 && service.safeScroll("down")) { scrolls++; delay(350) }
+                        else return@withContext DeviceActionResult("I couldn't find a dashboard, insights, analytics or statistics entry in this app's visible navigation. I didn't guess or tap unrelated controls.")
+                    }
+                    JarvisAccessibilityService.DashboardStep.BLOCKED -> return@withContext DeviceActionResult("Blocked: the screen changed or became protected. Stopped immediately.")
+                }
+            }
+            DeviceActionResult("Dashboard navigation did not reach a verified dashboard. No numbers were guessed.")
+        }
     }
 
     fun execute(context:Context,input:String):DeviceActionResult? {
@@ -80,6 +141,7 @@ object DeviceActionExecutor {
                 val text=service?.readDashboardSnapshot()?:return accessibilityMissing()
                 if(text.startsWith("Blocked:"))DeviceActionResult(text) else DeviceActionResult(text,sensitive=true)
             }
+            DeviceCommandType.SHOW_APP_DASHBOARD->DeviceActionResult("Use the verified asynchronous dashboard workflow.")
             DeviceCommandType.VOLUME_UP,DeviceCommandType.VOLUME_DOWN,DeviceCommandType.MUTE->{
                 val direction=when(command.type){DeviceCommandType.VOLUME_UP->"up";DeviceCommandType.VOLUME_DOWN->"down";else->"mute"}
                 val ok=if(service!=null)service.safeAdjustVolume(direction) else {
@@ -147,12 +209,22 @@ object DeviceActionExecutor {
 
     private fun resolvePackage(context:Context,query:String):String?{
         val key=query.lowercase().trim()
-        val known=mapOf("spotify" to "com.spotify.music","youtube" to "com.google.android.youtube","chrome" to "com.android.chrome","maps" to "com.google.android.apps.maps","google maps" to "com.google.android.apps.maps","calculator" to "com.google.android.calculator","camera" to "com.android.camera2","settings" to "com.android.settings","whatsapp" to "com.whatsapp","telegram" to "org.telegram.messenger","facebook" to "com.facebook.katana","gmail" to "com.google.android.gm","capcut" to "com.lemon.lvoverseas")
+        val known=mapOf("spotify" to "com.spotify.music","youtube" to "com.google.android.youtube","youtube studio" to "com.google.android.apps.youtube.creator","chrome" to "com.android.chrome","maps" to "com.google.android.apps.maps","google maps" to "com.google.android.apps.maps","calculator" to "com.google.android.calculator","camera" to "com.android.camera2","settings" to "com.android.settings","whatsapp" to "com.whatsapp","telegram" to "org.telegram.messenger","facebook" to "com.facebook.katana","gmail" to "com.google.android.gm","capcut" to "com.lemon.lvoverseas")
         known[key]?.let{if(context.packageManager.getLaunchIntentForPackage(it)!=null)return it}
-        return context.packageManager.getInstalledApplications(0).firstOrNull{app->
+        val apps = context.packageManager.getInstalledApplications(0)
+        apps.firstOrNull{app->
             val label=context.packageManager.getApplicationLabel(app).toString().lowercase().trim()
             label==key || app.packageName.equals(key,true)
-        }?.packageName
+        }?.packageName?.let { return it }
+        fun distance(a:String,b:String):Int {
+            if(kotlin.math.abs(a.length-b.length)>2)return 3
+            var previous=IntArray(b.length+1){it}
+            for(i in a.indices){val current=IntArray(b.length+1);current[0]=i+1;for(j in b.indices)current[j+1]=minOf(current[j]+1,previous[j+1]+1,previous[j]+if(a[i]==b[j])0 else 1);previous=current}
+            return previous[b.length]
+        }
+        return apps.map { app -> app to distance(key,context.packageManager.getApplicationLabel(app).toString().lowercase().trim()) }
+            .filter { (app, score) -> score <= 1 && context.packageManager.getLaunchIntentForPackage(app.packageName) != null }
+            .minByOrNull { it.second }?.first?.packageName
     }
 
     private fun openSearch(context:Context,url:String,packageName:String?,label:String,query:String):DeviceActionResult{

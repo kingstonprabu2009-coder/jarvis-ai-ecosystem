@@ -6,6 +6,7 @@ import android.graphics.Path
 import android.accessibilityservice.GestureDescription
 import android.os.Bundle
 import android.os.Build
+import android.os.SystemClock
 import android.content.Intent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.media.AudioManager
@@ -14,15 +15,32 @@ import com.kingston.jarvis.security.SafetyPolicy
 class JarvisAccessibilityService:AccessibilityService(){
  companion object { @Volatile var active:JarvisAccessibilityService?=null; private set }
  @Volatile private var blockedWindow=false
+ @Volatile private var lastExternalPackage:String?=null
+ @Volatile private var lastExternalPackageAt:Long=0L
+ enum class DashboardStep { FOUND, TARGET_TAPPED, NAVIGATION_TAPPED, NOT_FOUND, BLOCKED }
  override fun onServiceConnected(){super.onServiceConnected();active=this}
  override fun onDestroy(){if(active===this)active=null;super.onDestroy()}
  private val heldVolumeKeys=mutableSetOf<Int>()
- override fun onAccessibilityEvent(event:AccessibilityEvent?){val pkg=event?.packageName?.toString()?:return;if(SafetyPolicy.isBlockedPackage(pkg)){blockedWindow=true;return};if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)blockedWindow=false}
+ override fun onAccessibilityEvent(event:AccessibilityEvent?){val pkg=event?.packageName?.toString()?:return;if(SafetyPolicy.isBlockedPackage(pkg)){blockedWindow=true;lastExternalPackage=null;lastExternalPackageAt=0L;return};if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){blockedWindow=false;if(pkg!=packageName){lastExternalPackage=pkg;lastExternalPackageAt=SystemClock.elapsedRealtime()}}}
  override fun onInterrupt(){blockedWindow=true}
  fun canControlCurrentWindow():Boolean=isSafeWindow()
  fun safeTap(text:String):Boolean{if(!isSafeWindow()||SafetyPolicy.isFinancialIntent(text)||SafetyPolicy.isRestrictedIntent(text)||SafetyPolicy.isPasswordScreen(null,text))return false;val root=rootInActiveWindow?:return false;val node=root.findAccessibilityNodeInfosByText(text).firstOrNull{it.isVisibleToUser&&it.isClickable&&it.isEnabled}?:return false;val accepted=node.performAction(AccessibilityNodeInfo.ACTION_CLICK);return accepted&&isSafeWindow()}
  fun readVisibleText():String{if(!isSafeWindow())return "Blocked: banking/payment or credential screen";val root=rootInActiveWindow?:return "No active screen";val out=StringBuilder();collectText(root,out);return out.toString().take(12000)}
  fun activePackageName():String?=if(isSafeWindow())rootInActiveWindow?.packageName?.toString() else null
+ fun lastExternalPackageName():String?=if(isSafeWindow()&&SystemClock.elapsedRealtime()-lastExternalPackageAt in 0L..120_000L)lastExternalPackage?.takeIf{!SafetyPolicy.isBlockedPackage(it)} else null
+ fun advanceDashboardNavigation():DashboardStep{
+  if(!isSafeWindow())return DashboardStep.BLOCKED
+  val root=rootInActiveWindow?:return DashboardStep.NOT_FOUND
+  val clickable=mutableListOf<AccessibilityNodeInfo>();collectClickableText(root,clickable)
+  fun label(node:AccessibilityNodeInfo)=(node.text?.toString()+" "+node.contentDescription?.toString()).trim()
+  val target=clickable.firstOrNull{DashboardNavigationPolicy.isDashboardActionLabel(label(it))}
+  if(target!=null)return if(target.performAction(AccessibilityNodeInfo.ACTION_CLICK)&&isSafeWindow())DashboardStep.TARGET_TAPPED else DashboardStep.BLOCKED
+  val visible=StringBuilder();collectText(root,visible)
+  if(DashboardNavigationPolicy.hasDashboardHeading(visible.toString()))return DashboardStep.FOUND
+  val navigation=clickable.firstOrNull{DashboardNavigationPolicy.isNavigationLabel(label(it))}
+  if(navigation!=null)return if(navigation.performAction(AccessibilityNodeInfo.ACTION_CLICK)&&isSafeWindow())DashboardStep.NAVIGATION_TAPPED else DashboardStep.BLOCKED
+  return DashboardStep.NOT_FOUND
+ }
  fun hasEditableSearchField():Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;return findEditable(root)!=null}
  fun focusedEditableText():String?{if(!isSafeWindow())return null;val root=rootInActiveWindow?:return null;val field=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?:return null;return if(field.isEditable&&!field.isPassword)field.text?.toString().orEmpty() else null}
  fun tapVisibleLabel(vararg labels:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;for(label in labels){val node=root.findAccessibilityNodeInfosByText(label).firstOrNull{it.isVisibleToUser&&it.isEnabled&&it.isClickable};if(node!=null)return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)&&isSafeWindow()};return false}
