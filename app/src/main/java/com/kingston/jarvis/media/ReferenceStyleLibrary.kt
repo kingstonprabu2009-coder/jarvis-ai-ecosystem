@@ -37,6 +37,18 @@ object ReferenceStyleLibrary {
 
     fun hasPendingDelete(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains(PENDING_DELETE)
 
+    fun promoteApprovedNotes(context: Context, notes: List<String>): String {
+        if (notes.isEmpty()) return "Approved notes illa; promote pannala."
+        val prefs=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
+        val templates=readMap(prefs.getString(TEMPLATES,"{}"))
+        val profile=JSONObject().put("shots",JSONArray()).put("transitions",JSONArray())
+            .put("speed_changes",JSONArray()).put("captions",JSONArray())
+            .put("learned_notes",JSONArray().also { a -> notes.take(50).forEach(a::put) })
+        templates[key("Learned Notes")]=JSONObject().put("name","Learned Notes").put("profile",profile.toString()).toString()
+        prefs.edit().putString(TEMPLATES,JSONObject(templates as Map<*,*>).toString()).apply()
+        return "${notes.size} approved notes Learned Notes style entry-la save aachu."
+    }
+
     fun execute(context: Context, intent: Intent, privateMode: Boolean, selectedUris: List<Uri> = emptyList()): Result {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (privateMode && intent.action !in setOf("list", "use_style", "use_template", "cancel_delete"))
@@ -85,8 +97,9 @@ object ReferenceStyleLibrary {
                 val cuts = parsed.optJSONArray("transitions")?.length() ?: 0
                 val speeds = parsed.optJSONArray("speed_changes")?.length() ?: 0
                 val captions = parsed.optJSONArray("captions")?.length() ?: 0
+                val learned = parsed.optJSONArray("learned_notes")?.length() ?: 0
                 prefs.edit().putString("last_profile", profile).putString("last_style_name", found).apply()
-                return Result("${entry.optString("name", found)} style plan ready. $shots shots, $cuts transitions, $speeds speed-change candidates, $captions caption windows. CapCut-ku apply pannala; plan mattum local-ah ready.")
+                return Result("${entry.optString("name", found)} style plan ready. $shots shots, $cuts transitions, $speeds speed-change candidates, $captions caption windows, $learned approved learning notes. CapCut-ku apply pannala; plan mattum local-ah ready.")
             }
             "save_template" -> {
                 val profile = prefs.getString("last_profile", null) ?: return Result("Mudhal-la oru saved reference style-a analyse pannunga.")

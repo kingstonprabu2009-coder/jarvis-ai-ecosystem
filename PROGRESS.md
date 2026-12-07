@@ -1387,3 +1387,10 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - **PARKED:** MediaProjection consent/capture and local frame-difference processing were not implemented; no screen images are captured. Tutorial audio capture/STT is not implemented; audio is never recorded. OCR beyond the existing Accessibility text tree is not implemented. Hologram card presentation is not implemented; replies use the existing Live Piper voice/transcript. Dashboard cache is not consumed because the inspected cache is process-memory-only and did not expose a stable source snapshot API.
 - **PARKED:** hidden-browser article ingestion and Neuron 80% threshold integration for this local-only Reels Brain; no cloud calls are made by this feature. SearchStore approved metadata may contribute to idea evidence.
 - **IMPLEMENTED-NOT-TESTED**. No build, tests, CI, push, phone UI interaction, Worker/D1/secrets access or cloud deployment. Existing tests and unrelated dirty files were preserved.
+
+
+## Phase 3B-2 — Reels hologram, Neuron policy, note promotion
+- Reels idea/hook/caption/title voice responses now add a card to the existing holographic dashboard; insufficient evidence is shown as Data pothaadhu.
+- Reels suggestions remain local-only; no cloud call is made, so the shared 80% Neuron guard cannot be crossed by this path. Dashboard cache is checked for an explicit best-post-time field; absent evidence is not guessed.
+- Kingston voice approval promotes only approved notes into the local Learned Notes style-library template. Unapproved notes stay staged; “indha notes vendaam” asks confirmation before clearing staging.
+- MediaProjection/OCR/tutorial-audio STT remain parked. No platform automation, scraping, media download, Worker/D1/secrets, build/test/CI, or push.

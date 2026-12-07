@@ -221,7 +221,14 @@ private fun DashboardHolographicCard(card:com.kingston.jarvis.control.DashboardC
         Text(card.appName,color=Color.White,fontSize=26.sp,maxLines=2)
         Box(Modifier.fillMaxWidth().height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent,cyan.copy(alpha=.8f),Color.Transparent))))
         Text(card.status,color=muted,fontSize=10.sp)
-        if(card.metrics.isEmpty()){
+        if(card.appName=="JARVIS REELS"){
+            Column(Modifier.fillMaxWidth().background(Color(0xFF0A1D2D),RoundedCornerShape(14.dp)).border(1.dp,Color(0xFF00D8F0).copy(alpha=.45f),RoundedCornerShape(14.dp)).padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+                Text("REELS IDEAS · HOOK · CAPTION · TITLE",color=cyan,fontSize=10.sp)
+                if(card.insights.isEmpty()) Text("Data pothaadhu",color=Color(0xFFFFC36A),fontSize=20.sp)
+                card.insights.forEachIndexed { i, item -> Text("${i+1}. $item",color=Color.White,fontSize=12.sp) }
+                card.tips.forEach { Text(it,color=muted,fontSize=10.sp) }
+            }
+        }else if(card.metrics.isEmpty()){
             Column(Modifier.fillMaxWidth().background(Color(0xFF172B3C),RoundedCornerShape(14.dp)).padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 Text("முடியல",color=Color(0xFFFFC36A),fontSize=20.sp)
                 Text("Indha screen-la readable metric values kidaikkala. Fake numbers kaattala.",color=muted,fontSize=11.sp)
@@ -858,7 +865,16 @@ class MainActivity:ComponentActivity(){
                     "start"->learnStore.start(context,privateMode)
                     "stop"->{val msg=learnStore.stop(context);msg}
                     "approve"->learnStore.approve(context)
+                    "discard"->learnStore.requestDiscard(context)
+                    "discard_confirm"->learnStore.confirmDiscard(context)
+                    "discard_cancel"->learnStore.cancelDiscard(context)
                     else->com.kingston.jarvis.brain.ReelsBrain.ideas(context,learnCommand).message
+                }
+                if(learnCommand in setOf("idea","hook","caption","title")){
+                    val reels=com.kingston.jarvis.brain.ReelsBrain.ideas(context,learnCommand)
+                    val items=if(reels.evidenceCount<2) emptyList() else listOf(reels.message)
+                    val card=com.kingston.jarvis.control.DashboardCard(java.util.UUID.randomUUID().toString(),"JARVIS REELS",java.text.SimpleDateFormat("HH:mm",java.util.Locale.ROOT).format(java.util.Date()),if(reels.evidenceCount<2)"Data pothaadhu" else "Local approved learning only · no cloud call",emptyList(),"",items.ifEmpty{listOf("Data pothaadhu")},reels.message, emptyList())
+                    dashboardCards=(dashboardCards+card).takeLast(12);dashboardReturnTab=tab;tab="DASHBOARD"
                 }
                 voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
                 liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)

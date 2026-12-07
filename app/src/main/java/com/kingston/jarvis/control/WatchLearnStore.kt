@@ -11,6 +11,7 @@ object WatchLearnStore {
     private const val NOTES = "staged_notes"
     private const val ACTIVE = "learn_active"
     private const val APPROVED = "approved_notes"
+    private const val DISCARD_PENDING = "discard_pending"
     private val blocked = Regex("(?i)(bank|upi|payment|pay now|otp|password|passcode|pin|account|card number|phone number|email|message|chat|comment|inbox|contact|\b\d{3,}\b|@)")
     private val useful = Regex("(?i)(cut|trim|split|speed|ramp|caption|text|font|effect|transition|filter|zoom|keyframe|overlay|mask|beat|timing|fade|animation|export|menu|template|hook|crop)")
 
@@ -51,8 +52,26 @@ object WatchLearnStore {
         val known=(0 until approved.length()).mapNotNull{approved.optJSONObject(it)?.optString("step")}.toSet()
         for(i in 0 until notes.length()) { val item=notes.optJSONObject(i)?:continue; if(item.optString("step") !in known) approved.put(JSONObject(item.toString())) }
         p.edit().putString(APPROVED,approved.toString()).apply()
-        return "${notes.length()} step notes Kingston approval-oda local Edit Brain learning library-la add pannitten."
+        val promoted = com.kingston.jarvis.media.ReferenceStyleLibrary.promoteApprovedNotes(context, read(context, APPROVED))
+        return "${notes.length()} step notes Kingston approval-oda local style library-ku promote pannitten. $promoted"
     }
+    fun requestDiscard(context: Context): String {
+        val count=staged(context).size
+        if(count==0) return "Staging-la delete panna notes illa."
+        context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().putBoolean(DISCARD_PENDING,true).apply()
+        return "$count staged notes delete pannava? Aama nu confirm pannunga; illa-na cancel."
+    }
+    fun confirmDiscard(context: Context): String {
+        val p=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
+        if(!p.getBoolean(DISCARD_PENDING,false)) return "Notes delete confirmation pending illa."
+        p.edit().putString(NOTES,"[]").putBoolean(DISCARD_PENDING,false).apply()
+        return "Staged notes delete pannitten. Approved style notes touch pannala."
+    }
+    fun cancelDiscard(context: Context): String {
+        context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().putBoolean(DISCARD_PENDING,false).apply()
+        return "Notes delete cancel pannitten."
+    }
+    fun hasPendingDiscard(context: Context)=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).getBoolean(DISCARD_PENDING,false)
     fun staged(context: Context): List<String> = read(context,NOTES)
     fun approved(context: Context): List<String> = read(context,APPROVED)
     private fun read(context: Context,key:String):List<String> = runCatching {

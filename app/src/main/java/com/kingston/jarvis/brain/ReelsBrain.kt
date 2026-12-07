@@ -18,7 +18,10 @@ object ReelsBrain {
         val hooks=listOf("Oru kelvi: ${notes.firstOrNull()?:"Indha trick theriyuma?"}","Idha paakkaama pogaadheenga: ${notes.getOrNull(1)?:"oru simple editing idea"}","Before vs after: ${notes.getOrNull(2)?:"oru quick transformation"}")
         val kind=when { request.contains("caption",true)->"caption";request.contains("title",true)->"title";request.contains("hook",true)->"hook";else->"idea" }
         val suggestions=hooks.mapIndexed{i,h->when(kind){"caption"->"$h — save this editing tip";"title"->"${listOf("Quick Edit Breakdown","One-Minute Reel Lesson","Before & After Edit")[i]}";"hook"->h;else->"$h. Middle: show one clear step. Ending: reveal the result and connect back to the opening."}}
-        val ending=if(kind=="caption")"Hashtag ideas: #VideoEditing #ReelsTips #TamilCreators (topic-based suggestions; reach guarantee illa)." else "Structure: hook → one demonstrated step → result → loop back. Seconds/post-time data cache-la reliable-ah illa; exact best time solla mudiyadhu."
-        return Ideas("3 ${kind} ideas: 1) ${suggestions[0]} 2) ${suggestions[1]} 3) ${suggestions[2]}. Learning basis: $pattern. Source notes: $source. $ending",evidence)
+        val cached=runCatching{com.kingston.jarvis.control.DashboardSnapshotCache.load(context,"current_app")?.first}.getOrNull().orEmpty()
+        val cachedPostTime=Regex("(?im)^\\s*(?:best time to post|posting time|followers most active)\\s*[:：—-]\\s*(.{2,60})$").find(cached)?.groupValues?.get(1)?.trim()
+        val ending=if(kind=="caption")"Hashtag ideas: #VideoEditing #ReelsTips #TamilCreators (topic-based suggestions; reach guarantee illa)." else "Structure: hook → one demonstrated step → result → loop back."
+        val timeNote=cachedPostTime?.let{"Dashboard cache-la irundha best post time: $it."} ?: "Dashboard cache-la verified best-post-time data illa; time suggest pannala."
+        return Ideas("3 ${kind} ideas: 1) ${suggestions[0]} 2) ${suggestions[1]} 3) ${suggestions[2]}. Learning basis: $pattern. Source notes: $source. $ending $timeNote",evidence)
     }
 }
