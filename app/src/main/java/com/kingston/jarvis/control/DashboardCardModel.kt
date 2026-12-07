@@ -16,7 +16,7 @@ object DashboardCardFactory {
         "impressions","subscribers","followers","engagement","watch time","commission",
         "revenue","orders","sales","comments","shares","saves","likes","clicks","reach","views"
     )
-    private val metricLine=Regex("(?i)^("+metricLabels.joinToString("|"){Regex.escape(it)})\\b\\s*[:：—-]?\\s*(.*)$")
+    private val metricLine=Regex("(?i)^("+metricLabels.joinToString("|"){Regex.escape(it)}+")\\b\\s*[:：—-]?\\s*(.*)$")
     private val numericValue=Regex("^\\s*(-?\\d[\\d,]*(?:\\.\\d+)?)\\s*([KMB])?\\s*(%)?\\s*$",RegexOption.IGNORE_CASE)
 
     fun fromSnapshot(context:Context,requestedApp:String,snapshot:String):DashboardCard {
