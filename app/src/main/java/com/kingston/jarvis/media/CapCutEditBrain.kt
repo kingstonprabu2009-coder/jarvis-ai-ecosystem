@@ -240,10 +240,10 @@ object CapCutScreenMapper {
         CapCutStepKind.OPEN_PROJECT -> listOf("New project", "Create project")
         CapCutStepKind.IMPORT_MEDIA -> listOf("Add", "Import", "Albums")
         // A split is never a blind tap: the playhead must first be positioned and verified at atMs.
-        CapCutStepKind.SPLIT_CLIP -> emptyList()
-        CapCutStepKind.SPEED -> listOf("Speed", "Curve", "Normal")
+        CapCutStepKind.SPLIT_CLIP -> listOf("Split")
+        CapCutStepKind.SPEED -> listOf("Speed", "Normal", "Change audio pitch")
         CapCutStepKind.TRANSITION -> listOf("Transition")
-        CapCutStepKind.CAPTION -> listOf("Text", "Add text")
+        CapCutStepKind.CAPTION -> listOf("Text", "Add text", "Enter text")
         CapCutStepKind.EFFECT -> listOf("Effects", "Video effects")
         CapCutStepKind.MASK -> listOf("Mask", "Video mask")
         CapCutStepKind.KEYFRAME -> listOf("Keyframe", "Add keyframe")
@@ -252,18 +252,22 @@ object CapCutScreenMapper {
         CapCutStepKind.SAVE_DRAFT -> emptyList()
     }
 
-    fun effectLibraryFailureHint(labels: List<String>): String? {
-        val failed = labels.any { label ->
-            val value = label.lowercase()
-            listOf("failed to load", "network error", "no internet", "connection failed", "network unavailable", "loading failed").any { it in value }
-        }
-        return if (failed) "CapCut effect library load aagala. Kingston, VPN on pannunga; VPN on pannitu retry sollunga. JARVIS VPN-ah on/off pannaadhu." else null
+    /** Explore-only navigation targets. These labels may be opened and recorded, never applied. */
+    fun exploreLearnTargets(topic: String): List<List<String>> = when (topic.trim().lowercase()) {
+        "effects" -> listOf(listOf("Effects", "Video effects"), listOf("Effects", "Body effects"), listOf("Effects", "Style"))
+        "mask" -> listOf(listOf("Edit", "Mask"))
+        "transition" -> listOf(listOf("Transition"))
+        else -> emptyList()
     }
+
+    fun effectLibraryFailureHint(labels: List<String>): String? =
+        if (labels.any { it.contains("No internet connection", ignoreCase = true) }) "VPN on pannunga." else null
 
     fun safeToContinue(screen: CapCutVisibleScreen): Boolean =
         isCapCut(screen.packageName) && !screen.protected && screen.labels.none { label ->
-            val value = label.lowercase()
-            listOf("payment", "pay now", "subscribe", "purchase", "bank", "upi", "otp", "password", "publish", "post", "delete").any { it in value }
+            val value = label.trim().lowercase()
+            listOf("payment", "pay now", "subscribe", "purchase", "bank", "upi", "otp", "password",
+                "publish", "post", "upload", "share", "delete", "save", "done", "draft", "export").any { it == value || value.contains(it) }
         }
 }
 

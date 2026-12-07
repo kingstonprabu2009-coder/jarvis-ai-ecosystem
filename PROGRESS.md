@@ -1402,3 +1402,11 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - App startup clears persisted call/send/delete/learn confirmations.
 - PARKED: auto-relaunch after OS/process kill and crash-loop counter (Android background-launch restrictions; no safe verified relaunch path in this pass); Piper restart/network-change announcements; pronunciation-list export (no dedicated list store identified); dashboard cache export.
 - No build/test/CI/push, Worker/D1/secrets, or phone UI interaction.
+
+
+## CapCut Part 2B — Core Edit Runner + Explore-Learn (2026-12-07)
+- Tightened the CapCut screen contract to use only the recording-visible action labels for Split, Speed/Normal/Change audio pitch, and Text/Add text/Enter text. Added explicit Explore-only navigation paths for Effects (Video effects, Body effects, Style), Edit > Mask, and Transition; these paths describe inspection only and do not authorize applying an effect, mask or transition.
+- The exact “No internet connection” label now produces only “VPN on pannunga.”; no VPN setting is changed and no retry is suggested. The screen safety gate blocks post/upload/share/publish, bank/UPI/OTP/password, delete, ambiguous save/done/draft and export surfaces. Export remains blocked because the required pre-export voice confirmation/progress wait is not yet wired.
+- **PARKED / NOT IMPLEMENTED:** integrated seek-to-time + clip selection + split execution; Normal speed slider/tick execution; caption text entry; event-driven fast runner with one retry/skip log; durable last-step resume after app kill; quick-plan confirmation; view-only Explore-Learn traversal, pending learned-note approval integration and automatic back/close. Existing plan/verification models are not an operational runner.
+- The attached 86-second recording was reviewed for visible labels and the “No internet connection” screen. No coordinates or blind taps were introduced.
+- **IMPLEMENTED-NOT-TESTED** for the label/safety contract only. No build, tests, CI, push, phone UI interaction, Worker/D1/secrets access or cloud deployment. Existing tests and unrelated dirty files were preserved.
