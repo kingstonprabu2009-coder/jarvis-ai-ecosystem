@@ -12,7 +12,7 @@ object WatchLearnStore {
     private const val ACTIVE = "learn_active"
     private const val APPROVED = "approved_notes"
     private const val DISCARD_PENDING = "discard_pending"
-    private val blocked = Regex("(?i)(bank|upi|payment|pay now|otp|password|passcode|pin|account|card number|phone number|email|message|chat|comment|inbox|contact|\b\d{3,}\b|@)")
+    private val blocked = Regex("(?i)(bank|upi|payment|pay now|otp|password|passcode|pin|account|card number|phone number|email|message|chat|comment|inbox|contact|\\b\\d{3,}\\b|@)")
     private val useful = Regex("(?i)(cut|trim|split|speed|ramp|caption|text|font|effect|transition|filter|zoom|keyframe|overlay|mask|beat|timing|fade|animation|export|menu|template|hook|crop)")
 
     fun start(context: Context, privateMode: Boolean): String {

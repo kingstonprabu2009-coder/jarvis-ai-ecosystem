@@ -55,7 +55,7 @@ object DailyVoiceCommandParser {
         Regex("^([0-9]{1,2})\\s*manikku\\s*(?:alarm|ezhuppu)$").matchEntire(s)?.let {
             val h = it.groupValues[1].toInt(); if (h in 0..23) return DailyVoiceCommand.Alarm(h, 0)
         }
-        Regex("^(?:remember|note|idha ninaivu vachuko|இத நினைவு வச்சுக்கோ)\\s+(.+)$").matchEntire(raw, RegexOption.IGNORE_CASE)?.let {
+        Regex("^(?:remember|note|idha ninaivu vachuko|இத நினைவு வச்சுக்கோ)\\s+(.+)$").matchEntire(raw)?.let {
             return DailyVoiceCommand.Remember(it.groupValues[1].trim())
         }
         Regex("^(?:call\\s+(.+)|(.+?)(?:-ku| ku|க்கு)\\s+(?:call|கால்)\\s*(?:pannu|பண்ணு)?)$", RegexOption.IGNORE_CASE).matchEntire(raw)?.let {
