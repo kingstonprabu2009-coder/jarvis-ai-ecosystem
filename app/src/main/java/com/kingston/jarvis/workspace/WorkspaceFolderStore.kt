@@ -116,6 +116,40 @@ object WorkspaceFolderStore {
         }.getOrDefault(emptyList())
     }
 
+    /** Copies a user-selected reference into the existing Workspace/Reference Videos folder. */
+    fun saveReferenceVideo(context: Context, source: Uri, displayName: String): Uri? {
+        if (status(context) != Status.CHOSEN) return null
+        val active = uri(context, ACTIVE_URI) ?: return null
+        if (!hasWritePermission(context, active)) return null
+        return runCatching {
+            val root = DocumentFile.fromTreeUri(context, active) ?: return null
+            val folder = if (root.name.equals("reference videos", true)) root
+                else root.findFile("Reference Videos")?.takeIf { it.isDirectory }
+                    ?: root.createDirectory("Reference Videos") ?: return null
+            val rawName = displayName.substringAfterLast('/').substringAfterLast('\\').take(120)
+            val extension = rawName.substringAfterLast('.', "mp4").lowercase().takeIf { it.matches(Regex("[a-z0-9]{2,5}")) } ?: "mp4"
+            val base = safeReferenceName(displayName.substringBeforeLast('.', displayName))
+            val fileName = "$base-${System.currentTimeMillis()}.$extension"
+            val mime = context.contentResolver.getType(source)?.takeIf { it.startsWith("video/") } ?: "video/mp4"
+            val target = folder.createFile(mime, fileName) ?: return null
+            try {
+                val input = context.contentResolver.openInputStream(source) ?: error("Reference source cannot be opened.")
+                input.use { from -> context.contentResolver.openOutputStream(target.uri, "w")?.use { to ->
+                    val buffer = ByteArray(64 * 1024); var total = 0L
+                    while (true) { val count = from.read(buffer); if (count < 0) break; total += count
+                        require(total <= 1024L * 1024L * 1024L) { "Reference video exceeds the 1 GB library limit." }
+                        to.write(buffer, 0, count)
+                    }
+                } ?: error("Workspace reference folder is not writable.") }
+                target.uri
+            } catch (error: Exception) { runCatching { target.delete() }; throw error }
+        }.getOrNull()
+    }
+
+    private fun safeReferenceName(value: String): String = value
+        .replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().trim('.')
+        .take(72).ifBlank { "Reference" }
+
     fun saveTextFile(context: Context, fileName: String, mimeType: String, content: String): String? {
         if (status(context) != Status.CHOSEN) return null
         val active = uri(context, ACTIVE_URI) ?: return null

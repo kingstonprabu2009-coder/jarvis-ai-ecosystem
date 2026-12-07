@@ -1108,6 +1108,23 @@ class MainActivity:ComponentActivity(){
                 speakLive(sessionId,"Setup skip panniten. Eppodhu venumnaalum setup thirumba kaattu sollunga.",replyEpoch)
                 return@submit
             }
+            val referenceLibraryIntent=com.kingston.jarvis.media.ReferenceStyleLibrary.parse(transcript)
+            if(referenceLibraryIntent!=null){
+                liveCommandScope.launch {
+                    val result=runCatching{withContext(Dispatchers.IO){com.kingston.jarvis.media.ReferenceStyleLibrary.execute(context,referenceLibraryIntent,privateMode,selectedVideoUris)}}
+                    main.post {
+                        if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
+                            val message=result.getOrElse{"Reference library error: ${it.message?:"operation failed"}"}.message
+                            voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                            liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
+                            if(!privateMode)saveLiveHistory(context,liveTranscript)
+                            modelLabel="REFERENCE STYLE LIBRARY · local only";brainStepStatus="REFERENCE LIBRARY: on-device metadata and analysis; no cloud upload";mode=3
+                            speakLive(sessionId,message,replyEpoch)
+                        }
+                    }
+                }
+                return@submit
+            }
             val dailyCommand=com.kingston.jarvis.control.DailyVoiceCommandExecutor.execute(context,transcript,privateMode)
             if(dailyCommand!=null){
                 if(dailyCommand.stopSession){stopVoiceSession();return@submit}

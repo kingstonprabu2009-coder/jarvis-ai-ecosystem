@@ -1369,3 +1369,12 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - **IMPLEMENTED-NOT-TESTED.** No build, tests, CI, push, phone UI interaction, Worker/D1/secrets access or cloud deployment. Existing tests and unrelated dirty files preserved.
 
 - Follow-up integration: first-install setup wizard now starts once, speaks each missing permission step with the existing Piper voice, opens only the corresponding Android Settings page, refreshes state on return and advances when granted. Voice “setup thirumba kaattu” restarts it; “setup skip” skips it. The worker-queued battery/thermal warning is consumed and spoken through Piper when the app is foregrounded/resumed. Permission grants remain entirely user-controlled.
+
+
+## Phase 3A — Reference Library + Style Library (2026-12-07)
+- Added voice-first commands before the Live cloud fallback for naming/saving the last selected reference, fuzzy name lookup for saved styles/templates, library listing, template save, and confirmation-gated style-library deletion. Ambiguous fuzzy matches do not silently select an item.
+- Added copy into the existing user-selected Workspace `Reference Videos` directory, plus a local style-library index. Reference analysis reuses `ReferenceVideoAnalyzer` and its content-keyed local cache; saved profile JSON includes shot/cut, speed-change candidates, caption windows, transitions, beat timing and limitations. Repeated use reuses the cached analysis when the URI/content key remains valid.
+- Added a nullable `comparison_score` field to saved template records only; no score calculation/comparison logic was introduced. Templates are reusable local style plans only; no CapCut application/export is performed.
+- Local-only: no media/profile is sent to Cloud Brain. Existing Neuron guard and emergency stop remain in their prior paths; this library does not invoke cloud analysis. Private Mode blocks library writes/deletes; list/read remains available.
+- **Limitations:** style analysis remains bounded by the existing analyser's heuristics and documented limitations; exact caption text/font/effect identity and some transitions are not inferred. The user must have a writable Workspace tree selected to copy a new reference. Deleting a library entry leaves the original video in Workspace.
+- **IMPLEMENTED-NOT-TESTED**. No build, tests, CI, push, phone UI interaction, Worker/D1/secrets access or cloud deployment. Existing tests and unrelated dirty files were preserved.
