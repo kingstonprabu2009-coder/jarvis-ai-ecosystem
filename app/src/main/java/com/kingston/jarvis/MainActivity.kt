@@ -403,11 +403,11 @@ class MainActivity:ComponentActivity(){
         val ageMinutes=((System.currentTimeMillis()-cached.second).coerceAtLeast(0L)/60000L)
         val ageText=if(ageMinutes<1)"ippodhu" else "${ageMinutes} nimidam munnaadi"
         val stale=ageMinutes>=24L*60L
-        val cachedCard=card.copy(lastUpdated=ageText,status=card.status+if(stale)" · DATA STALE" else " · cached snapshot")
+        val cachedCard=card.copy(lastUpdated=ageText,status=card.status+if(stale)" · DATA STALE · night refresh not configured" else " · cached snapshot")
         dashboardCards=(dashboardCards+cachedCard).takeLast(12)
         if(tab!="DASHBOARD")dashboardReturnTab=tab
         tab="DASHBOARD"
-        return if(stale)"Data pazhaiyadhu; verified background refresh provider illa, app-a open pannala. Last update $ageText." else if(card.summary.isBlank())"Data pothaadhu. ${card.status}" else card.summary
+        return if(stale)"Data pazhaiyadhu. Raathiri refresh panna safe background flow innum configure aagala. Last update $ageText." else if(card.summary.isBlank())"Data pothaadhu. ${card.status}" else card.summary
     }
     var mode by remember{mutableIntStateOf(0)}
     var input by remember{mutableStateOf("")}
@@ -487,6 +487,7 @@ class MainActivity:ComponentActivity(){
         }
     }
     var liveTranscript by remember{mutableStateOf(loadLiveHistory(context))}
+    var lastCorrectionCandidate by remember{mutableStateOf("")}
     val permissionPrefs=remember{context.getSharedPreferences("jarvis_permission_prompts",android.content.Context.MODE_PRIVATE)}
     var micPermissionGranted by remember{mutableStateOf(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)}
     var micPermissionAsked by remember{mutableStateOf(permissionPrefs.getBoolean("microphone_asked",false))}
@@ -657,6 +658,7 @@ class MainActivity:ComponentActivity(){
     }}
     val keyboard=LocalSoftwareKeyboardController.current
     val stopVoiceSession:()->Unit = {
+        lastCorrectionCandidate=""
         cloud.cancelDashboardRequests()
         DeviceActionExecutor.cancelPendingActions()
         logVoiceEvent("state", "STOPPED")
@@ -805,6 +807,32 @@ class MainActivity:ComponentActivity(){
             val base=if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript.dropLast(1) else liveTranscript
             liveTranscript=base+(transcript to "thinking…")
             mode=2
+            val correction=com.kingston.jarvis.control.VoiceCorrectionIntent.parse(transcript)
+            if(correction!=null){
+                val previous=lastCorrectionCandidate
+                val safeCorrection=!privateMode && previous.isNotBlank() &&
+                    !com.kingston.jarvis.security.SafetyPolicy.isFinancialIntent(previous) &&
+                    !com.kingston.jarvis.security.SafetyPolicy.isRestrictedIntent(previous) &&
+                    !com.kingston.jarvis.security.SafetyPolicy.isFinancialIntent(correction) &&
+                    !com.kingston.jarvis.security.SafetyPolicy.isRestrictedIntent(correction)
+                val saved=safeCorrection && com.kingston.jarvis.control.TamilCorrectionMemory.save(previous,correction)
+                if(saved)com.kingston.jarvis.control.VoiceLearningStore.recordCorrection(context)
+                lastCorrectionCandidate=""
+                val message=if(saved)"Seri, neenga correct panna phrase local-la save panniten." else if(privateMode)"Private Mode active; correction save pannala." else "Previous phrase identify panna mudiyala; correction save pannala."
+                voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                liveTranscript=liveTranscript.dropLast(1)+(transcript to message)
+                if(!privateMode)saveLiveHistory(context,liveTranscript)
+                mode=3;speakLive(sessionId,message,replyEpoch)
+                return@submit
+            } else if(!privateMode){
+                val parsedForLearning=com.kingston.jarvis.control.DeviceCommandParser.parse(transcript)
+                val commandLike=parsedForLearning?.any{it.type!=com.kingston.jarvis.control.DeviceCommandType.CLARIFY}==true ||
+                    com.kingston.jarvis.control.TamilPhoneticCorrection.isCommandMode(transcript) ||
+                    com.kingston.jarvis.control.DashboardVoiceIntent.parse(transcript)!=null
+                lastCorrectionCandidate=transcript.takeIf{commandLike}.orEmpty()
+            } else {
+                lastCorrectionCandidate=""
+            }
             val pendingSong = pendingYouTubeSongQuery
             val confirmation = transcript.trim().lowercase()
             if(pendingEditExport && confirmation in setOf("confirm export","export now","start export","export it")){
