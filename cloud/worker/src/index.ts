@@ -651,10 +651,12 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   const reservation=await reserveSharedDailyNeurons(env,uid,usageDay,reservedNeurons,limit);
   if(reservation!=="ok")return await dailyNeuronLimitResponse(env,reservation==="account"?"__account__":uid,usageDay,limit,reservation);
   let settled=false;
+  let failurePhase:"vision"|"main_model"="vision";
   try{
    const modelStartedAt=Date.now();
    const visionNotes:string[]=[];
    for(let i=0;i<imageAttachments.length;i++){
+    failurePhase="vision";
     const attachment=imageAttachments[i];
     const vision:any=await env.AI.run("@cf/moondream/moondream3.1-9B-A2B",{task:"query",image:String(attachment.image),question:prompt,reasoning:false,max_tokens:320,temperature:0.2,stream:false});
     const description=String(vision?.answer??vision?.caption??"").trim();
@@ -662,6 +664,7 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
     visionNotes.push("Image/video frame ("+String(attachment.name||`image ${i+1}`).slice(0,160)+"): "+description);
    }
    const multimodalMessage=userMessage+(visionNotes.length?"\n\nVision analysis of user-selected images/video frames:\n"+visionNotes.join("\n\n"):"");
+   failurePhase="main_model";
    const out:any=await env.AI.run(model,{messages:[{role:"system",content:systemPrompt},{role:"user",content:multimodalMessage}],max_tokens:outputBudget,temperature:0.35,...(voiceMode?{reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}}:{})});
    const workerModelTimeMs=Date.now()-modelStartedAt;
    const raw=out?.response??out?.choices?.[0]?.message?.content??"";
@@ -686,7 +689,30 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
    }
    const routeModel=imageAttachments.length?model+" + Moondream vision ("+imageAttachments.length+" image/frame"+(imageAttachments.length===1?"":"s")+")":model;
    return json({status:"ok",answer,route:{provider:"Cloudflare Workers AI",model:routeModel},worker_model_time_ms:workerModelTimeMs,sources:[...(docs.results||[]),...automaticSources,...(fetchedPage?[{title:fetchedPage.url,source:"User-provided public page",license:"untrusted reference",url:fetchedPage.url}]:[])].filter((source:any,index:number,all:any[])=>all.findIndex((item:any)=>item.url===source.url)===index),memory_used:(memories.results||[]).length,memory_saved:!sensitive,plan:plan(prompt),usage:{input_tokens:inputTokens,output_tokens:outputTokens,neurons:actualNeurons,source:hasProviderTokens&&imageAttachments.length===0?"provider_tokens":"estimated_tokens",daily_used_neurons:usage.used_neurons,account_used_neurons:accountUsage.used_neurons,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),reset_at:nextUtcReset()},self_check:{success:true,check:"non-empty model response"}});
-  }catch(e:any){if(!settled)await releaseSharedDailyNeurons(env,uid,usageDay,reservedNeurons);const msg=String(e?.message||e);const limited=/limit|quota|neurons|429|rate/i.test(msg);await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,limited?"cloud_limit":"cloud_inference_error",now()).run();return json({status:limited?"limit_reached":"cloud_error",answer:limited?"Daily JARVIS AI Neuron budget reached. Usage resets at 00:00 UTC.":"Cloud AI is temporarily unavailable. No reply was generated. Check connection and retry; Local model is used only if you explicitly enabled it.",error_code:limited?"DAILY_NEURON_LIMIT":"CLOUD_INFERENCE_ERROR",limit_message:limited?"Daily JARVIS AI budget reached. Usage resets at 00:00 UTC.":undefined,route:{provider:"Cloudflare Workers AI",model}},limited?429:503);}
+  }catch(e:any){
+   if(!settled)await releaseSharedDailyNeurons(env,uid,usageDay,reservedNeurons);
+   const msg=String(e?.message||e);
+   const limited=/limit|quota|neurons|429|rate/i.test(msg);
+   const reason: "quota"|"timeout"|"unsupported_input"|"unavailable"|"provider_error" =
+    limited?"quota":
+    /timeout|timed out|deadline exceeded|aborted/i.test(msg)?"timeout":
+    /unsupported|invalid image|image.*format|input.*format|content type|bad request|unprocessable/i.test(msg)?"unsupported_input":
+    /unavailable|overloaded|capacity|temporarily|internal server error|503|fetch failed|network/i.test(msg)?"unavailable":
+    "provider_error";
+   const reasonCode=reason.toUpperCase();
+   // Deliberately log only fixed classifications: never exception text, prompt, image data, or credentials.
+   console.error("JARVIS_AI_FAILURE",JSON.stringify({phase:failurePhase,reason:reasonCode}));
+   await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,limited?"cloud_limit":"cloud_inference_error",now()).run();
+   return json({
+    status:limited?"limit_reached":"cloud_error",
+    answer:limited?"Daily JARVIS AI Neuron budget reached. Usage resets at 00:00 UTC.":"Cloud AI is temporarily unavailable. No reply was generated. Check connection and retry; Local model is used only if you explicitly enabled it.",
+    error_code:limited?"DAILY_NEURON_LIMIT":failurePhase.toUpperCase()+"_"+reasonCode,
+    failure_phase:failurePhase,
+    failure_reason:reason,
+    limit_message:limited?"Daily JARVIS AI budget reached. Usage resets at 00:00 UTC.":undefined,
+    route:{provider:"Cloudflare Workers AI",model}
+   },limited?429:503);
+  }
  }
  if(path==="/v1/memory"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT id,kind,content,created_at FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 200").bind(uid).all();return json({items:rows.results||[]});}
  if(path==="/v1/memory"&&method==="POST"){const uid=await userId(req,env),x=await body<{kind:string,content:string}>(req);if(!x.content||x.content.length>4000)return json({error:"Memory content length invalid"},400);await env.DB.prepare("INSERT INTO memories(user_id,kind,content,created_at) VALUES(?,?,?,?)").bind(uid,x.kind||"preference",x.content,now()).run();return json({saved:true});}
