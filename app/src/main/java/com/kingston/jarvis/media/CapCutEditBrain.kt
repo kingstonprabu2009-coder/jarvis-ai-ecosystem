@@ -394,12 +394,13 @@ object CapCutVoiceWorkflow {
             brain.approveCorrection(key, correction)
             brain.clearCachedPlan(key)
         }
-        val plan: CapCutEditPlan = if (correction == null) brain.cachedPlan(key)?.let { CapCutEditPlan.fromJson(it) } else null
-            ?: brain.saveReference(key, profile, CapCutEditPlanBuilder.from(key, profile)).also {
-                com.kingston.jarvis.workspace.WorkspaceFolderStore.saveTextFile(
-                    context, "JARVIS-CapCut-plan-" + key.take(16) + ".json", "application/json", it.toJson()
-                )
-            }
+        val cached: CapCutEditPlan? = if (correction == null) brain.cachedPlan(key)?.let { CapCutEditPlan.fromJson(it) } else null
+        val plan: CapCutEditPlan = cached ?: brain.saveReference(key, profile, CapCutEditPlanBuilder.from(key, profile))
+        if (cached == null) {
+            com.kingston.jarvis.workspace.WorkspaceFolderStore.saveTextFile(
+                context, "JARVIS-CapCut-plan-" + key.take(16) + ".json", "application/json", plan.toJson()
+            )
+        }
         return (if (correction != null) "Kingston correction saved to local Edit Brain. " else "") +
             "CapCut reference plan ready. " + plan.steps.size + " steps prepared; " +
             plan.steps.count { !it.supported } + " effect, mask, caption or SFX details need visual confirmation. " +

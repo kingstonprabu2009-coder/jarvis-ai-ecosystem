@@ -12,6 +12,8 @@ import android.Manifest
 import java.net.URLEncoder
 import java.util.Locale
 import android.os.Build
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.hardware.camera2.CameraManager
 import android.app.NotificationManager
 import org.json.JSONArray
@@ -146,7 +148,18 @@ object DailyVoiceCommandExecutor {
             DailyVoiceCommand.Media.Operation.VOLUME_UP -> {val old=audio.getStreamVolume(AudioManager.STREAM_MUSIC);saveUndo(context,"volume",old);audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_RAISE,0);return "Volume increase panniten."}
             DailyVoiceCommand.Media.Operation.VOLUME_DOWN -> {val old=audio.getStreamVolume(AudioManager.STREAM_MUSIC);saveUndo(context,"volume",old);audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_LOWER,0);return "Volume decrease panniten."}
             DailyVoiceCommand.Media.Operation.REPEAT -> return "Music repeat mode-ஐ media app expose pannala; change pannala."
-            else -> { val key: Int=when(op){DailyVoiceCommand.Media.Operation.NEXT->android.view.KeyEvent.KEYCODE_MEDIA_NEXT;DailyVoiceCommand.Media.Operation.PAUSE->android.view.KeyEvent.KEYCODE_MEDIA_PAUSE;DailyVoiceCommand.Media.Operation.PLAY->android.view.KeyEvent.KEYCODE_MEDIA_PLAY;else->return "Media action unavailable."}; val now: Long=System.currentTimeMillis();audio.dispatchMediaKeyEvent(android.view.KeyEvent(now,now,android.view.KeyEvent.ACTION_DOWN,key));audio.dispatchMediaKeyEvent(android.view.KeyEvent(now,now,android.view.KeyEvent.ACTION_UP,key));return "Media ${op.name.lowercase()} command அனுப்பினேன்; playback verify ஆகலை." }
+            else -> {
+                val keyCode: Int = when(op){
+                    DailyVoiceCommand.Media.Operation.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+                    DailyVoiceCommand.Media.Operation.PAUSE -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                    DailyVoiceCommand.Media.Operation.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
+                    else -> return "Media action unavailable."
+                }
+                val now: Long = SystemClock.uptimeMillis()
+                audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+                audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+                return "Media ${op.name.lowercase()} command அனுப்பினேன்; playback verify ஆகலை."
+            }
         }
     }
     private fun phoneSetting(context: Context, prefs: android.content.SharedPreferences, setting: DailyVoiceCommand.PhoneSetting.Setting, enabled: Boolean?): String {
