@@ -24,7 +24,7 @@ object DeviceCommandParser {
         TamilPhoneticCorrection.ambiguousSongSuggestion(input)?.let { return listOf(DeviceCommand(DeviceCommandType.CLARIFY, it)) }
         val raw = SpeechCommandNormalizer.normalizeCommand(input)
         if (raw.isEmpty()) return null
-        if (raw.equals("stop", true) || raw.equals("jarvis stop", true) || raw.equals("jarvis, stop", true)) {
+        if (raw.equals("stop", true) || raw.equals("jarvis stop", true) || raw.equals("jarvis, stop", true) || raw.equals("jarvis nillu", true) || raw.equals("jarvis niruthu", true) || raw.equals("nillu", true) || raw.equals("niruthu", true) || raw.equals("நிறுத்து", true)) {
             return listOf(DeviceCommand(DeviceCommandType.STOP))
         }
         val clean = applyCorrection(raw.replace(Regex("(?i)^jarvis[, ]+"), "").trim())

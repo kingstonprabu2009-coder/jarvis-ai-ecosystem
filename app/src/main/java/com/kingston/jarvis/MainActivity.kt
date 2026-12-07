@@ -260,6 +260,18 @@ private fun DashboardHolographicCard(card:com.kingston.jarvis.control.DashboardC
                 card.insights.forEach { Text("• "+it,color=Color.White,fontSize=10.sp,maxLines=3) }
             }
         }
+        if(card.tips.isNotEmpty()){
+            Column(Modifier.fillMaxWidth().background(Color(0xFF10233A),RoundedCornerShape(14.dp)).border(1.dp,Color(0xFF537BFF).copy(alpha=.6f),RoundedCornerShape(14.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                Text("GROWTH TIPS · OPEN MODEL",color=Color(0xFF9EBBFF),fontSize=10.sp)
+                card.tips.forEachIndexed { index,tip -> Text("${index+1}. $tip",color=Color.White,fontSize=10.sp,maxLines=4) }
+            }
+        }
+        if(card.commentsSummary.isNotBlank()){
+            Column(Modifier.fillMaxWidth().background(Color(0xFF172438),RoundedCornerShape(14.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                Text("COMMENTS · READ ONLY",color=cyan,fontSize=10.sp)
+                Text(card.commentsSummary,color=Color.White,fontSize=10.sp,maxLines=5)
+            }
+        }
         Spacer(Modifier.height(2.dp))
         Text("கடைசியாக update: "+card.lastUpdated,color=muted,fontSize=9.sp)
         if(card.dateRange.isNotBlank())Text("Period: "+card.dateRange,color=muted,fontSize=9.sp)
@@ -390,11 +402,12 @@ class MainActivity:ComponentActivity(){
         val card=com.kingston.jarvis.control.DashboardCardFactory.fromSnapshot(context,appName,cached.first)
         val ageMinutes=((System.currentTimeMillis()-cached.second).coerceAtLeast(0L)/60000L)
         val ageText=if(ageMinutes<1)"ippodhu" else "${ageMinutes} nimidam munnaadi"
-        val cachedCard=card.copy(lastUpdated=ageText,status=card.status+" · cached snapshot")
+        val stale=ageMinutes>=24L*60L
+        val cachedCard=card.copy(lastUpdated=ageText,status=card.status+if(stale)" · DATA STALE" else " · cached snapshot")
         dashboardCards=(dashboardCards+cachedCard).takeLast(12)
         if(tab!="DASHBOARD")dashboardReturnTab=tab
         tab="DASHBOARD"
-        return if(card.summary.isBlank())"Data pothaadhu. ${card.status}" else card.summary
+        return if(stale)"Data pazhaiyadhu; verified background refresh provider illa, app-a open pannala. Last update $ageText." else if(card.summary.isBlank())"Data pothaadhu. ${card.status}" else card.summary
     }
     var mode by remember{mutableIntStateOf(0)}
     var input by remember{mutableStateOf("")}
@@ -644,6 +657,7 @@ class MainActivity:ComponentActivity(){
     }}
     val keyboard=LocalSoftwareKeyboardController.current
     val stopVoiceSession:()->Unit = {
+        cloud.cancelDashboardRequests()
         DeviceActionExecutor.cancelPendingActions()
         logVoiceEvent("state", "STOPPED")
         voiceSessionGate.stop()
@@ -863,6 +877,63 @@ class MainActivity:ComponentActivity(){
                     }
                 }
                 return@submit
+            }
+            val dashboardIntent=com.kingston.jarvis.control.DashboardVoiceIntent.parse(transcript)
+            if(dashboardIntent!=null){
+                if(dashboardIntent==com.kingston.jarvis.control.DashboardVoiceIntent.STOP){
+                    cloud.cancelDashboardRequests()
+                    stopVoiceSession()
+                    return@submit
+                }
+                val activeCard=dashboardCards.lastOrNull()
+                val appName=activeCard?.appName ?: "current_app"
+                val cached=com.kingston.jarvis.control.DashboardSnapshotCache.load(context,appName)
+                val currentCard=activeCard ?: cached?.let{com.kingston.jarvis.control.DashboardCardFactory.fromSnapshot(context,appName,it.first)}
+                if(currentCard!=null && dashboardCards.isEmpty()){
+                    dashboardCards=listOf(currentCard)
+                    dashboardReturnTab=tab
+                    tab="DASHBOARD"
+                }
+                when(dashboardIntent){
+                    com.kingston.jarvis.control.DashboardVoiceIntent.TIPS -> {
+                        val metricMap=currentCard?.metrics?.associate{it.key to it.value}.orEmpty()
+                        val views=metricMap["views"]
+                        val interactions=listOfNotNull(metricMap["likes"],metricMap["comments"],metricMap["shares"]).isNotEmpty()
+                        if(privateMode || currentCard==null || views==null || !interactions){
+                            val message=if(privateMode)"Private Mode active; cache/cloud tips skip panniten." else "Data pothaadhu; visible views + likes/comments/shares cache-la venum."
+                            voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,message,replyEpoch);return@submit
+                        }
+                        val prompt="Use only these verified dashboard metrics for ${currentCard.appName}: "+currentCard.metrics.joinToString("; "){it.label+"="+it.value+it.trend?.let{" ("+it+")"}.orEmpty()}+". Give exactly four lines: TIP1: ..., TIP2: ..., TIP3: ..., IDEA: .... Natural Tamil/Thanglish. Only practical advice supported by these metrics; do not invent facts, rates, benchmarks, audience details or numeric claims. If evidence is insufficient, return only DATA_INSUFFICIENT. No posting, replying, liking or account actions."
+                        cloud.askDashboardAdvice(prompt){ok,answer,kind->main.post{
+                            if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
+                                val adviceLines=answer.lines().map{it.trim()}.filter{it.isNotBlank()}
+                                val structured=adviceLines.filter{it.startsWith("TIP1:",true)||it.startsWith("TIP2:",true)||it.startsWith("TIP3:",true)||it.startsWith("IDEA:",true)}.map{it.substringAfter(':').trim()}
+                                val validAdvice=ok && !answer.contains("DATA_INSUFFICIENT",true) && structured.size==4
+                                val card=currentCard.copy(tips=if(validAdvice)structured else listOf(if(ok)"data pothaadhu / advice format verify aagala" else "tips ippo kedaikala"))
+                                dashboardCards=(dashboardCards.filterNot{it.appName==card.appName}+card).takeLast(12)
+                                if(tab!="DASHBOARD")dashboardReturnTab=tab
+                                tab="DASHBOARD";modelLabel=if(ok)"DASHBOARD TIPS · open model" else "DASHBOARD TIPS · unavailable ($kind)"
+                                val spoken=if(validAdvice)structured.joinToString(". ").take(420) else if(ok)"Data pothaadhu; verified tips generate panna mudiyala." else "tips ippo kedaikala"
+                                voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,spoken,replyEpoch)
+                            }
+                        }}
+                        return@submit
+                    }
+                    com.kingston.jarvis.control.DashboardVoiceIntent.COMMENTS -> {
+                        val message="Comments cache-la visible text illa. Names/private text save pannala; comment themes and content ideas kudukka mudiyala."
+                        if(currentCard!=null){val updated=currentCard.copy(commentsSummary="Cache-la verified comment text illa; analysis panna mudiyala.");dashboardCards=(dashboardCards.filterNot{it.appName==updated.appName}+updated).takeLast(12);tab="DASHBOARD"}
+                        voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,message,replyEpoch);return@submit
+                    }
+                    com.kingston.jarvis.control.DashboardVoiceIntent.MORE -> {
+                        val message=currentCard?.let{(listOf(it.summary)+it.insights+it.tips).filter{v->v.isNotBlank()}.take(8).joinToString(". ").take(650)} ?: "Dashboard cache-la data pothaadhu."
+                        voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,message,replyEpoch);return@submit
+                    }
+                    com.kingston.jarvis.control.DashboardVoiceIntent.REFRESH -> {
+                        val message="Background-la app data refresh panna verified provider/API code illa. App-a open pannala; cache unchanged."
+                        voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,message,replyEpoch);return@submit
+                    }
+                    else -> Unit
+                }
             }
             if(VideoEditChatIntent.isRequest(transcript)){
                 liveCommandScope.launch{

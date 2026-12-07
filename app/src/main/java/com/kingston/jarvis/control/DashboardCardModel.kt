@@ -6,7 +6,7 @@ import java.util.UUID
 import kotlin.math.abs
 
 data class DashboardMetricCard(val key:String,val label:String,val value:String,val trend:String?=null,val trendDirection:Int=0)
-data class DashboardCard(val id:String,val appName:String,val lastUpdated:String,val status:String,val metrics:List<DashboardMetricCard>,val dateRange:String,val insights:List<String> = emptyList(),val summary:String = "")
+data class DashboardCard(val id:String,val appName:String,val lastUpdated:String,val status:String,val metrics:List<DashboardMetricCard>,val dateRange:String,val insights:List<String> = emptyList(),val summary:String = "",val tips:List<String> = emptyList(),val commentsSummary:String = "")
 
 /** Converts only the exact text snapshot emitted by Part A into displayable card data. */
 object DashboardCardFactory {

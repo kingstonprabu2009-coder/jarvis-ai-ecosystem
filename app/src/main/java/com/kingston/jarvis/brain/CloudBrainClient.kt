@@ -18,6 +18,10 @@ class CloudBrainClient(context: Context) {
     // Keep live voice requests off the general account/settings queue so unrelated work
     // cannot delay transcription or the next brain reply.
     private val voiceExecutor=Executors.newSingleThreadExecutor()
+    private val dashboardExecutor=Executors.newSingleThreadExecutor()
+    private val dashboardLock=Any()
+    @Volatile private var dashboardGeneration=0L
+    @Volatile private var activeDashboardConnection:HttpURLConnection?=null
     private val voiceLock=Any()
     @Volatile private var voiceGeneration=0L
     @Volatile private var activeVoiceConnection:HttpURLConnection?=null
@@ -29,6 +33,57 @@ class CloudBrainClient(context: Context) {
         }
     }
     private fun voiceRequestCurrent(epoch:Long)=epoch==voiceGeneration
+
+    /** One-shot dashboard advice. Reads the server's actual daily usage first; never retries 429/503. */
+    fun askDashboardAdvice(prompt:String, callback:(Boolean,String,String)->Unit){
+        val epoch=dashboardGeneration
+        dashboardExecutor.execute {
+            var usageCompleted=false
+            fun finish(ok:Boolean,message:String,kind:String){ if(epoch==dashboardGeneration) callback(ok,message,kind) }
+            try {
+                if(!dashboardCurrent(epoch)) return@execute
+                if(token().isBlank()){logDashboardUsage("usage",0,-1,"auth_required");finish(false,"tips ippo kedaikala","auth_required");return@execute}
+                val usage=request("/v1/usage","GET",null,true,dashboardEpoch=epoch)
+                val used=usage.optInt("used_neurons",0)
+                val limit=usage.optInt("daily_limit",0)
+                usageCompleted=true
+                logDashboardUsage("usage",0,used,"ok")
+                if(limit<=0 || used.toLong()*100L >= limit.toLong()*80L){
+                    finish(false,"Daily Neurons budget 80% reach aachu; heavy tips request pause panniten.","budget_guard");return@execute
+                }
+                if(!dashboardCurrent(epoch))return@execute
+                val payload=JSONObject().put("prompt",prompt)
+                val answer=request("/v1/brain/ask","POST",payload,true,dashboardEpoch=epoch,readTimeoutMs=60000)
+                val status=answer.optString("status")
+                if(status!="ok"){
+                    finish(false,"tips ippo kedaikala","rejected");return@execute
+                }
+                val text=answer.optString("answer").trim()
+                if(text.isBlank()){
+                    finish(false,"tips ippo kedaikala","empty");return@execute
+                }
+                finish(true,text,"ok")
+            }catch(error:Exception){
+                val status=Regex("(?i)HTTP\\s+(\\d{3})").find(error.message.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if(!usageCompleted)logDashboardUsage("usage",0,-1,when(status){429->"http_429";503->"http_503";else->"failed"})
+                finish(false,"tips ippo kedaikala",if(status==429)"http_429" else if(status==503)"http_503" else "failed")
+            }
+        }
+    }
+    fun cancelDashboardRequests(){
+        synchronized(dashboardLock){dashboardGeneration++;activeDashboardConnection?.disconnect();activeDashboardConnection=null}
+    }
+    private fun dashboardCurrent(epoch:Long)=epoch==dashboardGeneration
+    private fun logDashboardUsage(route:String,delta:Int,total:Int,status:String){
+        val prefs=this.prefs
+        synchronized(dashboardLock){
+            val key="dashboard_neuron_log"
+            val rows=runCatching{org.json.JSONArray(prefs.getString(key,"[]")?:"[]")}.getOrDefault(org.json.JSONArray())
+            rows.put(JSONObject().put("at",System.currentTimeMillis()).put("route",route).put("neurons_delta",delta.coerceAtLeast(0)).put("used_neurons",total).put("status",status))
+            while(rows.length()>200) rows.remove(0)
+            prefs.edit().putString(key,rows.toString()).apply()
+        }
+    }
     fun endpoint()=prefs.getString("endpoint",DEFAULT_ENDPOINT)?.trim().orEmpty().ifBlank{DEFAULT_ENDPOINT}.trimEnd('/')
     fun token()=prefs.getString("token","").orEmpty()
     fun model()=prefs.getString("model","").orEmpty()
@@ -133,6 +188,7 @@ class CloudBrainClient(context: Context) {
                     val bytes=JSONObject().put("prompt",prompt).put("audio_seconds",audioSeconds.coerceIn(0.0,60.0)).toString().toByteArray(Charsets.UTF_8)
                     conn.setFixedLengthStreamingMode(bytes.size);conn.outputStream.use{it.write(bytes)}
                     val code=conn.responseCode
+                    logDashboardUsage("brain_ask_stream",0,-1,if(code in 200..299)"accepted" else "http_$code")
                     if(code==404||code==405) throw IllegalStateException("Live streaming endpoint is unavailable (HTTP $code). Buffered fallback is disabled; the current Cloud Worker must support true SSE streaming.")
                     if(code !in 200..299){
                         val body=conn.errorStream?.bufferedReader()?.use{it.readText()}?:"{}"
@@ -422,11 +478,12 @@ class CloudBrainClient(context: Context) {
         executor.execute{try{val result=request("/v1/admin/security-audit","GET",null,true);callback(true,result.toString(2))}catch(error:Exception){callback(false,error.message?:"Security audit failed.")}}
     }
 
-    private fun request(path:String,method:String,payload:JSONObject?,authenticated:Boolean,voiceEpoch:Long?=null,readTimeoutMs:Int=45000):JSONObject{
+    private fun request(path:String,method:String,payload:JSONObject?,authenticated:Boolean,voiceEpoch:Long?=null,readTimeoutMs:Int=45000,dashboardEpoch:Long?=null):JSONObject{
         val base=endpoint()
         if(base.isBlank())throw IllegalStateException("Set the Cloud Brain URL in Settings.")
         val c=(URL(base+path).openConnection() as HttpURLConnection)
         if(voiceEpoch!=null)synchronized(voiceLock){if(!voiceRequestCurrent(voiceEpoch))throw CancellationException("Voice session stopped");activeVoiceConnection=c}
+        if(dashboardEpoch!=null)synchronized(dashboardLock){if(!dashboardCurrent(dashboardEpoch))throw CancellationException("Dashboard request stopped");activeDashboardConnection=c}
         try{
             // Configure every request property before connect(), getOutputStream(), or any other I/O.
             // HttpURLConnection implicitly connects when outputStream is opened; changing headers
@@ -450,14 +507,23 @@ class CloudBrainClient(context: Context) {
                 c.setFixedLengthStreamingMode(bytes.size)
                 c.outputStream.use{it.write(bytes)}
             }
+            if(dashboardEpoch!=null && !dashboardCurrent(dashboardEpoch))throw CancellationException("Dashboard request stopped")
             val code=c.responseCode
             val stream=if(code in 200..299)c.inputStream else c.errorStream
             val text=stream?.bufferedReader()?.use{it.readText()}?: "{}"
             val obj=JSONObject(text)
             if(code !in 200..299)throw IllegalStateException("HTTP $code: "+obj.optString("limit_message").ifBlank{obj.optString("error").ifBlank{obj.optString("answer","Cloud request failed")}})
+            if(path=="/v1/brain/ask")logDashboardUsage("brain_ask",0,obj.optInt("used_neurons",-1),"ok")
             return obj
+        }catch(error:Exception){
+            if(path=="/v1/brain/ask"){
+                val status=Regex("(?i)HTTP\\s+(\\d{3})").find(error.message.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
+                logDashboardUsage("brain_ask",0,-1,when(status){429->"http_429";503->"http_503";else->"failed"})
+            }
+            throw error
         }finally{
             if(voiceEpoch!=null)synchronized(voiceLock){if(activeVoiceConnection===c)activeVoiceConnection=null}
+            if(dashboardEpoch!=null)synchronized(dashboardLock){if(activeDashboardConnection===c)activeDashboardConnection=null}
             c.disconnect()
         }
     }

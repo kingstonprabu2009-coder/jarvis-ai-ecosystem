@@ -39,15 +39,29 @@ object DashboardSnapshotCache {
         val prefix=snapshot.substringBefore("Visible labels and values:")
         val visible=snapshot.substringAfter("Visible labels and values:","").substringBefore("Quick Thanglish meaning:")
         val labels="average view duration|total watch time|accounts reached|engaged accounts|profile visits|website taps|link clicks|product views|profile activity|impressions|subscribers|followers|engagement|watch time|commission|revenue|orders|sales|comments|shares|saves|likes|clicks|reach|views"
-        val safeLines=visible.lines().map{it.trim()}.filter{it.matches(Regex("(?i)^•?\\s*(?:"+labels+")\\b\\s*(?:[:：—-]\\s*)?(?:[0-9][0-9,.]*[KMB]?%?)?\\s*$")) || it.matches(Regex("(?i)^•?\\s*[0-9][0-9,.]*[KMB]?%?\\s*$"))}
+        val labelLine=Regex("(?i)^•?\\s*(?:"+labels+")\\b\\s*(?:[:：—-]\\s*(?:[0-9][0-9,.]*[KMB]?%?)?)?\\s*$")
+        val numericLine=Regex("(?i)^•?\\s*[0-9][0-9,.]*[KMB]?%?\\s*$")
+        val inlineValue=Regex("(?i)^•?\\s*(?:"+labels+")\\b\\s*[:：—-]\\s*[0-9]")
+        val safeLines=mutableListOf<String>()
+        var awaitingMetricValue=false
+        visible.lines().map{it.trim()}.forEach{line->
+            when {
+                labelLine.matches(line) -> { safeLines+=line; awaitingMetricValue=!inlineValue.containsMatchIn(line) }
+                awaitingMetricValue && numericLine.matches(line) -> { safeLines+=line; awaitingMetricValue=false }
+                else -> awaitingMetricValue=false
+            }
+        }
         val safeSnapshot=prefix+"Visible labels and values:\n"+safeLines.joinToString("\n")+"\n"
+        val normalized=key(appName)
         context.getSharedPreferences(PREFS,android.content.Context.MODE_PRIVATE).edit()
-            .putString(key(appName),safeSnapshot).putLong(key(appName)+"_saved_at",System.currentTimeMillis()).apply()
+            .putString(normalized,safeSnapshot).putLong(normalized+"_saved_at",System.currentTimeMillis())
+            .putString("latest_app",normalized).apply()
     }
     fun load(context:android.content.Context,appName:String):Pair<String,Long>? {
         val p=context.getSharedPreferences(PREFS,android.content.Context.MODE_PRIVATE)
-        val snapshot=p.getString(key(appName),null)?.takeIf{it.startsWith("READ-ONLY DASHBOARD SNAPSHOT")}?:return null
-        return snapshot to p.getLong(key(appName)+"_saved_at",0L)
+        val normalized=if(appName.equals("current_app",true))p.getString("latest_app",key(appName))?:key(appName) else key(appName)
+        val snapshot=p.getString(normalized,null)?.takeIf{it.startsWith("READ-ONLY DASHBOARD SNAPSHOT")}?:return null
+        return snapshot to p.getLong(normalized+"_saved_at",0L)
     }
     private fun key(name:String)=name.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"),"_").trim('_').ifBlank{"current_app"}
 }
