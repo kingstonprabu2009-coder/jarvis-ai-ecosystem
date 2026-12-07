@@ -1372,7 +1372,7 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 
 
 ## Phase 3A — Reference Library + Style Library (2026-12-07)
-- Added voice-first commands before the Live cloud fallback for naming/saving the last selected reference, fuzzy name lookup for saved styles/templates, library listing, template save, and confirmation-gated style-library deletion. Ambiguous fuzzy matches do not silently select an item.
+- Added voice-first commands before the Live cloud fallback for naming/saving the last selected reference, fuzzy name lookup for saved styles/templates, library listing, template save, and confirmation-gated style-library deletion. Ambiguous fuzzy matches ask which saved name the user meant; an unrelated “yes” is not treated as delete confirmation unless a delete is pending.
 - Added copy into the existing user-selected Workspace `Reference Videos` directory, plus a local style-library index. Reference analysis reuses `ReferenceVideoAnalyzer` and its content-keyed local cache; saved profile JSON includes shot/cut, speed-change candidates, caption windows, transitions, beat timing and limitations. Repeated use reuses the cached analysis when the URI/content key remains valid.
 - Added a nullable `comparison_score` field to saved template records only; no score calculation/comparison logic was introduced. Templates are reusable local style plans only; no CapCut application/export is performed.
 - Local-only: no media/profile is sent to Cloud Brain. Existing Neuron guard and emergency stop remain in their prior paths; this library does not invoke cloud analysis. Private Mode blocks library writes/deletes; list/read remains available.

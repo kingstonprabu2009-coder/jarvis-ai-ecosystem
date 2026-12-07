@@ -1109,7 +1109,7 @@ class MainActivity:ComponentActivity(){
                 return@submit
             }
             val referenceLibraryIntent=com.kingston.jarvis.media.ReferenceStyleLibrary.parse(transcript)
-            if(referenceLibraryIntent!=null){
+            if(referenceLibraryIntent!=null && (referenceLibraryIntent.action!="confirm_delete" || com.kingston.jarvis.media.ReferenceStyleLibrary.hasPendingDelete(context))){
                 liveCommandScope.launch {
                     val result=runCatching{withContext(Dispatchers.IO){com.kingston.jarvis.media.ReferenceStyleLibrary.execute(context,referenceLibraryIntent,privateMode,selectedVideoUris)}}
                     main.post {

@@ -35,6 +35,8 @@ object ReferenceStyleLibrary {
         return null
     }
 
+    fun hasPendingDelete(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains(PENDING_DELETE)
+
     fun execute(context: Context, intent: Intent, privateMode: Boolean, selectedUris: List<Uri> = emptyList()): Result {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (privateMode && intent.action !in setOf("list", "use_style", "use_template", "cancel_delete"))
@@ -58,6 +60,7 @@ object ReferenceStyleLibrary {
                 val sourceMap = if (intent.action == "use_template") templates else refs
                 val found = fuzzy(sourceMap.keys, intent.name.orEmpty())
                 if (found == null) return Result("Andha style/template library-la illa.")
+                if (found.startsWith("AMBIGUOUS:")) return Result("Edhu ${intent.name}? ${found.removePrefix("AMBIGUOUS:").replace(",", ", ")} nu sollunga.")
                 val entry = runCatching { JSONObject(sourceMap[found]) }.getOrNull() ?: return Result("Saved style record read panna mudiyala.")
                 val profile = when {
                     intent.action == "use_template" -> entry.optString("profile")
@@ -99,6 +102,7 @@ object ReferenceStyleLibrary {
                 val query = intent.name ?: prefs.getString("last_style_name", null)
                     ?: return Result("Endha style delete pannanum-nu peyar sollunga.")
                 val found = fuzzy(refs.keys + templates.keys, query) ?: return Result("Andha style library-la kidaikkala.")
+                if (found.startsWith("AMBIGUOUS:")) return Result("Edha delete pannanum? ${found.removePrefix("AMBIGUOUS:").replace(",", ", ")} nu sollunga.")
                 prefs.edit().putString(PENDING_DELETE, found).apply()
                 val label = runCatching { JSONObject(refs[found] ?: templates[found] ?: "{}").optString("name", found) }.getOrDefault(found)
                 return Result("$label delete pannanuma? Idhu dhaana? Aama sollunga; illa-na cancel.")
@@ -126,7 +130,8 @@ object ReferenceStyleLibrary {
             val a = it.toSet(); val b = q.toSet(); a.intersect(b).size.toFloat() / a.union(b).size.coerceAtLeast(1)
         } }.sortedByDescending { it.second }
         if (ranked.isEmpty() || ranked.first().second < 0.55f) return null
-        if (ranked.size > 1 && ranked[0].second - ranked[1].second < 0.12f) return null
+        if (ranked.size > 1 && ranked[0].second - ranked[1].second < 0.12f)
+            return "AMBIGUOUS:" + ranked.take(3).map { it.first }.joinToString(",")
         return ranked.first().first
     }
 }
