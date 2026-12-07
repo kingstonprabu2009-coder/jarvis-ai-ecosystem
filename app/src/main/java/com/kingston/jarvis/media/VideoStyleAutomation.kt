@@ -10,6 +10,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaCodecList
 import android.os.Build
+import android.os.SystemClock
 import android.net.Uri
 import com.kingston.jarvis.workspace.WorkspaceFolderStore
 import java.io.File
@@ -174,6 +175,8 @@ class ReferenceVideoAnalyzer(private val context: Context) {
     }
 
     fun analyze(uri: Uri): VideoStyleProfile {
+        val startedAt = SystemClock.elapsedRealtime()
+        var succeeded = false
         val r = MediaMetadataRetriever()
         try {
             r.setDataSource(context, uri)
@@ -181,7 +184,7 @@ class ReferenceVideoAnalyzer(private val context: Context) {
             require(duration > 0L) { "Could not read reference video duration." }
             val cache = VideoStyleProfileStore(context)
             val cacheKey = cache.cacheKey(uri, duration)
-            cache.loadCached(cacheKey)?.let { return it }
+            cache.loadCached(cacheKey)?.let { succeeded = true; return it }
             val fps = sourceFrameRate(uri).coerceIn(12f, 120f)
             val frameStepMs = (1000f / fps).toLong().coerceAtLeast(1L)
             val interval = max(180L, (duration / 900L).coerceAtLeast(1L))
@@ -209,8 +212,12 @@ class ReferenceVideoAnalyzer(private val context: Context) {
             val audio = runCatching { LocalAudioBeatAnalyzer(context).analyze(uri) }.getOrDefault(VideoAudioBeatMap(null, emptyList(), 0f))
             val profile = VideoStyleAnalyzerLogic.buildProfile(duration, frameStepMs, frames, audio, interval)
             runCatching { cache.saveCached(cacheKey, profile) }
+            succeeded = true
             return profile
-        } finally { runCatching { r.release() } }
+        } finally {
+            runCatching { r.release() }
+            runCatching { CapCutOperatorLatencyStore(context).record("reference_analysis", SystemClock.elapsedRealtime() - startedAt, succeeded) }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -591,7 +598,12 @@ object NoReferenceReelRules {
 object VideoEditChatIntent {
     fun isRequest(text: String): Boolean {
         val value = text.lowercase()
-        return listOf("reference video", "same style", "same as this", "match this video", "copy this style", "edit my video", "make a reel", "create a reel", "fast cuts", "video edit", "reel from").any { it in value } || ("reference" in value && ("edit" in value || "style" in value))
+        return listOf("reference video", "same style", "same as this", "match this video", "copy this style", "edit my video", "make a reel", "create a reel", "fast cuts", "video edit", "reel from", "last uploaded video", "last video", "last-aa potta video", "last ah potta video", "indha reference", "intha reference", "this reference", "capcut edit", "capcut-kulla", "capcut correction").any { it in value } || ("reference" in value && ("edit" in value || "style" in value))
+    }
+
+    fun requestsLatestReference(text: String): Boolean {
+        val value = text.lowercase()
+        return listOf("last uploaded", "last video", "last-aa potta", "last ah potta", "latest reference", "most recent reference").any { it in value }
     }
     fun requestedDurationMs(text: String): Long {
         val match = Regex("(\\d{1,3})\\s*(seconds?|secs?|s)\\b", RegexOption.IGNORE_CASE).find(text)
@@ -636,7 +648,7 @@ object VideoTimelineEditor {
 data class VideoEditMediaInputs(val referenceUri: Uri?, val clipUris: List<Uri>)
 
 object VideoEditMediaResolver {
-    fun resolve(context: Context, attachedUris: List<Uri>, referenceRequested: Boolean, preferWorkspaceReference: Boolean = false): VideoEditMediaInputs {
+    fun resolve(context: Context, attachedUris: List<Uri>, referenceRequested: Boolean, preferWorkspaceReference: Boolean = false, latestReferenceRequested: Boolean = false): VideoEditMediaInputs {
         fun isVideo(uri: Uri): Boolean {
             val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
             val name = ChatAttachmentProcessor.displayName(context, uri)
@@ -646,10 +658,16 @@ object VideoEditMediaResolver {
         val attached = attachedUris.distinct().filter(::isVideo)
         val workspaceClips = WorkspaceFolderStore.listWorkspaceVideos(context).map { it.uri }
         if (!referenceRequested) return VideoEditMediaInputs(null, (attached + workspaceClips).distinct())
+        // Workspace references are ordered by last-modified time, newest first.
+        // For "last uploaded" use that newest Workspace item, then the last selected attachment.
         val workspaceReference = WorkspaceFolderStore.listReferenceVideos(context).firstOrNull()?.uri
-        val attachedReference = if (preferWorkspaceReference && workspaceReference != null) null else attached.firstOrNull()
-        val reference = (if (preferWorkspaceReference) workspaceReference ?: attachedReference else attachedReference ?: workspaceReference)
-            ?: throw IllegalArgumentException("Attach a reference video in Chat or place one in Workspace/reference videos.")
+        val attachedReference = if (latestReferenceRequested) attached.lastOrNull() else attached.firstOrNull()
+        val rememberedReference = CapCutReferenceStore(context).lastReference()
+        val reference = when {
+            preferWorkspaceReference -> workspaceReference ?: attachedReference ?: rememberedReference
+            latestReferenceRequested -> workspaceReference ?: attachedReference ?: rememberedReference
+            else -> attachedReference ?: workspaceReference ?: rememberedReference
+        } ?: throw IllegalArgumentException("Attach a reference video in Chat or place one in Workspace/reference videos.")
         val clips = (if (attachedReference != null && reference == attachedReference) attached.drop(1) else attached) + workspaceClips
         return VideoEditMediaInputs(reference, clips.distinct().filterNot { it == reference })
     }

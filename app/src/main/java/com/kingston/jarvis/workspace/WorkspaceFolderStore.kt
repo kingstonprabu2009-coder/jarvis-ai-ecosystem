@@ -92,7 +92,7 @@ object WorkspaceFolderStore {
             val referenceFolder = if (root.name.equals("reference videos", true)) root
                 else root.listFiles().firstOrNull { it.isDirectory && it.name.equals("reference videos", true) }
                 ?: return emptyList()
-            referenceFolder.listFiles().filter { it.isFile && isVideoFile(it) }.sortedBy { it.name.orEmpty().lowercase() }
+            referenceFolder.listFiles().filter { it.isFile && isVideoFile(it) }.sortedWith(compareByDescending<DocumentFile> { it.lastModified() }.thenBy { it.name.orEmpty().lowercase() })
         }.getOrDefault(emptyList())
     }
 

@@ -89,6 +89,11 @@ import com.kingston.jarvis.media.VideoClipSource
 import com.kingston.jarvis.media.VideoStyleApplier
 import com.kingston.jarvis.media.NoReferenceReelRules
 import com.kingston.jarvis.media.VideoEditChatIntent
+import com.kingston.jarvis.media.CapCutReferenceStore
+import com.kingston.jarvis.media.CapCutEditPlanBuilder
+import com.kingston.jarvis.media.CapCutEditBrainStore
+import com.kingston.jarvis.media.CapCutEditPlan
+import com.kingston.jarvis.media.CapCutPreparedEdit
 import com.kingston.jarvis.media.VideoTimelineEditor
 import com.kingston.jarvis.media.VideoEditUndoHistory
 import com.kingston.jarvis.media.EditProjectStore
@@ -722,6 +727,26 @@ class MainActivity:ComponentActivity(){
                             liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
                             if(action?.sensitive!=true)saveLiveHistory(context,liveTranscript)
                             modelLabel="LOCAL DASHBOARD · no Neurons used"
+                            mode=3
+                            speakLive(sessionId,message,replyEpoch)
+                        }
+                    }
+                }
+                return@submit
+            }
+            if(VideoEditChatIntent.isRequest(transcript)){
+                liveCommandScope.launch{
+                    val message=runCatching{
+                        withContext(Dispatchers.IO){com.kingston.jarvis.media.CapCutVoiceWorkflow.prepare(context,transcript)}
+                    }.getOrElse{it.message?: "Could not prepare the CapCut reference plan."}
+                    main.post{
+                        if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
+                            localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
+                            voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                            brainStepStatus="CAPCUT OPERATOR: local reference analysis and saved edit plan · no cloud AI"
+                            liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
+                            saveLiveHistory(context,liveTranscript)
+                            modelLabel="CAPCUT EDIT BRAIN · local only"
                             mode=3
                             speakLive(sessionId,message,replyEpoch)
                         }
@@ -1413,37 +1438,53 @@ class MainActivity:ComponentActivity(){
                                     }
                                     else if(!SafetyPolicy.authorizeChat(prompt)){taskStatus="Blocked by safety policy";taskSource="Chat";mode=5}
                                     else if(VideoEditChatIntent.isRequest(prompt)){
-                                        chatBusy=true;localEditInProgress=true;chatSources=emptyList();taskSource="On-device video editor";taskStatus="Analysing selected reference and Workspace clips locally";task=prompt;taskPlan=listOf("Find reference video and user clips in Chat/Workspace","Analyse shot rhythm, visual transitions, caption windows and audio beats on-device","Apply an editable timeline plan; wait for export confirmation")
+                                        chatBusy=true;localEditInProgress=true;chatSources=emptyList();taskSource="CapCut operator · local Edit Brain";taskStatus="Analysing reference and preparing CapCut steps locally";task=prompt;taskPlan=listOf("Resolve the selected or latest reference video","Reuse or create a saved local analysis and CapCut edit plan","Map only visible CapCut accessibility controls; stop on protected screens")
                                         chatMessages=chatMessages+(displayPrompt to "Thinking locally…")
                                         if(!privateMode)saveChatHistory(context,chatMessages)
                                         chatDraft="";keyboard?.hide()
-                                        val baseProject=editProject
-                                        val referenceRequested=prompt.contains("reference",true)||prompt.contains("same style",true)||prompt.contains("same as this",true)||prompt.contains("match this video",true)||prompt.contains("copy this style",true)
+                                        val referenceRequested=prompt.contains("reference",true)||prompt.contains("same style",true)||prompt.contains("same as this",true)||prompt.contains("match this video",true)||prompt.contains("copy this style",true)||VideoEditChatIntent.requestsLatestReference(prompt)||prompt.contains("capcut correction",true)
                                         chatScope.launch{
                                             try{
                                                 val plan=withContext(Dispatchers.IO){
                                                     val preferWorkspaceReference=prompt.contains("reference videos",true)||prompt.contains("reference video in workspace",true)||prompt.contains("workspace reference",true)||(prompt.contains("workspace folder",true)&&prompt.contains("reference",true))
-                                                    val inputs=VideoEditMediaResolver.resolve(context,selectedUris,referenceRequested,preferWorkspaceReference)
+                                                    val latestReference=VideoEditChatIntent.requestsLatestReference(prompt)
+                                                    val inputs=VideoEditMediaResolver.resolve(context,selectedUris,referenceRequested,preferWorkspaceReference,latestReference)
                                                     val analyzer=ReferenceVideoAnalyzer(context)
+                                                    inputs.referenceUri?.let{CapCutReferenceStore(context).remember(it)}
                                                     val profile=if(inputs.referenceUri!=null){
                                                         analyzer.analyze(inputs.referenceUri).also{profile->
-                                                            VideoStyleProfileStore(context).save(profile)
+                                                            val profileStore=VideoStyleProfileStore(context)
+                                                            profileStore.save(profile)
                                                             WorkspaceFolderStore.saveTextFile(context,"JARVIS-style-profile-${System.currentTimeMillis()}.json","application/json",profile.toJson())
                                                         }
                                                     }else NoReferenceReelRules.profile(VideoEditChatIntent.requestedDurationMs(prompt))
-                                                    val sources=inputs.clipUris.map{uri->VideoClipSource(uri,analyzer.durationMs(uri))}
-                                                    VideoStyleApplier.apply(profile,sources,baseProject)
+                                                    val referenceKey=inputs.referenceUri?.let{VideoStyleProfileStore(context).cacheKey(it,profile.durationMs)}
+                                                    val capCutPlan=if(referenceKey!=null){
+                                                        val brain=CapCutEditBrainStore(context)
+                                                        val correction=CapCutVoiceWorkflow.correctionText(prompt)
+                                                        if(correction!=null){brain.approveCorrection(referenceKey,correction);brain.clearCachedPlan(referenceKey)}
+                                                        val cached=if(correction==null)brain.cachedPlan(referenceKey)?.let{CapCutEditPlan.fromJson(it)} else null
+                                                        val selectedPlan=cached?:brain.saveReference(referenceKey,profile,CapCutEditPlanBuilder.from(referenceKey,profile))
+                                                        if(cached==null)WorkspaceFolderStore.saveTextFile(context,"JARVIS-CapCut-plan-${referenceKey.take(16)}.json","application/json",selectedPlan.toJson())
+                                                        selectedPlan
+                                                    }else CapCutEditPlanBuilder.from("no-reference",profile)
+                                                    CapCutPreparedEdit(capCutPlan,inputs.clipUris.size,inputs.referenceUri?.let{ChatAttachmentProcessor.displayName(context,it)})
                                                 }
                                                 main.post{
-                                                    updateEditProject(plan.project)
-                                                    pendingEditExport=true
-                                                    localEditSummary=plan.summary+(if(referenceRequested)"\nReference style profile saved as readable JSON in app storage; a Workspace copy is created when the selected folder is writable." else "")+(if(plan.needsPart2.isEmpty())"" else "\nNeeds Part 2: "+plan.needsPart2.joinToString("; "))
+                                                    pendingEditExport=false
+                                                    val supported=plan.editPlan.steps.count{it.supported}
+                                                    val unknown=plan.editPlan.steps.count{!it.supported}
+                                                    localEditSummary="CapCut plan ready · "+supported+" mapped steps · "+unknown+" items need visual confirmation."+
+                                                        (plan.referenceName?.let{"\nReference: "+it} ?: "")+
+                                                        "\nSource clips found: "+plan.sourceClipCount+
+                                                        "\nSaved locally in Edit Brain. No internal JARVIS timeline or export was created."+
+                                                        (if(plan.editPlan.unresolved.isEmpty())"" else "\nNeeds confirmation: "+plan.editPlan.unresolved.joinToString("; "))
                                                     val updated=chatMessages.toMutableList();if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to "OK";chatMessages=updated
                                                     if(!privateMode)saveChatHistory(context,chatMessages)
-                                                    taskStatus="Local edit plan applied · export awaits confirmation"
-                                                    taskPlan=listOf(plan.summary)+plan.needsPart2
+                                                    taskStatus="CapCut plan prepared · no JARVIS editor export"
+                                                    taskPlan=listOf("Open CapCut manually; JARVIS will only use visible, verified CapCut accessibility controls.")+plan.editPlan.steps.map{it.instruction}
                                                     chatBusy=false;localEditInProgress=false;chatAttachments=emptyList();chatAttachmentConsent=false
-                                                    chatAttachmentStatus="Local-only video analysis complete · no cloud AI or upload used"
+                                                    chatAttachmentStatus="Reference analysis and CapCut plan saved locally · no cloud AI or upload used"
                                                 }
                                             }catch(error:Exception){
                                                 main.post{

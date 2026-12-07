@@ -12,6 +12,10 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.media.AudioManager
 import android.provider.Settings
 import com.kingston.jarvis.security.SafetyPolicy
+import com.kingston.jarvis.media.CapCutScreenMapper
+import com.kingston.jarvis.media.CapCutStepKind
+import com.kingston.jarvis.media.CapCutVisibleScreen
+import com.kingston.jarvis.media.CapCutOperatorLatencyStore
 class JarvisAccessibilityService:AccessibilityService(){
  companion object { @Volatile var active:JarvisAccessibilityService?=null; private set }
  @Volatile private var blockedWindow=false
@@ -24,6 +28,63 @@ class JarvisAccessibilityService:AccessibilityService(){
  override fun onAccessibilityEvent(event:AccessibilityEvent?){val pkg=event?.packageName?.toString()?:return;if(SafetyPolicy.isBlockedPackage(pkg)){blockedWindow=true;lastExternalPackage=null;lastExternalPackageAt=0L;return};if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){blockedWindow=false;if(pkg!=packageName){lastExternalPackage=pkg;lastExternalPackageAt=SystemClock.elapsedRealtime()}}}
  override fun onInterrupt(){blockedWindow=true}
  fun canControlCurrentWindow():Boolean=isSafeWindow()
+ /** Read-only CapCut accessibility snapshot; no screen is opened and no tap is performed. */
+ fun capCutVisibleScreen():CapCutVisibleScreen?{
+  val root=rootInActiveWindow?:return null
+  val pkg=root.packageName?.toString().orEmpty()
+  if(!CapCutScreenMapper.isCapCut(pkg))return null
+  val labels=mutableListOf<String>()
+  val clickable=mutableListOf<AccessibilityNodeInfo>()
+  collectVisibleLabels(root,labels,clickable)
+  val protected=!isSafeWindow()||labels.any{label->
+   val value=label.lowercase()
+   listOf("payment","pay now","subscribe","purchase","bank","otp","password","publish","post","delete").any{it in value}
+  }
+  return CapCutVisibleScreen(pkg,labels.distinct().take(300),clickable.map{nodeLabel(it)}.filter{it.isNotBlank()}.distinct().take(120),protected)
+ }
+ /** Tap only a unique, exact, currently-visible CapCut accessibility label. Never uses blind coordinates. */
+ fun capCutEffectLibraryHint():String?{
+  val screen=capCutVisibleScreen()?:return null
+  return CapCutScreenMapper.effectLibraryFailureHint(screen.labels)
+ }
+ fun capCutTapOperation(kind:CapCutStepKind):Boolean{
+  val started=SystemClock.elapsedRealtime()
+  val screen=capCutVisibleScreen()
+  if(screen==null||!CapCutScreenMapper.safeToContinue(screen)){
+   CapCutOperatorLatencyStore(this).record(kind.name,SystemClock.elapsedRealtime()-started,false)
+   return false
+  }
+  val target=CapCutScreenMapper.uniqueVisibleTarget(CapCutScreenMapper.operationCandidates(kind),screen.clickableLabels)
+  val success=target!=null&&capCutTapVisibleLabel(target)
+  CapCutOperatorLatencyStore(this).record(kind.name,SystemClock.elapsedRealtime()-started,success)
+  return success
+ }
+ fun capCutTapVisibleLabel(label:String):Boolean{
+  if(label.isBlank()||label.length>80)return false
+  val screen=capCutVisibleScreen()?:return false
+  if(!CapCutScreenMapper.safeToContinue(screen))return false
+  val root=rootInActiveWindow?:return false
+  val node=root.findAccessibilityNodeInfosByText(label).firstOrNull{candidate->
+   candidate.isVisibleToUser&&candidate.isEnabled&&candidate.isClickable&&
+    (candidate.text?.toString()?.trim().equals(label,true)||candidate.contentDescription?.toString()?.trim().equals(label,true))
+  }?:return false
+  if(!CapCutScreenMapper.safeToContinue(capCutVisibleScreen()?:return false))return false
+  val accepted=node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+  val after=capCutVisibleScreen()
+  return accepted&&after!=null&&CapCutScreenMapper.safeToContinue(after)
+ }
+ private fun nodeLabel(node:AccessibilityNodeInfo):String{
+  val text=node.text?.toString()?.trim().orEmpty()
+  val description=node.contentDescription?.toString()?.trim().orEmpty()
+  return if(text.isNotBlank())text else description
+ }
+ private fun collectVisibleLabels(node:AccessibilityNodeInfo,labels:MutableList<String>,clickable:MutableList<AccessibilityNodeInfo>){
+  if(!node.isVisibleToUser||node.isPassword)return
+  val label=nodeLabel(node)
+  if(label.isNotBlank())labels+=label
+  if(node.isEnabled&&node.isClickable&&label.isNotBlank())clickable+=node
+  for(index in 0 until node.childCount)node.getChild(index)?.let{collectVisibleLabels(it,labels,clickable)}
+ }
  fun safeTap(text:String):Boolean{if(!isSafeWindow()||SafetyPolicy.isFinancialIntent(text)||SafetyPolicy.isRestrictedIntent(text)||SafetyPolicy.isPasswordScreen(null,text))return false;val root=rootInActiveWindow?:return false;val node=root.findAccessibilityNodeInfosByText(text).firstOrNull{it.isVisibleToUser&&it.isClickable&&it.isEnabled}?:return false;val accepted=node.performAction(AccessibilityNodeInfo.ACTION_CLICK);return accepted&&isSafeWindow()}
  fun readVisibleText():String{if(!isSafeWindow())return "Blocked: banking/payment or credential screen";val root=rootInActiveWindow?:return "No active screen";val out=StringBuilder();collectText(root,out);return out.toString().take(12000)}
  fun activePackageName():String?=if(isSafeWindow())rootInActiveWindow?.packageName?.toString() else null
