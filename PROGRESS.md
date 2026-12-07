@@ -1268,7 +1268,9 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - CapCut Part 2B runner — **NOT BUILT**; no build or test evidence exists, so autonomous full-run completion is not claimed.
 - `84e3a88` — Added a scheduled daily open-data staging collector, source manifest and source documentation; **IMPLEMENTED-NOT-TESTED**.
 - `34ea28e` — Added holographic dashboard insight cards using the existing read-only dashboard snapshot path; **IMPLEMENTED-NOT-TESTED**.
-- `b61fc3f` — Added fixed-category Worker inference failure logging and phase/reason error codes for 503 responses; **IMPLEMENTED-NOT-TESTED** (local code commit only; no deploy or typecheck run in this housekeeping task).
+- `b61fc3f` — Added fixed-category Worker inference failure logging and phase/reason error codes for provider inference 503 responses; TypeScript typecheck passed before commit; **IMPLEMENTED-NOT-TESTED** (local only; not deployed; final CI validation pending).
+- `8ad6604` — Kept Live Search source links in-app as text and removed the external browser-launch action; **IMPLEMENTED-NOT-TESTED**.
+- `7f6be3d` — Added approved public Hugging Face/GitHub text/code dataset download, filtering, deduplication, capped chunked JSONL export and voice approval/summary; **IMPLEMENTED-NOT-TESTED**.
 
 ## Dashboard Part C (partial local implementation)
 - Added `DashboardInsightEngine` to calculate an interaction rate only when visible views plus at least one visible interaction metric are available; reuses Part B's prior-read trend values and does not invent benchmarks.
@@ -1321,3 +1323,10 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - “Jarvis nillu” still routes to the global emergency stop and now cancels dataset download/filter as well as Live/Night Search. Private Mode cancels background collection. Explicit dataset-download stop voice command is also available.
 - Privacy detection is conservative pattern-based line rejection (emails, phone-like numbers, handles, credential/OTP/address/name labels); it cannot guarantee recognition of every unlabelled human name or address. Kaggle/Hugging Face model cards and other unsupported providers remain metadata-only. **Automatic Colab/Drive upload and scheduled spoken morning announcement are not implemented**; local chunked JSONL is ready for manual export and voice `data summary sollu` reads the report.
 - **IMPLEMENTED-NOT-TESTED**: no build, test, CI, push, phone UI, Worker/D1/secrets access or cloud deployment performed, as instructed. No model training or Colab/Drive upload performed.
+
+### Explicit status notes — 7 Dec 2026
+- CapCut Part 2B full autonomous runner: **NOT BUILT**; no build/test evidence. Do not claim it is complete.
+- Screen-off dashboard background refresh: **NOT IMPLEMENTED / Android foreground-window limitation**. Existing snapshot requires a live foreground Accessibility window; screen-off cannot supply it, and launching the app would interrupt the user.
+- Comments analysis: **PARKED / NOT IMPLEMENTED**. Existing snapshot does not safely separate comment text from author identity, so no comment corpus is retained or analyzed.
+- Worker provider-error 503 logging: **IMPLEMENTED-NOT-TESTED**, local commit `b61fc3f`; not deployed. Deployment remains pending final CI validation and explicit approval.
+- `dd96e48` — Synced the implementation/status ledger for the requested JARVIS commits and explicitly recorded CapCut Part 2B, screen-off refresh, comments-analysis and Worker deployment limits; **IMPLEMENTED-NOT-TESTED**.
