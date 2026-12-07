@@ -38,6 +38,8 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         setZOrderOnTop(true)
         setRenderer(renderer)
+        // Continuous GLSurfaceView rendering swaps on the display's active vsync cadence.
+        // Do not pin a manufacturer, model, or fixed refresh-rate value here.
         renderMode = RENDERMODE_CONTINUOUSLY
         preserveEGLContextOnPause = true
     }

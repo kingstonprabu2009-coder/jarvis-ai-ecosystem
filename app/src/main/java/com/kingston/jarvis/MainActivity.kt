@@ -348,20 +348,12 @@ class MainActivity:ComponentActivity(){
     }
     var livePauseSeconds by remember{mutableFloatStateOf(initialLivePauseSeconds)}
     val livePauseMs=remember{java.util.concurrent.atomic.AtomicLong((livePauseSeconds*1000f).toLong())}
-    var batterySaver by remember{mutableStateOf(settingsPrefs.getBoolean("battery_saver",false))}
-    var soundsOn by remember{mutableStateOf(settingsPrefs.getBoolean("sounds",true))}
-    var hapticsOn by remember{mutableStateOf(settingsPrefs.getBoolean("haptics",true))}
     var privateMode by remember{mutableStateOf(settingsPrefs.getBoolean("private_mode",false))}
     var languageChoice by remember{mutableStateOf(settingsPrefs.getString("language","Auto detect")?:"Auto detect")}
     var modelChoice by remember{mutableStateOf(settingsPrefs.getString("model","Cloud")?:"Cloud")}
-    var themeChoice by remember{mutableStateOf(settingsPrefs.getString("theme","Dark")?:"Dark")}
+    var themeChoice by remember{mutableStateOf(settingsPrefs.getString("theme","Dark")?.let{if(it=="System")"Dark" else it}?:"Dark")}
     var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
     var ttsEngineStatus by remember{mutableStateOf("Piper Rasa Male · preparing offline Tamil voice.")}
-    var apiKeyDraft by remember{mutableStateOf("")}
-    var apiKeyProvider by remember{mutableStateOf("OpenAI")}
-    val secureApiKeyStore=remember{SecureApiKeyStore(context)}
-    var apiKeyConfigured by remember{mutableStateOf(secureApiKeyStore.isConfigured(apiKeyProvider))}
-    var apiKeyStatus by remember{mutableStateOf(if(apiKeyConfigured)"Encrypted key stored on this device" else "No key stored")}
     val cloud=remember{CloudBrainClient(context)}
     val crashReportManager=remember(context){CrashReportManager(context).also{it.install()}}
     var pendingCrashReport by remember{mutableStateOf(crashReportManager.readPending())}
@@ -377,6 +369,11 @@ class MainActivity:ComponentActivity(){
     var passwordStatus by remember{mutableStateOf("Password changes require the current password.")}
     var backupBusy by remember{mutableStateOf(false)}
     var backupStatus by remember{mutableStateOf("No backup exported")}
+    var advancedSettingsOpen by remember{mutableStateOf(false)}
+    var showBackupConfirm by remember{mutableStateOf(false)}
+    var showCorrectionClearConfirm by remember{mutableStateOf(false)}
+    var showCrashDeleteConfirm by remember{mutableStateOf(false)}
+    var showCrashSendConfirm by remember{mutableStateOf(false)}
     var auditBusy by remember{mutableStateOf(false)}
     var auditStatus by remember{mutableStateOf("Not run")}
     val localModel=remember{LocalModelManager(context)}
@@ -1442,8 +1439,8 @@ class MainActivity:ComponentActivity(){
         }
     }
     LaunchedEffect(tab){while(tab=="SET"){localModelStatus=localModel.status();useLocalModel=localModel.enabled();delay(1000)}}
-    LaunchedEffect(tab,authenticated){
-        if(tab=="SET" && authenticated){
+    LaunchedEffect(tab,authenticated,advancedSettingsOpen){
+        if(tab=="SET" && advancedSettingsOpen && authenticated){
             neuronUsageSummary="Loading shared daily Neuron budget…"
             cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}
         }
@@ -1459,16 +1456,23 @@ class MainActivity:ComponentActivity(){
         }
     }
     BackHandler(enabled=tab=="DASHBOARD"){tab=dashboardReturnTab}
-    MaterialTheme(colorScheme=darkColorScheme(background=bg,surface=panel,primary=cyan,onBackground=Color.White,onSurface=Color.White)){
-        Column(Modifier.fillMaxSize().background(bg).imePadding().padding(horizontal=16.dp, vertical=10.dp)){
+    BackHandler(enabled=tab=="SET" && advancedSettingsOpen){advancedSettingsOpen=false}
+    val activeBackground=if(themeChoice=="Deep Space")Color(0xFF061525) else bg
+    val activeSurface=if(themeChoice=="Deep Space")Color(0xFF0B2035) else panel
+    MaterialTheme(colorScheme=darkColorScheme(background=activeBackground,surface=activeSurface,primary=cyan,onBackground=Color.White,onSurface=Color.White)){
+        Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0xFF0C2940),activeBackground),radius=1500f)).imePadding().padding(horizontal=16.dp, vertical=10.dp).animateContentSize()){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                 Column { Text("J A R V I S",color=cyan,fontSize=23.sp) }
                 if(authenticated) Row(verticalAlignment=Alignment.CenterVertically){
                     Text("● $cloudStatus",color=if(cloudStatus=="CLOUD CONNECTED")green else Color(0xFFFFC36A),fontSize=9.sp)
-                    TextButton(onClick={tab="SET"}){Text("⚙",color=cyan,fontSize=23.sp)}
+                    TextButton(onClick={advancedSettingsOpen=false;tab="SET"}){Text("⚙",color=cyan,fontSize=23.sp)}
                 }
             }
             Spacer(Modifier.height(6.dp))
+            if(showBackupConfirm) androidx.compose.material3.AlertDialog(onDismissRequest={showBackupConfirm=false},title={Text("Export cloud backup?")},text={Text("A redacted backup will be requested and saved on this device. Continue only if you want this export.")},confirmButton={TextButton(onClick={showBackupConfirm=false;backupBusy=true;backupStatus="Exporting redacted cloud backup…";cloud.exportCloudBackup{ok,result->main.post{backupBusy=false;if(ok){runCatching{val dir=context.getExternalFilesDir("backups")?:File(context.filesDir,"backups");dir.mkdirs();val file=File(dir,"jarvis-cloud-backup-${System.currentTimeMillis()}.json");file.writeText(result);backupStatus="Backup saved to ${file.absolutePath}"}.onFailure{backupStatus="Backup received but local save failed: ${it.message}"}}else backupStatus="Backup failed · $result"}}}){Text("EXPORT")}},dismissButton={TextButton(onClick={showBackupConfirm=false}){Text("CANCEL")}})
+            if(showCorrectionClearConfirm) androidx.compose.material3.AlertDialog(onDismissRequest={showCorrectionClearConfirm=false},title={Text("Clear saved corrections?")},text={Text("This removes the locally saved correction pairs. This cannot be undone.")},confirmButton={TextButton(onClick={showCorrectionClearConfirm=false;com.kingston.jarvis.control.TamilCorrectionMemory.clear();correctionMemoryStatus="Local correction memory cleared."}){Text("CLEAR")}},dismissButton={TextButton(onClick={showCorrectionClearConfirm=false}){Text("CANCEL")}})
+            if(showCrashDeleteConfirm) androidx.compose.material3.AlertDialog(onDismissRequest={showCrashDeleteConfirm=false},title={Text("Delete crash report?")},text={Text("The pending local crash report will be permanently deleted from this device.")},confirmButton={TextButton(onClick={showCrashDeleteConfirm=false;crashReportManager.clear();pendingCrashReport=null;crashReportStatus="Pending report deleted from this device."}){Text("DELETE")}},dismissButton={TextButton(onClick={showCrashDeleteConfirm=false}){Text("CANCEL")}})
+            if(showCrashSendConfirm) androidx.compose.material3.AlertDialog(onDismissRequest={showCrashSendConfirm=false},title={Text("Send redacted crash report?")},text={Text("This uploads the locally stored, redacted crash report to JARVIS cloud for review. Continue only if you approve sharing it.")},confirmButton={TextButton(onClick={showCrashSendConfirm=false;crashBusy=true;cloud.submitCrashReport(com.kingston.jarvis.BuildConfig.VERSION_NAME,pendingCrashReport!!){ok,message->main.post{crashBusy=false;crashReportStatus=message;if(ok){crashReportManager.clear();pendingCrashReport=null}}}}){Text("SEND REPORT")}},dismissButton={TextButton(onClick={showCrashSendConfirm=false}){Text("CANCEL")}})
             Box(Modifier.weight(1f).fillMaxWidth()){
                 when(tab){
                     "DASHBOARD"->DashboardCardsScreen(cards=dashboardCards,onClose={tab=dashboardReturnTab},motionEnabled=android.animation.ValueAnimator.areAnimatorsEnabled())
@@ -1488,7 +1492,7 @@ class MainActivity:ComponentActivity(){
                         OutlinedTextField(value=password,onValueChange={password=it},modifier=Modifier.fillMaxWidth(),label={Text("Password · 10+ characters")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
                         OutlinedTextField(value=name,onValueChange={name=it},modifier=Modifier.fillMaxWidth(),label={Text("Name · invite registration")},singleLine=true)
                         OutlinedTextField(value=invite,onValueChange={invite=it},modifier=Modifier.fillMaxWidth(),label={Text("Invite code · registration only")},singleLine=true)
-                        Text("Xiaomi / MIUI: Settings → Apps → Manage apps → JARVIS → Autostart ON → Battery saver → No restrictions. Allow notifications. Live continues in background with a visible STOP notification.",color=muted,fontSize=9.sp)
+                        Text("For background Live, open Android Settings → Apps → JARVIS → Battery and allow background activity where available. Allow notifications; the persistent Live notification provides STOP. Menu names vary by Android version and manufacturer.",color=muted,fontSize=9.sp)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             Button(onClick={
                                 if(!authBusy){
@@ -1527,7 +1531,7 @@ class MainActivity:ComponentActivity(){
                     }
                     "LIVE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
-                            AndroidView(factory={ctx->OrbView(ctx).also{view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->onFrameMetrics(ms,f);frameMs=ms;fps=f}}},modifier=Modifier.fillMaxSize(),update={view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->onFrameMetrics(ms,f);frameMs=ms;fps=f};view.setMode(mode);view.setBatterySaver(batterySaver);view.setQualityLevel(when(animationChoice){"Low"->0;"Balanced"->1;else->2})})
+                            AndroidView(factory={ctx->OrbView(ctx).also{view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->onFrameMetrics(ms,f);frameMs=ms;fps=f}}},modifier=Modifier.fillMaxSize(),update={view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->onFrameMetrics(ms,f);frameMs=ms;fps=f};view.setMode(mode);view.setQualityLevel(when(animationChoice){"Low"->0;"Balanced"->1;else->2})})
                         }
                         Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=if(mode==5)Color(0xFFFF6675) else cyan,fontSize=12.sp)
                         if(brainStepStatus.startsWith("JARVIS:")) Text(brainStepStatus.removePrefix("JARVIS: "),color=Color(0xFFFFA6A6),fontSize=10.sp)
@@ -1572,7 +1576,7 @@ class MainActivity:ComponentActivity(){
                     "CHAT"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
                             Text("CHAT · TEXT + MEDIA",color=cyan,fontSize=18.sp)
-                            TextButton(onClick={tab="SET"}){Text("API KEY VAULT",color=cyan,fontSize=9.sp)}
+                            TextButton(onClick={advancedSettingsOpen=true;tab="SET"}){Text("ADVANCED",color=cyan,fontSize=9.sp)}
                         }
                         Text("Local history · photo, video, PDF and text-file attachments · shared cloud brain",color=muted,fontSize=10.sp)
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -1988,8 +1992,25 @@ class MainActivity:ComponentActivity(){
                         }
                         Text("Return here after changing an Android setting. Status is re-read from Android; JARVIS never fakes a grant.",color=muted,fontSize=10.sp)
                     }
-                    "SET"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                        Text("SETTINGS",color=cyan,fontSize=20.sp)
+                    "SET"->{
+                        if(!advancedSettingsOpen) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                            Text("SETTINGS",color=cyan,fontSize=22.sp)
+                            Text("VOICE",color=cyan,fontSize=13.sp)
+                            Text("Speech speed · ${"%.2f".format(speechSpeed)}×",color=Color.White,fontSize=12.sp)
+                            Slider(value=speechSpeed,onValueChange={value->speechSpeed=SpeechSpeed.clamp(value);voicePrefs.edit().putFloat("speech_speed",speechSpeed).apply();multilingualTts.setSpeechSpeed(speechSpeed)},valueRange=SpeechSpeed.MIN..SpeechSpeed.MAX,modifier=Modifier.fillMaxWidth())
+                            Text("Voice volume · ${"%.1f".format(20.0*kotlin.math.log10(speechGain.toDouble()))} dB",color=Color.White,fontSize=12.sp)
+                            Slider(value=speechGain,onValueChange={gain->speechGain=gain.coerceIn(0.5f,2.5f);voicePrefs.edit().putFloat("speech_gain",speechGain).apply();multilingualTts.setSpeechGain(speechGain)},valueRange=0.5f..2.5f,modifier=Modifier.fillMaxWidth())
+                            Text("THEME",color=cyan,fontSize=13.sp)
+                            SettingChoice("Appearance",themeChoice){themeChoice=if(themeChoice=="Dark")"Deep Space" else "Dark";settingsPrefs.edit().putString("theme",themeChoice).apply()}
+                            Text("ANIMATION",color=cyan,fontSize=13.sp)
+                            SettingChoice("Animation level",animationChoice){animationChoice=when(animationChoice){"High"->"Balanced";"Balanced"->"Low";else->"High"};settingsPrefs.edit().putString("animation",animationChoice).apply();orbView?.setQualityLevel(when(animationChoice){"Low"->0;"Balanced"->1;else->2})}
+                            Text("PRIVACY",color=cyan,fontSize=13.sp)
+                            SettingToggle("Private mode","Keep new chat history off on this device.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply()}
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick={advancedSettingsOpen=true},modifier=Modifier.fillMaxWidth()) { Text("ADVANCED SETTINGS  →") }
+                        } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            TextButton(onClick={advancedSettingsOpen=false}){Text("← SETTINGS",color=cyan)}
+                        Text("ADVANCED SETTINGS",color=cyan,fontSize=20.sp)
                         Text("Workspace",color=cyan,fontSize=14.sp)
                         OutlinedButton(onClick={tab="WORKSPACE"},modifier=Modifier.fillMaxWidth()){Text("OPEN WORKSPACE FILES")}
                         OutlinedButton(onClick={tab="PERMISSIONS"},modifier=Modifier.fillMaxWidth()){Text("MANAGE ALL APP PERMISSIONS") }
@@ -2031,7 +2052,7 @@ class MainActivity:ComponentActivity(){
                             if(saved)com.kingston.jarvis.control.VoiceLearningStore.recordCorrection(context)
                             correctionMemoryStatus=if(saved){correctionHeard="";correctionIntended="";"Correction saved locally; it can update command matching without editing app code."}else "Enter two different non-empty phrases."
                         },modifier=Modifier.fillMaxWidth()){Text("SAVE MY CORRECTION")}
-                        OutlinedButton(onClick={com.kingston.jarvis.control.TamilCorrectionMemory.clear();correctionMemoryStatus="Local correction memory cleared."},modifier=Modifier.fillMaxWidth()){Text("CLEAR LOCAL CORRECTION MEMORY")}
+                        OutlinedButton(onClick={showCorrectionClearConfirm=true},modifier=Modifier.fillMaxWidth()){Text("CLEAR LOCAL CORRECTION MEMORY")}
                         Text(correctionMemoryStatus+" · ${com.kingston.jarvis.control.TamilCorrectionMemory.entries().size} saved pair(s)",color=muted,fontSize=9.sp)
                         Text(com.kingston.jarvis.control.VoiceLearningStore.dailySummary(context)+" · stored on this phone only; no cloud sync or code edits",color=muted,fontSize=9.sp)
                         Text("Model",color=cyan,fontSize=14.sp)
@@ -2049,18 +2070,9 @@ class MainActivity:ComponentActivity(){
                         TextButton(onClick={orbView?.resetFrameSamples()}){Text("RESET FPS SAMPLE RECORDING",color=cyan,fontSize=9.sp)}
                         Text("Shared daily Neuron budget: $neuronUsageSummary",color=muted,fontSize=9.sp)
                         if(authenticated)OutlinedButton(onClick={neuronUsageSummary="Refreshing…";cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}},modifier=Modifier.fillMaxWidth()){Text("REFRESH NEURON USAGE")}
-                        Text("Xiaomi / MIUI background guidance",color=cyan,fontSize=13.sp)
-                        Text("For background Live: enable JARVIS Autostart, set Battery saver to No restrictions, and allow notifications. The persistent Live notification provides STOP. Permission statuses are refreshed when you return from Android Settings.",color=muted,fontSize=10.sp)
+                        Text("Background Live",color=cyan,fontSize=13.sp)
+                        Text("Android Settings → Apps → JARVIS → Battery: allow background activity where available. Allow notifications. Menu names vary by Android version and manufacturer; the persistent Live notification provides STOP.",color=muted,fontSize=10.sp)
                         Text("JARVIS blocks protected/restricted apps and credential screens. Calls, messages, posts, deletes, purchases and shares require user confirmation.",color=muted,fontSize=9.sp)
-                        Text("Theme",color=cyan,fontSize=14.sp)
-                        SettingChoice("Appearance",themeChoice){themeChoice=if(themeChoice=="Dark")"System" else "Dark";settingsPrefs.edit().putString("theme",themeChoice).apply()}
-                        Text("Animation level",color=cyan,fontSize=14.sp)
-                        SettingChoice("Orb animation",animationChoice){animationChoice=when(animationChoice){"High"->"Balanced";"Balanced"->"Low";else->"High"};settingsPrefs.edit().putString("animation",animationChoice).apply();orbView?.setQualityLevel(when(animationChoice){"Low"->0;"Balanced"->1;else->2})}
-                        Text("Battery saver",color=cyan,fontSize=14.sp)
-                        SettingToggle("Reduce background work","Caps the orb at a lower particle count to reduce GPU work.",batterySaver){batterySaver=it;settingsPrefs.edit().putBoolean("battery_saver",it).apply();orbView?.setBatterySaver(it)}
-                        Text("Sounds and haptics",color=cyan,fontSize=14.sp)
-                        SettingToggle("UI sounds","Preference saved; sound effects are not yet wired.",soundsOn){soundsOn=it;settingsPrefs.edit().putBoolean("sounds",it).apply()}
-                        SettingToggle("Haptics","Preference saved; haptic events are not yet wired.",hapticsOn){hapticsOn=it;settingsPrefs.edit().putBoolean("haptics",it).apply()}
                         Text("App updater",color=cyan,fontSize=14.sp)
                         Button(onClick={updateBusy=true;updateStatus="Checking signed release manifest…";cloud.checkForUpdate(com.kingston.jarvis.BuildConfig.VERSION_CODE){ok,message,url,hash->main.post{updateBusy=false;updateStatus=message;updateUrl=url;updateHash=hash}}},enabled=!updateBusy,modifier=Modifier.fillMaxWidth()) { if(updateBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Text("CHECK FOR UPDATES") }
                         Text("$updateStatus${if(updateHash.isNotBlank())"\nAPK SHA256: $updateHash" else ""}",color=muted,fontSize=9.sp)
@@ -2074,33 +2086,25 @@ class MainActivity:ComponentActivity(){
                         Text("Private crash reports",color=cyan,fontSize=14.sp)
                         Text("$crashReportStatus\nCrash details stay in app-private storage. Nothing uploads automatically; the Worker redacts contact details, credentials and URLs again.",color=muted,fontSize=9.sp)
                         if(pendingCrashReport!=null){
-                            Button(onClick={crashBusy=true;cloud.submitCrashReport(com.kingston.jarvis.BuildConfig.VERSION_NAME,pendingCrashReport!!){ok,message->main.post{crashBusy=false;crashReportStatus=message;if(ok){crashReportManager.clear();pendingCrashReport=null}}}},enabled=authenticated&&!crashBusy,modifier=Modifier.fillMaxWidth()){if(crashBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("SEND REDACTED CRASH REPORT")}
-                            OutlinedButton(onClick={crashReportManager.clear();pendingCrashReport=null;crashReportStatus="Pending report deleted from this device."},modifier=Modifier.fillMaxWidth()){Text("DELETE LOCAL CRASH REPORT")}
+                            Button(onClick={showCrashSendConfirm=true},enabled=authenticated&&!crashBusy,modifier=Modifier.fillMaxWidth()){if(crashBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("SEND REDACTED CRASH REPORT")}
+                            OutlinedButton(onClick={showCrashDeleteConfirm=true},modifier=Modifier.fillMaxWidth()){Text("DELETE LOCAL CRASH REPORT")}
                         }
                         if(cloud.isAdmin()){
                             Text("ADMIN CLOUD TOOLS",color=cyan,fontSize=14.sp)
                             Button(onClick={auditBusy=true;auditStatus="Running…";cloud.runSecurityAudit{ok,result->main.post{auditBusy=false;auditStatus=if(ok)result else "Audit failed · $result"}}},enabled=!auditBusy,modifier=Modifier.fillMaxWidth()){if(auditBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("RUN SECURITY AUDIT")}
                             Text(auditStatus,color=muted,fontSize=9.sp)
-                            Button(onClick={backupBusy=true;backupStatus="Exporting redacted cloud backup…";cloud.exportCloudBackup{ok,result->main.post{backupBusy=false;if(ok){runCatching{val dir=context.getExternalFilesDir("backups")?:File(context.filesDir,"backups");dir.mkdirs();val file=File(dir,"jarvis-cloud-backup-${System.currentTimeMillis()}.json");file.writeText(result);backupStatus="Backup saved to ${file.absolutePath}"}.onFailure{backupStatus="Backup received but local save failed: ${it.message}"}}else backupStatus="Backup failed · $result"}}},enabled=!backupBusy,modifier=Modifier.fillMaxWidth()){if(backupBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("EXPORT CLOUD BACKUP")}
+                            Button(onClick={showBackupConfirm=true},enabled=!backupBusy,modifier=Modifier.fillMaxWidth()){if(backupBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("EXPORT CLOUD BACKUP")}
                             Text(backupStatus,color=muted,fontSize=9.sp)
                             AdminInvitePanel(cloud=cloud)
                             AdminCrashReportsPanel(cloud=cloud)
                         }
-                        Text("Privacy",color=cyan,fontSize=14.sp)
-                        SettingToggle("Private mode","Stops local chat-history persistence on future sends only; cloud memory policy remains server-controlled.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply()}
-                        Text("Encrypted API Key Vault",color=cyan,fontSize=14.sp)
-                        SettingChoice("Provider",apiKeyProvider){apiKeyProvider=when(apiKeyProvider){"OpenAI"->"Gemini";"Gemini"->"Custom";else->"OpenAI"};apiKeyConfigured=secureApiKeyStore.isConfigured(apiKeyProvider);apiKeyStatus=if(apiKeyConfigured)"Encrypted key stored on this device" else "No key stored"}
-                        OutlinedTextField(value=apiKeyDraft,onValueChange={apiKeyDraft=it},modifier=Modifier.fillMaxWidth(),label={Text("${apiKeyProvider} API key")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            Button(onClick={runCatching{secureApiKeyStore.put(apiKeyProvider,apiKeyDraft)}.onSuccess{apiKeyDraft="";apiKeyConfigured=true;apiKeyStatus="Encrypted with Android Keystore AES-256-GCM"}.onFailure{apiKeyStatus="Could not save key securely: ${it.message?:"storage error"}"}},enabled=apiKeyDraft.isNotBlank(),modifier=Modifier.weight(1f)){Text("SAVE ENCRYPTED")}
-                            OutlinedButton(onClick={secureApiKeyStore.delete(apiKeyProvider);apiKeyDraft="";apiKeyConfigured=false;apiKeyStatus="Key removed from local vault"},enabled=apiKeyConfigured,modifier=Modifier.weight(1f)){Text("REMOVE")}
-                        }
-                        Text("${if(apiKeyConfigured)"Stored securely on this device" else "No key stored"} · $apiKeyStatus. This vault does not send keys to the cloud or connect provider APIs yet.",color=muted,fontSize=10.sp)
+                        Text("THIRD-PARTY AI · LOCKED",color=cyan,fontSize=13.sp)
+                        Text("API Key Vault is preserved but hidden. Third-party AI remains disabled; Kingston approval is required before exposing or changing this vault.",color=muted,fontSize=10.sp)
                         Text("About",color=cyan,fontSize=14.sp)
                         Text("JARVIS ${com.kingston.jarvis.BuildConfig.VERSION_NAME} · versionCode ${com.kingston.jarvis.BuildConfig.VERSION_CODE} · build ${com.kingston.jarvis.BuildConfig.BUILD_NUMBER} · Cloud-first Android assistant",color=muted,fontSize=10.sp)
-                        Text("Local model runtime, live voice, updater and several settings integrations are NOT CONNECTED.",color=muted,fontSize=9.sp)
                         Button(onClick={cloud.setEndpoint(endpoint);verifyBusy=true;connectionStatus="CHECKING CLOUD CONNECTION…";cloud.check{ok,s->main.post{verifyBusy=false;connectionStatus=s;cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"}}},modifier=Modifier.fillMaxWidth(),enabled=!verifyBusy){if(verifyBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp);else Text("VERIFY CLOUD CONNECTION")}
                         if(authenticated)OutlinedButton(onClick={cloud.logout();authenticated=false;tab="LOGIN";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
+                        }
                     }
                     else->Column(Modifier.fillMaxSize().padding(bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text("CLOUD BRAIN CONNECTION",color=cyan,fontSize=18.sp)
