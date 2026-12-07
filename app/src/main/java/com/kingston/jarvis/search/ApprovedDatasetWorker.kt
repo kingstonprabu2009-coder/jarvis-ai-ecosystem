@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit
 /** Downloads only explicitly approved, allowlisted text files from public HF dataset repos. */
 class ApprovedDatasetWorker(context:Context,params:WorkerParameters):Worker(context,params){
     override fun doWork():Result {
+        if (com.kingston.jarvis.safety.BackgroundResourceGuard.pauseAndQueueSpeech(applicationContext)) return Result.retry()
         val store=SearchStore(applicationContext)
         if(store.privateMode()){store.setDatasetStatus("paused_private");return Result.success()}
         val approved=store.approvedItems().filter{it.provider.equals("Hugging Face datasets",true)||it.provider.equals("GitHub",true)||it.provider.equals("GitHub repository",true)}
@@ -31,6 +32,7 @@ class ApprovedDatasetWorker(context:Context,params:WorkerParameters):Worker(cont
             var datasets=0
             for(item in approved){
                 if(isStopped||store.privateMode())return Result.success()
+                if (com.kingston.jarvis.safety.BackgroundResourceGuard.pauseAndQueueSpeech(applicationContext)) return Result.retry()
                 val report=exporter.downloadAndFilter(item,this)
                 store.recordDataset(report);datasets++
                 if(isStopped) return Result.success()
@@ -45,7 +47,7 @@ class ApprovedDatasetWorker(context:Context,params:WorkerParameters):Worker(cont
 object ApprovedDatasetScheduler{
     const val UNIQUE="jarvis-approved-dataset-download-v1"
     fun start(context:Context){
-        val constraints=Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
+        val constraints=Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).setRequiresCharging(true).setRequiresBatteryNotLow(true).build()
         val request=OneTimeWorkRequestBuilder<ApprovedDatasetWorker>().setConstraints(constraints).setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build()
         WorkManager.getInstance(context).enqueueUniqueWork(UNIQUE,ExistingWorkPolicy.REPLACE,request)
     }

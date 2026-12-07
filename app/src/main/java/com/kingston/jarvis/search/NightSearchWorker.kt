@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 
 class NightSearchWorker(context:Context,params:WorkerParameters):Worker(context,params){
     override fun doWork():Result {
+        if (com.kingston.jarvis.safety.BackgroundResourceGuard.pauseAndQueueSpeech(applicationContext)) return Result.retry()
         val store=SearchStore(applicationContext)
         if(!store.enabled()||store.privateMode())return Result.success()
         val power=applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -28,6 +29,7 @@ class NightSearchWorker(context:Context,params:WorkerParameters):Worker(context,
         if(!night||power.isInteractive||!wifi||thermalHot){NightSearchScheduler.scheduleNext(applicationContext);return Result.success()}
         return try {
             val items=OpenSearchRepository().collectConfigured(applicationContext,store.nextNightTopics()){
+                if (com.kingston.jarvis.safety.BackgroundResourceGuard.pauseAndQueueSpeech(applicationContext)) return@collectConfigured false
                 store.enabled()&&!store.privateMode()&&!power.isInteractive&&!(Build.VERSION.SDK_INT>=29&&power.currentThermalStatus>=PowerManager.THERMAL_STATUS_MODERATE)
             }
             store.append(items);store.setNightStatus(if(items.isEmpty())"unavailable" else "ok");if(store.enabled()&&!store.privateMode())NightSearchScheduler.scheduleNext(applicationContext);Result.success()
