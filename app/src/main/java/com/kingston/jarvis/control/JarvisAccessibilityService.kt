@@ -30,6 +30,63 @@ class JarvisAccessibilityService:AccessibilityService(){
  fun canControlCurrentWindow():Boolean=isSafeWindow()
  fun stopWatchLearn(){com.kingston.jarvis.media.CapCutCoreRunner.stopActive();com.kingston.jarvis.control.WatchLearnStore.stop(this)}
  /** Read-only CapCut accessibility snapshot; no screen is opened and no tap is performed. */
+ /** Read-only node inventory. Refuses Private Mode and protected/non-CapCut windows. */
+ fun createCapCutNodeDump():String{
+  val prefs=getSharedPreferences("jarvis_settings_v1",MODE_PRIVATE)
+  if(prefs.getBoolean("private_mode",false))return "PARKED: Private Mode active"
+  val root=rootInActiveWindow?:return "PARKED: no active window"
+  val pkg=root.packageName?.toString().orEmpty()
+  if(!CapCutScreenMapper.isCapCut(pkg))return "PARKED: CapCut screen illa"
+  val screen=capCutVisibleScreen()?:return "PARKED: screen read panna mudiyala"
+  if(!CapCutScreenMapper.safeToContinue(screen)||!isSafeWindow())return "PARKED: protected screen"
+  val rows=mutableListOf<String>()
+  val flags=mutableMapOf("timeline_seek" to false,"speed_slider_range" to false,"enter_text_editable" to false,"tick_button" to false)
+  fun clean(value:String):String{
+   var v=value.replace(Regex("(?i)\\b[0-9]{4,8}\\b"),"[REDACTED_NUMBER]")
+   v=v.replace(Regex("(?i)(otp|password|passcode|pin|account|card|upi|bank)(\\s*[:=-]?\\s*)[^,;|]{1,80}"),"$1$2[REDACTED]")
+   v=v.replace(Regex("[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}",RegexOption.IGNORE_CASE),"[REDACTED_EMAIL]")
+   return v.replace(Regex("\\s+")," ").take(240)
+  }
+  fun walk(node:AccessibilityNodeInfo,path:String){
+   if(!node.isVisibleToUser)return
+   val text=clean(node.text?.toString().orEmpty())
+   val desc=clean(node.contentDescription?.toString().orEmpty())
+   val cls=node.className?.toString().orEmpty()
+   val bounds=android.graphics.Rect().also{node.getBoundsInScreen(it)}
+   val range=node.rangeInfo
+   val rangeText=range?.let{"type=${it.type},min=${it.min},max=${it.max},current=${it.current}"}?:"none"
+   rows += "#$path text=[$text] contentDescription=[$desc] className=[$cls] clickable=${node.isClickable} editable=${node.isEditable} password=${node.isPassword} bounds=[${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}] scrollable=${node.isScrollable} enabled=${node.isEnabled} range=[$rangeText]"
+   val label=(text+" "+desc).lowercase()
+   if((cls.contains("seekbar",true)||range!=null)&&listOf("timeline","playhead","seek","position","progress").any{label.contains(it)})flags["timeline_seek"]=true
+   if((cls.contains("seekbar",true)||range!=null)&&label.contains("speed"))flags["speed_slider_range"]=true
+   if(node.isEditable&&(label.contains("enter text")||label.contains("text")))flags["enter_text_editable"]=true
+   if(node.isClickable&&(label.contains("tick")||label.contains("check")||label.contains("done")||label=="✓"||label=="✔"))flags["tick_button"]=true
+   for(i in 0 until node.childCount)node.getChild(i)?.let{walk(it,"$path.$i")}
+  }
+  walk(root,"0")
+  if(!isSafeWindow()||rootInActiveWindow?.packageName?.toString()!=pkg)return "PARKED: screen changed during dump"
+  val body=buildString{
+   appendLine("JARVIS CapCut Accessibility Node Dump")
+   appendLine("package=${clean(pkg)}")
+   appendLine("created_at=${java.time.Instant.now()}")
+   appendLine("READ_ONLY=true")
+   appendLine("TARGET CHECKS (heuristic accessibility metadata only)")
+   flags.forEach{(k,v)->appendLine("$k=${if(v)"IRUKKU" else "ILLA"}")}
+   appendLine("NODES=${rows.size}")
+   rows.forEach(::appendLine)
+  }
+  if(android.os.Build.VERSION.SDK_INT<29)return "PARKED: Downloads provider unsupported"
+  return try{
+   val values=android.content.ContentValues().apply{
+    put(android.provider.MediaStore.Downloads.DISPLAY_NAME,"jarvis-capcut-node-dump-${System.currentTimeMillis()}.txt")
+    put(android.provider.MediaStore.Downloads.MIME_TYPE,"text/plain")
+    put(android.provider.MediaStore.Downloads.RELATIVE_PATH,android.os.Environment.DIRECTORY_DOWNLOADS+"/JARVIS")
+   }
+   val uri=contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,values)?:return "PARKED: Downloads file create aagala"
+   contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use{it.write(body)}?:return "PARKED: file write aagala"
+   "Dump ready: Downloads/JARVIS/${values.getAsString(android.provider.MediaStore.Downloads.DISPLAY_NAME)}; nodes=${rows.size}; "+flags.entries.joinToString { "${it.key}=${if(it.value)"IRUKKU" else "ILLA"}" }
+  }catch(_:Exception){"PARKED: dump file save aagala"}
+ }
  fun capCutVisibleScreen():CapCutVisibleScreen?{
   val root=rootInActiveWindow?:return null
   val pkg=root.packageName?.toString().orEmpty()
