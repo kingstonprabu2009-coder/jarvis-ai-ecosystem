@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,10 +23,16 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -38,6 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
@@ -159,6 +167,100 @@ private fun accessibilityServiceEnabled(context:android.content.Context):Boolean
     return enabled.split(':').any{it.equals(component,true)}
 }
 
+
+@Composable
+private fun DashboardCardsScreen(cards:List<com.kingston.jarvis.control.DashboardCard>,onClose:()->Unit,motionEnabled:Boolean){
+    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f)){
+                Text("HOLOGRAPHIC DASHBOARD",color=cyan,fontSize=17.sp)
+                Text("உண்மையான வாசிப்பு மட்டும் · Read-only",color=muted,fontSize=10.sp)
+            }
+            TextButton(onClick=onClose){Text("CLOSE ✕",color=cyan)}
+        }
+        if(cards.isEmpty()){
+            Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                Text("Dashboard data கிடைக்கல",color=Color.White,fontSize=16.sp)
+                Text("Part A-la verified snapshot kidaikkumbodhu card varum.",color=muted,fontSize=11.sp)
+            }
+        }else{
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)){
+                val cardWidth=(maxWidth-16.dp).coerceAtMost(420.dp)
+                LazyRow(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=8.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(14.dp)){
+                    items(cards,key={it.id}){card->DashboardHolographicCard(card,Modifier.width(cardWidth).fillMaxHeight(),motionEnabled)}
+                }
+            }
+            Text("Swipe ← → to view cards",color=muted,fontSize=9.sp,modifier=Modifier.align(Alignment.CenterHorizontally))
+        }
+    }
+}
+
+@Composable
+private fun DashboardHolographicCard(card:com.kingston.jarvis.control.DashboardCard,modifier:Modifier=Modifier,motionEnabled:Boolean){
+    var entered by remember(card.id,motionEnabled){mutableStateOf(!motionEnabled)}
+    LaunchedEffect(card.id,motionEnabled){if(motionEnabled)entered=true}
+    val entryScale by animateFloatAsState(targetValue=if(entered)1f else .97f,animationSpec=if(motionEnabled)tween(420) else snap(),label="dashboard-card-entry")
+    val shape=RoundedCornerShape(22.dp)
+    Column(
+        modifier.graphicsLayer{scaleX=entryScale;scaleY=entryScale}
+            .background(Brush.linearGradient(listOf(Color(0xFF102A40),Color(0xFF101A31),Color(0xFF071522))),shape)
+            .border(1.dp,Brush.linearGradient(listOf(Color(0xFF00E5FF),Color(0xFF467BFF),Color(0xFF00A7C7))),shape)
+            .padding(18.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement=Arrangement.spacedBy(12.dp)
+    ){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+            Text("JARVIS / INSIGHTS",color=cyan,fontSize=9.sp)
+            Text("● READ ONLY",color=Color(0xFF72E6C1),fontSize=8.sp)
+        }
+        Text(card.appName,color=Color.White,fontSize=26.sp,maxLines=2)
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent,cyan.copy(alpha=.8f),Color.Transparent))))
+        Text(card.status,color=muted,fontSize=10.sp)
+        if(card.metrics.isEmpty()){
+            Column(Modifier.fillMaxWidth().background(Color(0xFF172B3C),RoundedCornerShape(14.dp)).padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                Text("முடியல",color=Color(0xFFFFC36A),fontSize=20.sp)
+                Text("Indha screen-la readable metric values kidaikkala. Fake numbers kaattala.",color=muted,fontSize=11.sp)
+            }
+        }else{
+            card.metrics.chunked(2).forEach{pair->
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                    pair.forEach{metric->
+                        Column(Modifier.weight(1f).background(Color(0xFF0A1D2D),RoundedCornerShape(14.dp)).border(1.dp,Color(0xFF1B7892).copy(alpha=.55f),RoundedCornerShape(14.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Text(when(metric.key){
+                                "views","product_views"->"Views · paarvaigal"
+                                "reach","accounts_reached"->"Reach · serndha accounts"
+                                "impressions"->"Impressions · kaattappattadhu"
+                                "followers"->"Followers · pinthodarvor"
+                                "subscribers"->"Subscribers"
+                                "watch_time","total_watch_time","average_view_duration"->"Watch time · paarkkum neram"
+                                "engagement","engaged_accounts"->"Engagement · interactions"
+                                "profile_activity","profile_visits"->"Profile activity"
+                                "website_taps","link_clicks","clicks"->"Clicks · tap count"
+                                "likes"->"Likes · viruppangal"
+                                "comments"->"Comments · karuthugal"
+                                "shares"->"Shares · pagirvugal"
+                                "saves"->"Saves · save count"
+                                "orders"->"Orders · order count"
+                                "sales"->"Sales · virpanai"
+                                "revenue"->"Revenue · varumanam"
+                                "commission"->"Commission · kidaikkum thogai"
+                                else->metric.label.replaceFirstChar{it.uppercase()}
+                            },color=muted,fontSize=10.sp,maxLines=2)
+                            Text(metric.value,color=Color.White,fontSize=21.sp,maxLines=2)
+                            if(metric.trend!=null)Text(metric.trend,color=when(metric.trendDirection){1->Color(0xFF72E6C1);-1->Color(0xFFFFA6A6);else->muted},fontSize=9.sp,maxLines=2)
+                            else Text("Trend: innum compare data illa",color=muted,fontSize=8.sp,maxLines=2)
+                        }
+                    }
+                    if(pair.size==1)Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Text("கடைசியாக update: "+card.lastUpdated,color=muted,fontSize=9.sp)
+        if(card.dateRange.isNotBlank())Text("Period: "+card.dateRange,color=muted,fontSize=9.sp)
+        Text("Read-only · Accessibility visible text · No actions",color=Color(0xFF70CFE0),fontSize=8.sp)
+    }
+}
+
 @Composable private fun SettingToggle(label:String,detail:String,checked:Boolean,onChecked:(Boolean)->Unit){
     Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
         Column(Modifier.weight(1f)){Text(label,color=Color.White,fontSize=12.sp);Text(detail,color=muted,fontSize=9.sp)}
@@ -266,6 +368,14 @@ class MainActivity:ComponentActivity(){
     var orbView by remember{mutableStateOf<OrbView?>(null)}
     var authenticated by remember{mutableStateOf(cloud.isLoggedIn())}
     var tab by remember{mutableStateOf(if(authenticated)"LIVE" else "LOGIN")}
+    var dashboardReturnTab by remember{mutableStateOf("LIVE")}
+    var dashboardCards by remember{mutableStateOf(emptyList<com.kingston.jarvis.control.DashboardCard>())}
+    fun presentDashboardCard(appName:String,snapshot:String){
+        val card=com.kingston.jarvis.control.DashboardCardFactory.fromSnapshot(context,appName,snapshot)
+        dashboardCards=(dashboardCards+card).takeLast(12)
+        if(tab!="DASHBOARD")dashboardReturnTab=tab
+        tab="DASHBOARD"
+    }
     var mode by remember{mutableIntStateOf(0)}
     var input by remember{mutableStateOf("")}
     var reply by remember{mutableStateOf("Use your account credentials or an owner-issued invite code.")}
@@ -727,6 +837,7 @@ class MainActivity:ComponentActivity(){
                             liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
                             if(action?.sensitive!=true)saveLiveHistory(context,liveTranscript)
                             modelLabel="LOCAL DASHBOARD · no Neurons used"
+                            presentDashboardCard(dashboardRequest.value,message)
                             mode=3
                             speakLive(sessionId,message,replyEpoch)
                         }
@@ -1229,6 +1340,7 @@ class MainActivity:ComponentActivity(){
             }}
         }
     }
+    BackHandler(enabled=tab=="DASHBOARD"){tab=dashboardReturnTab}
     MaterialTheme(colorScheme=darkColorScheme(background=bg,surface=panel,primary=cyan,onBackground=Color.White,onSurface=Color.White)){
         Column(Modifier.fillMaxSize().background(bg).imePadding().padding(horizontal=16.dp, vertical=10.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
@@ -1241,6 +1353,7 @@ class MainActivity:ComponentActivity(){
             Spacer(Modifier.height(6.dp))
             Box(Modifier.weight(1f).fillMaxWidth()){
                 when(tab){
+                    "DASHBOARD"->DashboardCardsScreen(cards=dashboardCards,onClose={tab=dashboardReturnTab},motionEnabled=android.animation.ValueAnimator.areAnimatorsEnabled())
                     "LOGIN"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Spacer(Modifier.height(24.dp))
                         Text("J A R V I S",color=cyan,fontSize=30.sp)
@@ -1413,7 +1526,7 @@ class MainActivity:ComponentActivity(){
                                                 val updated=chatMessages.toMutableList();if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to message;chatMessages=updated
                                                 if(!privateMode&&result?.sensitive!=true)saveChatHistory(context,chatMessages)
                                                 taskStatus=if(message.startsWith("READ-ONLY DASHBOARD"))"Dashboard read verified from visible screen text" else "Dashboard not verified · no guessed numbers"
-                                                modelLabel="LOCAL DASHBOARD · no Neurons used";reply=message;mode=if(message.startsWith("READ-ONLY DASHBOARD"))3 else 5
+                                                modelLabel="LOCAL DASHBOARD · no Neurons used";reply=message;presentDashboardCard(dashboardRequest.value,message);mode=if(message.startsWith("READ-ONLY DASHBOARD"))3 else 5
                                             }
                                         }
                                     }
