@@ -390,6 +390,37 @@ class MainActivity:ComponentActivity(){
     val voice=remember{VoiceAvailability(context)}
     val ttsController=remember{PiperRasaTamilTts(context).also(onTtsCreated)}
     val multilingualTts=remember(ttsController){MultilingualSpeechTts(ttsController)}
+    val setupPrefs=remember{context.getSharedPreferences("jarvis_setup_wizard_v1",android.content.Context.MODE_PRIVATE)}
+    var setupWizardActive by remember{mutableStateOf(false)}
+    var setupWizardStep by remember{mutableIntStateOf(-1)}
+    fun speakSetupStep(){
+        if(!setupWizardActive)return
+        val steps=com.kingston.jarvis.control.VoiceSetupWizard.steps(context)
+        val next=(setupWizardStep.coerceAtLeast(0) until steps.size).firstOrNull{!steps[it].granted}
+        if(next==null){
+            setupWizardActive=false;setupWizardStep=steps.size
+            setupPrefs.edit().putBoolean("completed",true).apply()
+            multilingualTts.speak("Setup complete. JARVIS permissions status check mudinjiduchu.",callback={})
+            return
+        }
+        setupWizardStep=next
+        val step=steps[next]
+        val prompt="Setup step ${next+1} of ${steps.size}. ${step.prompt}. Settings open aagum; neenga permission allow pannitu JARVIS-ku thirumbi vaanga. Skip panna setup skip sollunga."
+        multilingualTts.speak(prompt,callback={
+            if(setupWizardActive && setupWizardStep==next && !step.granted){runCatching{com.kingston.jarvis.control.VoiceSetupWizard.openSettings(context,step)}}
+        })
+    }
+    fun startSetupWizard(restart:Boolean=false){
+        setupWizardActive=true
+        setupWizardStep=if(restart)0 else setupWizardStep.coerceAtLeast(0)
+        setupPrefs.edit().putBoolean("started",true).apply()
+        if(ttsController.isReady())speakSetupStep() else multilingualTts.prepare{ready,_->if(ready)speakSetupStep()else multilingualTts.speak("Offline voice ready illa; setup later retry pannunga.",callback={})}
+    }
+    LaunchedEffect(Unit){
+        val pending=com.kingston.jarvis.safety.BackgroundResourceGuard.consumePendingSpeech(context)
+        if(!pending.isNullOrBlank())multilingualTts.speak(pending,callback={})
+        if(!setupPrefs.getBoolean("completed",false) && !setupPrefs.getBoolean("skipped",false) && !setupPrefs.getBoolean("started",false))startSetupWizard()
+    }
     var orbView by remember{mutableStateOf<OrbView?>(null)}
     var authenticated by remember{mutableStateOf(cloud.isLoggedIn())}
     var tab by remember{mutableStateOf(if(authenticated)"LIVE" else "LOGIN")}
@@ -717,6 +748,13 @@ class MainActivity:ComponentActivity(){
                 else if(liveSessionActive && notificationPermissionGranted && !LiveSessionRuntime.foregroundServiceActive){runCatching{LiveVoiceForegroundService.start(context.applicationContext)}.onSuccess{LiveSessionRuntime.setForegroundServiceActive(true);backgroundServiceStatus="BACKGROUND LIVE: visible STOP notification active"}.onFailure{backgroundServiceStatus="BACKGROUND LIVE unavailable · session will stop when app is backgrounded"}}
                 writeSettingsGranted=android.provider.Settings.System.canWrite(context)
                 accessibilityEnabled=accessibilityServiceEnabled(context)
+                if(setupWizardActive){
+                    val steps=com.kingston.jarvis.control.VoiceSetupWizard.steps(context)
+                    val current=steps.getOrNull(setupWizardStep)
+                    if(current?.granted==true){setupWizardStep++;speakSetupStep()}
+                }
+                val queued=com.kingston.jarvis.safety.BackgroundResourceGuard.consumePendingSpeech(context)
+                if(!queued.isNullOrBlank())multilingualTts.speak(queued,callback={})
             }
             if (event == Lifecycle.Event.ON_STOP && liveSessionActive && !LiveSessionRuntime.foregroundServiceActive) { if(!LiveSessionRuntime.requestStop()) stopVoiceSession() }
         }
@@ -1055,6 +1093,19 @@ class MainActivity:ComponentActivity(){
                         }
                     }
                 }
+                return@submit
+            }
+            val setupText=transcript.lowercase(java.util.Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]")," ").trim()
+            if(setupText.contains("setup thirumba kaattu") || setupText.contains("setup again") || setupText.contains("show setup")){
+                startSetupWizard(true)
+                voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3
+                speakLive(sessionId,"Setup wizard thirumba start panniten.",replyEpoch)
+                return@submit
+            }
+            if(setupWizardActive && (setupText=="skip" || setupText.contains("setup skip") || setupText.contains("skip setup"))){
+                setupWizardActive=false;setupPrefs.edit().putBoolean("skipped",true).apply()
+                voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3
+                speakLive(sessionId,"Setup skip panniten. Eppodhu venumnaalum setup thirumba kaattu sollunga.",replyEpoch)
                 return@submit
             }
             val dailyCommand=com.kingston.jarvis.control.DailyVoiceCommandExecutor.execute(context,transcript,privateMode)
