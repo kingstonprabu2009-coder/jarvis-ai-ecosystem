@@ -911,6 +911,7 @@ class MainActivity:ComponentActivity(){
                     val card=com.kingston.jarvis.control.DashboardCard(java.util.UUID.randomUUID().toString(),"JARVIS REELS",java.text.SimpleDateFormat("HH:mm",java.util.Locale.ROOT).format(java.util.Date()),if(reels.evidenceCount<2)"Data pothaadhu" else "Local approved learning only · no cloud call",emptyList(),"",items.ifEmpty{listOf("Data pothaadhu")},reels.message, emptyList())
                     dashboardCards=(dashboardCards+card).takeLast(12);dashboardReturnTab=tab;tab="DASHBOARD"
                 }
+                val replyEpoch=liveReplyGeneration.incrementAndGet()
                 voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
                 liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
                 if(!privateMode)saveLiveHistory(context,liveTranscript)
