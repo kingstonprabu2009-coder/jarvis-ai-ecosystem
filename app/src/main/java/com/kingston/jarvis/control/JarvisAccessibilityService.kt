@@ -25,9 +25,10 @@ class JarvisAccessibilityService:AccessibilityService(){
  override fun onServiceConnected(){super.onServiceConnected();active=this}
  override fun onDestroy(){if(active===this)active=null;super.onDestroy()}
  private val heldVolumeKeys=mutableSetOf<Int>()
- override fun onAccessibilityEvent(event:AccessibilityEvent?){val pkg=event?.packageName?.toString()?:return;if(SafetyPolicy.isBlockedPackage(pkg)){blockedWindow=true;lastExternalPackage=null;lastExternalPackageAt=0L;return};if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){blockedWindow=false;if(pkg!=packageName){lastExternalPackage=pkg;lastExternalPackageAt=SystemClock.elapsedRealtime()}}}
+ override fun onAccessibilityEvent(event:AccessibilityEvent?){val pkg=event?.packageName?.toString()?:return;if(SafetyPolicy.isBlockedPackage(pkg)){blockedWindow=true;lastExternalPackage=null;lastExternalPackageAt=0L;return};if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){blockedWindow=false;if(pkg!=packageName){lastExternalPackage=pkg;lastExternalPackageAt=SystemClock.elapsedRealtime()}};if(com.kingston.jarvis.control.WatchLearnStore.isActive(this)&&!SafetyPolicy.isBlockedPackage(pkg)&&isSafeWindow()){val root=rootInActiveWindow;if(root!=null){val text=StringBuilder();collectText(root,text);com.kingston.jarvis.control.WatchLearnStore.captureVisibleText(this,text.toString(),event.eventType)}}}
  override fun onInterrupt(){blockedWindow=true}
  fun canControlCurrentWindow():Boolean=isSafeWindow()
+ fun stopWatchLearn(){com.kingston.jarvis.control.WatchLearnStore.stop(this)}
  /** Read-only CapCut accessibility snapshot; no screen is opened and no tap is performed. */
  fun capCutVisibleScreen():CapCutVisibleScreen?{
   val root=rootInActiveWindow?:return null

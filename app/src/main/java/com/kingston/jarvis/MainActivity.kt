@@ -697,6 +697,8 @@ class MainActivity:ComponentActivity(){
     val keyboard=LocalSoftwareKeyboardController.current
     val stopVoiceSession:()->Unit = {
         lastCorrectionCandidate=""
+        com.kingston.jarvis.control.WatchLearnStore.stop(context)
+        com.kingston.jarvis.control.JarvisAccessibilityService.active?.stopWatchLearn()
         cloud.cancelDashboardRequests()
         searchBusy=false
         DeviceActionExecutor.cancelPendingActions()
@@ -833,6 +835,39 @@ class MainActivity:ComponentActivity(){
         if(!liveTurnDedupeGate.accept(transcript,speechEndAtMs)){
             logVoiceEvent("duplicate_turn_dropped", "same finalized capture · chars=${transcript.length} · speech_end_ms=$speechEndAtMs")
             return@submit
+        }
+        val normalizedLearn=com.kingston.jarvis.control.SpeechCommandNormalizer.normalizeCommand(transcript).lowercase().trim()
+        val learnStore=com.kingston.jarvis.control.WatchLearnStore
+        val learnCommand=when {
+            normalizedLearn in setOf("learn mode on","learn mode start","learn on","கற்றல் முறை ஆன்","learn mode aarambi")->"start"
+            normalizedLearn in setOf("learn mode off","learn mode stop","learn off","கற்றல் முறை ஆஃப்")->"stop"
+            normalizedLearn in setOf("approve learn notes","approve step notes","notes approve","கற்றதை ஒப்புதல் கொடு")->"approve"
+            normalizedLearn in setOf("reels idea kudu","reel idea kudu","give reels ideas","reels ideas")->"idea"
+            normalizedLearn in setOf("hook kudu","give hook","reel hook kudu")->"hook"
+            normalizedLearn in setOf("caption kudu","give caption","reel caption kudu")->"caption"
+            normalizedLearn in setOf("title kudu","give title","reel title kudu")->"title"
+            normalizedLearn in setOf("jarvis nillu","nillu","நில்லு","நிறுத்து","ஜார்விஸ் நில்லு")->"stop_all"
+            else->null
+        }
+        if(learnCommand!=null){
+            if(learnCommand=="stop_all"){
+                if(learnStore.isActive(context)){learnStore.stop(context);com.kingston.jarvis.control.JarvisAccessibilityService.active?.stopWatchLearn()}
+                // Continue through the existing global emergency-stop route below.
+            }else{
+                val message=when(learnCommand){
+                    "start"->learnStore.start(context,privateMode)
+                    "stop"->{val msg=learnStore.stop(context);msg}
+                    "approve"->learnStore.approve(context)
+                    else->com.kingston.jarvis.brain.ReelsBrain.ideas(context,learnCommand).message
+                }
+                voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
+                if(!privateMode)saveLiveHistory(context,liveTranscript)
+                modelLabel=if(learnCommand in setOf("idea","hook","caption","title"))"REELS BRAIN · local evidence" else "WATCH & LEARN · local only"
+                brainStepStatus="No video/frame/audio saved; sanitized step notes only"
+                mode=3;speakLive(sessionId,message,replyEpoch)
+                return@submit
+            }
         }
         val detectedSearchIntent=SearchVoiceIntent.parse(transcript)
         if(!privateMode && detectedSearchIntent==null && SearchSafetyPolicy.safeTopic(transcript)!=null){
