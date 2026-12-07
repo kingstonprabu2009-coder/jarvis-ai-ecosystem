@@ -430,7 +430,7 @@ class VideoEditor(private val context:Context){
             var x=(width-total)/2f
             words.forEachIndexed{index,word->
                 val w=widths[index]
-                val color=if(index==activeWord)0xFFFFD54F.toInt() else caption.textColorArgb
+                var color=if(index==activeWord)0xFFFFD54F.toInt() else caption.textColorArgb
                 val outline=Paint(base).apply{style=Paint.Style.STROKE;strokeWidth=caption.outlineWidth.coerceIn(0f,12f);color=caption.outlineColorArgb;clearShadowLayer()}
                 if(caption.outlineWidth>0f)canvas.drawText(word,x+w/2f,centerY,outline)
                 base.color=color;canvas.drawText(word,x+w/2f,centerY,base);x+=w+gap
