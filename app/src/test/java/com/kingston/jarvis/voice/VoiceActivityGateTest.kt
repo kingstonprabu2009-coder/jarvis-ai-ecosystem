@@ -6,6 +6,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceActivityGateTest {
+    @Test fun defaultPauseIsTwoSecondsButExplicitShortCommandsRemainFast() {
+        assertEquals(2_000L, VoiceActivityGate.DEFAULT_END_OF_SPEECH_SILENCE_MS)
+        assertEquals(2_000L, VoiceActivityGate.END_OF_SPEECH_SILENCE_MS)
+        val detector = VoiceActivityGate.EndOfSpeechDetector()
+        assertFalse(detector.observe(0.05f, 100L))
+        assertFalse(detector.observe(0f, 200L))
+        assertFalse(detector.observe(0f, 2_199L))
+        assertTrue(detector.observe(0f, 2_200L))
+        assertEquals(500L, VoiceActivityGate.effectiveSilenceMs("stop scrolling", 2_000L))
+        assertEquals(500L, VoiceActivityGate.effectiveSilenceMs("scroll", 2_000L))
+        assertEquals(500L, VoiceActivityGate.effectiveSilenceMs("YouTube song play", 2_000L))
+        assertEquals(500L, VoiceActivityGate.effectiveSilenceMs("open meesho", 2_000L))
+        assertEquals(500L, VoiceActivityGate.effectiveSilenceMs("type hello Kingston", 2_000L))
+        assertEquals(500L, VoiceActivityGate.effectiveSilenceMs("play Nenjukkul Peidhidum song", 2_000L))
+    }
+
     @Test fun silenceBeforeSpeechNeverEndsALiveTurn() {
         val detector=VoiceActivityGate.EndOfSpeechDetector()
         assertFalse(detector.observe(0f,0L))
@@ -49,13 +65,15 @@ class VoiceActivityGateTest {
         assertEquals(500L, VoiceActivityGate.effectiveSilenceMs("normal sentence", 100L))
         assertEquals(3_000L, VoiceActivityGate.effectiveSilenceMs("normal sentence", 5_000L))
     }
-    @Test fun pauseSliderUsesQuarterSecondStepsAndMigratesOldHalfSecondDefaultOnce() {
+    @Test fun pauseSliderUsesQuarterSecondStepsAndMigratesOldDefaultsToTwoSecondsOnce() {
         assertEquals(0.5f, VoiceActivityGate.quantizePauseSeconds(0.51f), 0.0001f)
         assertEquals(0.75f, VoiceActivityGate.quantizePauseSeconds(0.74f), 0.0001f)
         assertEquals(1.5f, VoiceActivityGate.quantizePauseSeconds(1.62f), 0.0001f)
         assertEquals(3.0f, VoiceActivityGate.quantizePauseSeconds(3.2f), 0.0001f)
-        assertEquals(1.5f, VoiceActivityGate.migratePauseSeconds(0.5f, false), 0.0001f)
+        assertEquals(2.0f, VoiceActivityGate.migratePauseSeconds(0.5f, false), 0.0001f)
         assertEquals(0.5f, VoiceActivityGate.migratePauseSeconds(0.5f, true), 0.0001f)
+        assertEquals(2.0f, VoiceActivityGate.migratePauseSeconds(1.5f, false), 0.0001f)
+        assertEquals(2.0f, VoiceActivityGate.migratePauseSeconds(null, false), 0.0001f)
         assertEquals(2.0f, VoiceActivityGate.migratePauseSeconds(2.0f, false), 0.0001f)
     }
 

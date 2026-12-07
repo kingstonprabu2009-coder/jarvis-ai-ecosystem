@@ -133,4 +133,11 @@ class SpeechCommandNormalizerTest {
         assertEquals("Phone", DeviceCommandParser.parse("open Phone")?.single()?.value)
         assertEquals("Messages", DeviceCommandParser.parse("open Messages")?.single()?.value)
     }
+
+    @Test fun udAsrTokenCorrectsToYoutubeWithoutChangingEmbeddedWords() {
+        assertEquals("YouTube", SpeechCommandNormalizer.correctAsrTranscript("UD"))
+        assertEquals("open YouTube now", SpeechCommandNormalizer.correctAsrTranscript("open UD now"))
+        assertEquals("student", SpeechCommandNormalizer.correctAsrTranscript("student"))
+    }
+
 }

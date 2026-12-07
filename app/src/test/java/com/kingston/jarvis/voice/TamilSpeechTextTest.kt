@@ -22,6 +22,7 @@ class TamilSpeechTextTest {
 
     @Test fun EnglishTermsHaveExplicitTamilVoiceReadings() {
         assertEquals("ஹலோ. ஹவ் ஆர் யூ?", TamilSpeechText.forSpeech("Hello. How are you?"))
+        assertEquals("யூடியூப் டாஷ்போர்டு அனலிட்டிக்ஸ்", TamilSpeechText.forSpeech("YouTube dashboard analytics"))
     }
 
     @Test fun pricesTimesAndAbbreviationsAreSpokenWithoutSymbols() {

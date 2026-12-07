@@ -261,4 +261,26 @@ class DeviceCommandParserTest {
             DeviceCommandParser.parse("open bank dashboard")?.single())
     }
 
+
+    @Test fun instantTextEntryAndStopScrollingStayRulesBased() {
+        assertEquals(DeviceCommand(DeviceCommandType.TYPE_TEXT, "hello Kingston"),
+            DeviceCommandParser.parse("type hello Kingston")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.CLARIFY, "Enna text type pannanum?"),
+            DeviceCommandParser.parse("type")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.TYPE_TEXT, "வணக்கம்"),
+            DeviceCommandParser.parse("டைப் வணக்கம்")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.STOP_SCROLL),
+            DeviceCommandParser.parse("stop scrolling")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.STOP),
+            DeviceCommandParser.parse("stop")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.CLARIFY, "Scroll up-aa, down-aa?"),
+            DeviceCommandParser.parse("scroll")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.CLARIFY, "Endha app open pannanum?"),
+            DeviceCommandParser.parse("app open")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.CLARIFY, "எந்த பாட்டை தேடணும்?"),
+            DeviceCommandParser.parse("YouTube song play")?.single())
+        assertEquals(DeviceCommand(DeviceCommandType.SCROLL_DOWN),
+            DeviceCommandParser.parse("scroll down")?.single())
+    }
+
 }

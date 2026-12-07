@@ -58,6 +58,16 @@
       "caseInsensitive": true
     },
     {
+      "wrong": "UD",
+      "correct": "YouTube",
+      "caseInsensitive": true
+    },
+    {
+      "wrong": "u d",
+      "correct": "YouTube",
+      "caseInsensitive": true
+    },
+    {
       "wrong": "utube",
       "correct": "YouTube",
       "caseInsensitive": true
@@ -1092,6 +1102,146 @@
     {
       "word": "ah",
       "tamil": "ஆ"
+    },
+    {
+      "word": "dashboard",
+      "tamil": "டாஷ்போர்டு"
+    },
+    {
+      "word": "analytics",
+      "tamil": "அனலிட்டிக்ஸ்"
+    },
+    {
+      "word": "insights",
+      "tamil": "இன்சைட்ஸ்"
+    },
+    {
+      "word": "statistics",
+      "tamil": "ஸ்டாட்டிஸ்டிக்ஸ்"
+    },
+    {
+      "word": "views",
+      "tamil": "வியூஸ்"
+    },
+    {
+      "word": "reach",
+      "tamil": "ரீச்"
+    },
+    {
+      "word": "followers",
+      "tamil": "ஃபாலோவர்ஸ்"
+    },
+    {
+      "word": "subscribers",
+      "tamil": "சப்ஸ்க்ரைபர்ஸ்"
+    },
+    {
+      "word": "engagement",
+      "tamil": "என்கேஜ்மென்ட்"
+    },
+    {
+      "word": "watch",
+      "tamil": "வாட்ச்"
+    },
+    {
+      "word": "profile",
+      "tamil": "ப்ரொஃபைல்"
+    },
+    {
+      "word": "creator",
+      "tamil": "கிரியேட்டர்"
+    },
+    {
+      "word": "studio",
+      "tamil": "ஸ்டுடியோ"
+    },
+    {
+      "word": "reels",
+      "tamil": "ரீல்ஸ்"
+    },
+    {
+      "word": "content",
+      "tamil": "கண்டென்ட்"
+    },
+    {
+      "word": "post",
+      "tamil": "போஸ்ட்"
+    },
+    {
+      "word": "share",
+      "tamil": "ஷேர்"
+    },
+    {
+      "word": "search",
+      "tamil": "சர்ச்"
+    },
+    {
+      "word": "open",
+      "tamil": "ஓபன்"
+    },
+    {
+      "word": "launch",
+      "tamil": "லாஞ்ச்"
+    },
+    {
+      "word": "play",
+      "tamil": "ப்ளே"
+    },
+    {
+      "word": "scroll",
+      "tamil": "ஸ்க்ரோல்"
+    },
+    {
+      "word": "swipe",
+      "tamil": "ஸ்வைப்"
+    },
+    {
+      "word": "type",
+      "tamil": "டைப்"
+    },
+    {
+      "word": "pause",
+      "tamil": "பாஸ்"
+    },
+    {
+      "word": "resume",
+      "tamil": "ரிச்யூம்"
+    },
+    {
+      "word": "keyboard",
+      "tamil": "கீபோர்டு"
+    },
+    {
+      "word": "screen",
+      "tamil": "ஸ்கிரீன்"
+    },
+    {
+      "word": "button",
+      "tamil": "பட்டன்"
+    },
+    {
+      "word": "command",
+      "tamil": "கமாண்ட்"
+    },
+    {
+      "word": "question",
+      "tamil": "க்வெஸ்ட்சன்"
+    },
+    {
+      "word": "learning",
+      "tamil": "லேர்னிங்"
+    },
+    {
+      "word": "correction",
+      "tamil": "கரெக்ஷன்"
+    },
+    {
+      "word": "cache",
+      "tamil": "கேஷ்"
+    },
+    {
+      "word": "retry",
+      "tamil": "ரீட்ரை"
     }
   ],
   "app_names": [

@@ -2,8 +2,8 @@ package com.kingston.jarvis.control
 
 /** Deterministic, offline parser for common safe device commands. Unknown speech is not an action. */
 enum class DeviceCommandType {
-    STOP, BACK, HOME, RECENTS, SCROLL_UP, SCROLL_DOWN, MOVE_LEFT, MOVE_RIGHT, MOVE_UP, MOVE_DOWN,
-    TAP, READ_SCREEN, READ_DASHBOARD, SHOW_APP_DASHBOARD, VOLUME_UP, VOLUME_DOWN, MUTE, BRIGHTNESS, OPEN_APP,
+    STOP, STOP_SCROLL, BACK, HOME, RECENTS, SCROLL_UP, SCROLL_DOWN, MOVE_LEFT, MOVE_RIGHT, MOVE_UP, MOVE_DOWN,
+    TAP, TYPE_TEXT, READ_SCREEN, READ_DASHBOARD, SHOW_APP_DASHBOARD, VOLUME_UP, VOLUME_DOWN, MUTE, BRIGHTNESS, OPEN_APP,
     OPEN_AND_PLAY, PLAY_LAST, PAUSE_MEDIA, SEARCH_WEB, SEARCH_MUSIC, SEARCH_VIDEO, BLOCKED, CONFIRM_REQUIRED, CLARIFY, UNDO
 }
 
@@ -140,10 +140,12 @@ object DeviceCommandParser {
     private fun parseOne(input: String, installedAppNames: Collection<String> = emptyList()): DeviceCommand? {
         val s = input.lowercase().trim().trimEnd('.', '!', '?')
         if (s in setOf("undo", "undo that", "undo it")) return DeviceCommand(DeviceCommandType.UNDO)
+        if (s in setOf("stop scroll", "stop scrolling", "scroll stop")) return DeviceCommand(DeviceCommandType.STOP_SCROLL)
         if (s in setOf("stop", "cancel", "niruthu", "நிறுத்து")) return DeviceCommand(DeviceCommandType.STOP)
         if (s in setOf("back", "go back", "back po", "pinnaadi po", "திரும்பு")) return DeviceCommand(DeviceCommandType.BACK)
         if (s in setOf("home", "go home", "home ku po", "வீடு", "leave jarvis app", "close jarvis app", "close jarvis", "exit jarvis", "leave this app", "leave app", "exit app", "minimize app", "veliya po", "app vittu veliya po")) return DeviceCommand(DeviceCommandType.HOME)
         if (s in setOf("recents", "recent apps", "show recents", "recent")) return DeviceCommand(DeviceCommandType.RECENTS)
+        if (s == "scroll") return DeviceCommand(DeviceCommandType.CLARIFY, "Scroll up-aa, down-aa?")
         if (s in setOf("scroll down", "scroll more", "more down", "down", "innum keezha", "konjam keezha", "கீழே")) return DeviceCommand(DeviceCommandType.SCROLL_DOWN)
         if (s in setOf("scroll up", "more up", "up", "konjam mela", "மேலே")) return DeviceCommand(DeviceCommandType.SCROLL_UP)
         if (s in setOf("move left", "swipe left", "left")) return DeviceCommand(DeviceCommandType.MOVE_LEFT)
@@ -152,9 +154,10 @@ object DeviceCommandParser {
         if (s in setOf("move down", "swipe down")) return DeviceCommand(DeviceCommandType.MOVE_DOWN)
         if (s in setOf("read screen", "what is on screen", "screen la enna irukku")) return DeviceCommand(DeviceCommandType.READ_SCREEN)
         if (s in setOf("read dashboard", "dashboard read", "read insights", "read instagram insights", "read analytics", "analytics read", "instagram dashboard", "show instagram dashboard", "instagram dashboard show", "instagram insights", "show dashboard")) return DeviceCommand(DeviceCommandType.READ_DASHBOARD)
+        if (s in setOf("open app", "app open")) return DeviceCommand(DeviceCommandType.CLARIFY, "Endha app open pannanum?")
         if (s in setOf("editing", "edit", "edit video", "video editing")) return DeviceCommand(DeviceCommandType.CLARIFY, "CapCut open pannattuma?")
         exactAppName(s, installedAppNames)?.let { return DeviceCommand(DeviceCommandType.OPEN_APP, it) }
-        if (s in setOf("play song", "song play", "பாட்டு போடு", "பாடல் போடு")) return DeviceCommand(DeviceCommandType.CLARIFY, "எந்த பாட்டை தேடணும்?")
+        if (s in setOf("play song", "song play", "youtube song play", "youtube la song play", "play song on youtube", "பாட்டு போடு", "பாடல் போடு")) return DeviceCommand(DeviceCommandType.CLARIFY, "எந்த பாட்டை தேடணும்?")
         if (s in setOf("search youtube", "youtube search", "search on youtube")) return DeviceCommand(DeviceCommandType.CLARIFY, "YouTube-ல் என்ன தேடணும்?")
         Regex("(?i)^(?:youtube\\s+search|search\\s+on\\s+youtube)\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
         if (s in setOf("volume up", "increase volume", "sound up", "saththam athigama")) return DeviceCommand(DeviceCommandType.VOLUME_UP)
@@ -165,6 +168,8 @@ object DeviceCommandParser {
         if (s in setOf("open something and play", "open something play", "play something", "play music")) return DeviceCommand(DeviceCommandType.OPEN_AND_PLAY)
         if (s == "tap that" || s == "tap it") return DeviceCommand(DeviceCommandType.TAP, "")
         Regex("(?i)^tap\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.TAP, it.groupValues[1].trim()) }
+        if (s in setOf("type", "type pannu", "டைப்")) return DeviceCommand(DeviceCommandType.CLARIFY, "Enna text type pannanum?")
+        Regex("(?i)^type(?:\\s+pannu)?\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.TYPE_TEXT, it.groupValues[1].trim()) }
         Regex("(?i)^(?:set )?brightness(?: to)?\\s+([0-9]{1,3})%?$|^brightness\\s+([0-9]{1,3})%?$").find(input)?.let {
             val value = (it.groupValues[1].ifBlank { it.groupValues[2] }.toIntOrNull() ?: return null).coerceIn(0, 100)
             return DeviceCommand(DeviceCommandType.BRIGHTNESS, value.toString())

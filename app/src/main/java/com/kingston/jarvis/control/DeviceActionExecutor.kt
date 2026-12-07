@@ -100,7 +100,7 @@ object DeviceActionExecutor {
             DeviceActionGateDecision.ALLOW -> Unit
         }
         commands.firstOrNull { it.type == DeviceCommandType.CLARIFY }?.let { return DeviceActionResult(it.value) }
-        val screenActions=setOf(DeviceCommandType.BACK,DeviceCommandType.HOME,DeviceCommandType.RECENTS,DeviceCommandType.SCROLL_UP,DeviceCommandType.SCROLL_DOWN,DeviceCommandType.MOVE_LEFT,DeviceCommandType.MOVE_RIGHT,DeviceCommandType.MOVE_UP,DeviceCommandType.MOVE_DOWN,DeviceCommandType.TAP,DeviceCommandType.READ_SCREEN,DeviceCommandType.READ_DASHBOARD,DeviceCommandType.OPEN_AND_PLAY,DeviceCommandType.PLAY_LAST,DeviceCommandType.PAUSE_MEDIA,DeviceCommandType.SEARCH_WEB,DeviceCommandType.SEARCH_MUSIC,DeviceCommandType.SEARCH_VIDEO)
+        val screenActions=setOf(DeviceCommandType.BACK,DeviceCommandType.HOME,DeviceCommandType.RECENTS,DeviceCommandType.SCROLL_UP,DeviceCommandType.SCROLL_DOWN,DeviceCommandType.MOVE_LEFT,DeviceCommandType.MOVE_RIGHT,DeviceCommandType.MOVE_UP,DeviceCommandType.MOVE_DOWN,DeviceCommandType.TAP,DeviceCommandType.TYPE_TEXT,DeviceCommandType.READ_SCREEN,DeviceCommandType.READ_DASHBOARD,DeviceCommandType.OPEN_AND_PLAY,DeviceCommandType.PLAY_LAST,DeviceCommandType.PAUSE_MEDIA,DeviceCommandType.SEARCH_WEB,DeviceCommandType.SEARCH_MUSIC,DeviceCommandType.SEARCH_VIDEO)
         if(commands.any{it.type in screenActions}&&JarvisAccessibilityService.active==null)return DeviceActionResult("Enable JARVIS Accessibility in Android Settings to verify the active screen before controlling it.")
         val messages=mutableListOf<String>()
         var sensitive=false
@@ -133,6 +133,7 @@ object DeviceActionExecutor {
             DeviceCommandType.MOVE_UP->if(service?.safeMove("up")==true)DeviceActionResult("OK") else DeviceActionResult("Could not move up on this screen.")
             DeviceCommandType.MOVE_DOWN->if(service?.safeMove("down")==true)DeviceActionResult("OK") else DeviceActionResult("Could not move down on this screen.")
             DeviceCommandType.TAP->if(command.value.isBlank())DeviceActionResult("Tell me the visible button or label to tap.") else if(service?.safeTap(command.value)==true)DeviceActionResult("OK") else DeviceActionResult("Could not safely tap ${command.value} on this screen.")
+            DeviceCommandType.TYPE_TEXT->if(command.value.isBlank())DeviceActionResult("Tell me what text to type.") else if(service?.safeType(command.value)==true)DeviceActionResult("Typed the requested text into the focused non-password field.") else DeviceActionResult("Could not safely type here. Check that a normal text field is focused; password and protected screens are blocked.")
             DeviceCommandType.READ_SCREEN->{
                 val text=service?.readVisibleText()?:return accessibilityMissing()
                 if(text.startsWith("Blocked:"))DeviceActionResult(text) else DeviceActionResult(text.ifBlank{"No visible text found on this screen."},sensitive=true)
@@ -192,6 +193,7 @@ object DeviceActionExecutor {
             DeviceCommandType.SEARCH_WEB->openSearch(context,"https://www.google.com/search?q=${Uri.encode(command.value)}",null,"Web",command.value)
             DeviceCommandType.SEARCH_MUSIC->openSearch(context,"https://www.youtube.com/results?search_query=${Uri.encode(command.value)}","com.google.android.youtube","YouTube",command.value)
             DeviceCommandType.SEARCH_VIDEO->openSearch(context,"https://www.youtube.com/results?search_query=${Uri.encode(command.value)}","com.google.android.youtube","YouTube",command.value)
+            DeviceCommandType.STOP_SCROLL->DeviceActionResult("Scrolling stopped at the current screen position. Live listening continues.")
             DeviceCommandType.STOP->DeviceActionResult("Stopping the Live session.",stopSession=true)
             DeviceCommandType.CLARIFY->DeviceActionResult(command.value)
             DeviceCommandType.UNDO->DeviceActionResult("Say undo while Live is active to reverse the last verified multi-step command.")
@@ -199,32 +201,55 @@ object DeviceActionExecutor {
         }
     }
 
+    @Volatile private var cachedLaunchableLabels: List<String>? = null
+    @Volatile private var cachedLaunchableApps: List<Pair<String, String>>? = null
+    @Volatile private var cachedLaunchableLabelsAt: Long = 0L
+
+    fun preloadInstalledAppLabels(context: Context) {
+        if (cachedLaunchableLabels != null && android.os.SystemClock.elapsedRealtime() - cachedLaunchableLabelsAt < 600_000L) return
+        synchronized(this) {
+            if (cachedLaunchableLabels != null && android.os.SystemClock.elapsedRealtime() - cachedLaunchableLabelsAt < 600_000L) return
+            val manager = context.packageManager
+            val apps = manager.getInstalledApplications(0).mapNotNull { app ->
+                val launchable = runCatching { manager.getLaunchIntentForPackage(app.packageName) != null }.getOrDefault(false)
+                if (!launchable) null else manager.getApplicationLabel(app).toString().trim()
+                    .takeIf { it.isNotEmpty() }?.let { label -> label to app.packageName }
+            }.distinctBy { it.second }
+            cachedLaunchableApps = apps
+            cachedLaunchableLabels = apps.map { it.first }
+            cachedLaunchableLabelsAt = android.os.SystemClock.elapsedRealtime()
+        }
+    }
+
     fun installedLaunchableAppLabels(context:Context):List<String>{
-        val manager=context.packageManager
-        return manager.getInstalledApplications(0).mapNotNull { app ->
-            val launchable=runCatching{manager.getLaunchIntentForPackage(app.packageName)!=null}.getOrDefault(false)
-            if(!launchable)null else manager.getApplicationLabel(app).toString().trim().takeIf{it.isNotEmpty()}
-        }.distinct()
+        val cached = cachedLaunchableLabels
+        if (cached != null && android.os.SystemClock.elapsedRealtime() - cachedLaunchableLabelsAt < 600_000L) return cached
+        preloadInstalledAppLabels(context)
+        return cachedLaunchableLabels.orEmpty()
     }
 
     private fun resolvePackage(context:Context,query:String):String?{
         val key=query.lowercase().trim()
         val known=mapOf("spotify" to "com.spotify.music","youtube" to "com.google.android.youtube","youtube studio" to "com.google.android.apps.youtube.creator","chrome" to "com.android.chrome","maps" to "com.google.android.apps.maps","google maps" to "com.google.android.apps.maps","calculator" to "com.google.android.calculator","camera" to "com.android.camera2","settings" to "com.android.settings","whatsapp" to "com.whatsapp","telegram" to "org.telegram.messenger","facebook" to "com.facebook.katana","gmail" to "com.google.android.gm","capcut" to "com.lemon.lvoverseas")
         known[key]?.let{if(context.packageManager.getLaunchIntentForPackage(it)!=null)return it}
-        val apps = context.packageManager.getInstalledApplications(0)
-        apps.firstOrNull{app->
-            val label=context.packageManager.getApplicationLabel(app).toString().lowercase().trim()
-            label==key || app.packageName.equals(key,true)
-        }?.packageName?.let { return it }
-        fun distance(a:String,b:String):Int {
-            if(kotlin.math.abs(a.length-b.length)>2)return 3
-            var previous=IntArray(b.length+1){it}
-            for(i in a.indices){val current=IntArray(b.length+1);current[0]=i+1;for(j in b.indices)current[j+1]=minOf(current[j]+1,previous[j+1]+1,previous[j]+if(a[i]==b[j])0 else 1);previous=current}
-            return previous[b.length]
+        val cached = cachedLaunchableApps
+        if (cached != null && android.os.SystemClock.elapsedRealtime() - cachedLaunchableLabelsAt < 600_000L) {
+            cached.firstOrNull { it.first.equals(key, true) || it.second.equals(key, true) }?.let { return it.second }
+            fun distance(a:String,b:String):Int {
+                if(kotlin.math.abs(a.length-b.length)>2)return 3
+                var previous=IntArray(b.length+1){it}
+                for(i in a.indices){val current=IntArray(b.length+1);current[0]=i+1;for(j in b.indices)current[j+1]=minOf(current[j]+1,previous[j+1]+1,previous[j]+if(a[i]==b[j])0 else 1);previous=current}
+                return previous[b.length]
+            }
+            return cached.map { app -> app to distance(key,app.first.lowercase().trim()) }
+                .filter { it.second <= 1 }.minByOrNull { it.second }?.first?.second
         }
-        return apps.map { app -> app to distance(key,context.packageManager.getApplicationLabel(app).toString().lowercase().trim()) }
-            .filter { (app, score) -> score <= 1 && context.packageManager.getLaunchIntentForPackage(app.packageName) != null }
-            .minByOrNull { it.second }?.first?.packageName
+        val apps = context.packageManager.getInstalledApplications(0)
+        apps.firstOrNull { app ->
+            val label = context.packageManager.getApplicationLabel(app).toString().lowercase().trim()
+            label == key || app.packageName.equals(key, true)
+        }?.packageName?.let { return it }
+        return null
     }
 
     private fun openSearch(context:Context,url:String,packageName:String?,label:String,query:String):DeviceActionResult{

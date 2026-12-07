@@ -20,7 +20,13 @@ object TamilCorrectionMemory {
     fun apply(input: String): String {
         val key = input.trim().lowercase()
         if (key.isBlank()) return input
-        return read().firstOrNull { it.first.lowercase() == key }?.second ?: input
+        val entries = read()
+        entries.firstOrNull { it.first.lowercase() == key }?.let { return it.second }
+        val tokenCount = key.split(Regex("\\s+")).size
+        val candidates = entries.map { it to editDistance(key, it.first.trim().lowercase()) }
+            .filter { (pair, distance) -> distance == 1 && pair.first.trim().split(Regex("\\s+")).size == tokenCount }
+            .sortedBy { it.second }
+        return if (candidates.size == 1) candidates.first().first.second else input
     }
 
     fun save(heard: String, intended: String): Boolean {
@@ -37,6 +43,17 @@ object TamilCorrectionMemory {
 
     fun clear() { preferences?.edit()?.remove(KEY)?.apply() }
     fun entries(): List<Pair<String, String>> = read()
+
+    private fun editDistance(a: String, b: String): Int {
+        if (kotlin.math.abs(a.length - b.length) > 1) return 2
+        var previous = IntArray(b.length + 1) { it }
+        for (i in a.indices) {
+            val current = IntArray(b.length + 1); current[0] = i + 1
+            for (j in b.indices) current[j + 1] = minOf(current[j] + 1, previous[j + 1] + 1, previous[j] + if (a[i] == b[j]) 0 else 1)
+            previous = current
+        }
+        return previous[b.length]
+    }
 
     private fun read(): List<Pair<String, String>> {
         val raw = preferences?.getString(KEY, null) ?: return emptyList()

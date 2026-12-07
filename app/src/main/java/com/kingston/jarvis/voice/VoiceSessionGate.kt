@@ -45,17 +45,17 @@ class LiveUtteranceJoiner {
 }
 
 object VoiceActivityGate {
-    const val DEFAULT_END_OF_SPEECH_SILENCE_MS = 1_500L
+    const val DEFAULT_END_OF_SPEECH_SILENCE_MS = 2_000L
     const val INCOMPLETE_SENTENCE_SILENCE_MS = 2_500L
     const val SIMPLE_COMMAND_SILENCE_MS = 500L
     const val MIN_CONFIGURABLE_SILENCE_MS = 500L
     const val MAX_CONFIGURABLE_SILENCE_MS = 3_000L
     const val END_OF_SPEECH_SILENCE_MS = DEFAULT_END_OF_SPEECH_SILENCE_MS
 
-    /** Migrate the old persisted 0.5 s default once; preserve all other user choices. */
+    /** Migrate the previous 0.5–1.5 s default range to the new 2 s default once. */
     fun migratePauseSeconds(storedSeconds: Float?, alreadyMigrated: Boolean): Float {
-        val stored = storedSeconds?.coerceIn(0.5f, 3.0f) ?: 1.5f
-        return if (!alreadyMigrated && storedSeconds != null && storedSeconds <= 0.5f) 1.5f else stored
+        val stored = storedSeconds?.coerceIn(0.5f, 3.0f) ?: 2.0f
+        return if (!alreadyMigrated && storedSeconds != null && storedSeconds <= 1.5f) 2.0f else stored
     }
 
     /** Snap the Settings slider to quarter-second increments. */
@@ -90,10 +90,12 @@ object VoiceActivityGate {
     fun isClearlyCompleteSimpleCommand(text: String): Boolean {
         val value = text.trim().lowercase().replace(Regex("[.!?,;:]+$"), "").replace(Regex("\\s+"), " ")
         return value in setOf(
-            "stop", "jarvis stop", "pause", "resume", "go back", "back", "scroll down", "scroll up",
-            "volume up", "volume down", "mute", "unmute", "read dashboard", "open settings",
-            "open camera", "open gallery", "open youtube", "open instagram", "open spotify"
-        )
+            "stop", "jarvis stop", "stop scroll", "stop scrolling", "scroll stop", "pause", "resume", "go back", "back", "home", "recents", "recent apps", "type", "open app", "app open",
+            "scroll", "scroll down", "scroll up", "swipe left", "swipe right", "swipe up", "swipe down", "move left", "move right", "move up", "move down",
+            "volume up", "volume down", "mute", "unmute", "read dashboard", "open settings", "open camera", "open gallery",
+            "open youtube", "open youtube studio", "open instagram", "open spotify", "open meesho", "open whatsapp", "open chrome", "open capcut",
+            "open telegram", "open facebook", "open gmail", "open maps", "play song", "song play", "youtube song play", "youtube la song play", "play song on youtube"
+        ) || Regex("(?i)^play .+ song$").matches(value) || value.startsWith("open ") || value.startsWith("type ")
     }
 
     /** A pause only ends an utterance after its text-sensitive silence threshold has elapsed. */

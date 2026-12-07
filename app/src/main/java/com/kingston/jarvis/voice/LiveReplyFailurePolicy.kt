@@ -23,7 +23,8 @@ object LiveReplyFailurePolicy {
             lower.contains("empty_model_response") || lower.contains("empty response") || lower.contains("non-empty done") || lower.contains("reply empty") -> LiveReplyFailure(LiveReplyFailureKind.EMPTY_REPLY, "Reply empty. Please repeat your request.")
             lower.contains("malformed_sse") || lower.contains("malformed sse") || lower.contains("jsonexception") || lower.contains("sse parse") -> LiveReplyFailure(LiveReplyFailureKind.MALFORMED_SSE, "Reply stream was malformed. Listening again.")
             lower.contains("tts") || lower.contains("speech output") || lower.contains("audio track") -> LiveReplyFailure(LiveReplyFailureKind.TTS_NOT_STARTED, "Speech output did not start. Listening again.")
-            lower.contains("http 5") || lower.contains("http 502") || lower.contains("http 503") || lower.contains("http 504") -> LiveReplyFailure(LiveReplyFailureKind.SERVER_ERROR, "Server unavailable or slow. Please try again.")
+            lower.contains("http 503") || lower.contains("temporarily unavailable") -> LiveReplyFailure(LiveReplyFailureKind.SERVER_ERROR, "Cloud AI temporarily unavailable (HTTP 503). I retried once. Offline commands still work; please repeat your question to retry.")
+            lower.contains("http 502") || lower.contains("http 504") || lower.contains("http 5") -> LiveReplyFailure(LiveReplyFailureKind.SERVER_ERROR, "Cloud server is temporarily unavailable. I retried once; offline commands still work. Please repeat your question to retry.")
             else -> LiveReplyFailure(LiveReplyFailureKind.UNKNOWN, value.ifBlank { "Cloud reply failed. Listening again." })
         }
     }

@@ -177,7 +177,8 @@ class CloudBrainClient(context: Context) {
                 }catch(error:Exception){
                     if(!voiceRequestCurrent(epoch))return@execute
                     lastError=error.message?:"Cloud streaming failed"
-                    val transientBeforeFirstDelta=!firstDelta && (error is SocketTimeoutException || error is IOException)
+                    val httpStatus=(Regex("(?i)HTTP\\s+(\\d{3})").find(error.message.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull())
+                    val transientBeforeFirstDelta=!firstDelta && (error is SocketTimeoutException || error is IOException || httpStatus == 502 || httpStatus == 503 || httpStatus == 504)
                     if(attempt==0 && transientBeforeFirstDelta){
                         onRetry(1,lastError)
                         continue
@@ -302,6 +303,10 @@ class CloudBrainClient(context: Context) {
 
     fun ask(prompt:String,attachments:List<ChatAttachmentPayload>,callback:(Boolean,String,String,JSONObject?,List<KnowledgeSource>)->Unit){
         executor.execute { try {
+            CommonAnswerCache.get(prompt, attachments.isNotEmpty())?.let { cached ->
+                callback(true, cached, "LOCAL CACHE", null, emptyList())
+                return@execute
+            }
             if(token().isBlank())throw IllegalStateException("Sign in to the cloud brain in Settings first.")
             val suppliedText=attachments.mapNotNull{it.textContent}.joinToString("\n")
             if(LinkSafetyPolicy.unsafeUrlIn(prompt+"\n"+suppliedText)!=null)throw IllegalArgumentException("Local/private network links are blocked. Only public HTTP(S) pages can be analyzed.")
@@ -327,6 +332,7 @@ class CloudBrainClient(context: Context) {
                 val url=row.optString("url").trim();if(!url.startsWith("https://"))continue
                 add(KnowledgeSource(row.optString("title"),row.optString("source"),row.optString("license"),url))
             }}
+            if(sources.isEmpty()) CommonAnswerCache.put(prompt, answer, attachments.isNotEmpty())
             callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"),sources)
         }catch(e:Exception){callback(false,e.message?:"Cloud error","",null,emptyList())} }
     }
@@ -335,7 +341,8 @@ class CloudBrainClient(context: Context) {
         while(true){
             try{return request("/v1/brain/ask","POST",payload,true,readTimeoutMs=120000)}
             catch(error:Exception){
-                val transient=error.message?.contains("temporarily unavailable",ignoreCase=true)==true
+                val status=Regex("(?i)HTTP\\s+(\\d{3})").find(error.message.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
+                val transient=error.message?.contains("temporarily unavailable",ignoreCase=true)==true || status == 502 || status == 503 || status == 504
                 if(!transient||attempt>=1)throw error
                 attempt++
                 Thread.sleep(750L)

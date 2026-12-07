@@ -215,10 +215,10 @@ class MainActivity:ComponentActivity(){
     var speechSpeed by remember{mutableStateOf(SpeechSpeed.clamp(voicePrefs.getFloat("speech_speed",SpeechSpeed.DEFAULT)))}
     var speechGain by remember{mutableFloatStateOf(voicePrefs.getFloat("speech_gain",com.kingston.jarvis.voice.PcmGainLimiter.DEFAULT_GAIN).coerceIn(0.5f,2.5f))}
     val initialLivePauseSeconds=remember(voicePrefs){
-        val alreadyMigrated=voicePrefs.getBoolean("live_pause_default_migrated_1_5",false)
-        val stored=if(voicePrefs.contains("live_pause_seconds"))voicePrefs.getFloat("live_pause_seconds",1.5f) else null
+        val alreadyMigrated=voicePrefs.getBoolean("live_pause_default_migrated_2_0",false)
+        val stored=if(voicePrefs.contains("live_pause_seconds"))voicePrefs.getFloat("live_pause_seconds",2.0f) else null
         val migrated=com.kingston.jarvis.voice.VoiceActivityGate.migratePauseSeconds(stored,alreadyMigrated)
-        voicePrefs.edit().putFloat("live_pause_seconds",migrated).putBoolean("live_pause_default_migrated_1_5",true).apply()
+        voicePrefs.edit().putFloat("live_pause_seconds",migrated).putBoolean("live_pause_default_migrated_2_0",true).apply()
         migrated
     }
     var livePauseSeconds by remember{mutableFloatStateOf(initialLivePauseSeconds)}
@@ -357,6 +357,9 @@ class MainActivity:ComponentActivity(){
     var liveSessionActive by remember{mutableStateOf(LiveSessionRuntime.isActive)}
     var ownsLiveSession by remember{mutableStateOf(false)}
     val ownsLiveSessionState by rememberUpdatedState(ownsLiveSession)
+    LaunchedEffect(Unit){
+        withContext(Dispatchers.IO){DeviceActionExecutor.preloadInstalledAppLabels(context)}
+    }
     LaunchedEffect(Unit){LiveSessionRuntime.activeState.collect{liveSessionActive=it}}
     var liveSessionId by remember{mutableIntStateOf(0)}
     val micCapture=remember{MicrophoneCapture()}
@@ -584,6 +587,7 @@ class MainActivity:ComponentActivity(){
         ttsStepStatus="TTS: Preparing speech"
         multilingualTts.setSpeechSpeed(speechSpeed)
         multilingualTts.setSpeechGain(speechGain)
+        val replyStartedAtMs=SystemClock.elapsedRealtime()
         multilingualTts.speak(speechText,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{
             ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,SystemClock.elapsedRealtime(),speechText))
             logLiveAudioRoute("single TTS active")
@@ -600,6 +604,7 @@ class MainActivity:ComponentActivity(){
                 responseInFlight=false
                 liveUtteranceJoiner.finishReply()
                 logVoiceEvent("tts_end", status)
+                logVoiceEvent("reply_latency", "total_ms=${SystemClock.elapsedRealtime()-replyStartedAtMs}")
                 ttsStepStatus=status
                 val speechComplete=status==com.kingston.jarvis.voice.SpeechStatusPolicy.COMPLETE
                 val speechCancelled=status==com.kingston.jarvis.voice.SpeechStatusPolicy.CANCELLED
@@ -631,6 +636,11 @@ class MainActivity:ComponentActivity(){
         if(!liveTurnDedupeGate.accept(transcript,speechEndAtMs)){
             logVoiceEvent("duplicate_turn_dropped", "same finalized capture · chars=${transcript.length} · speech_end_ms=$speechEndAtMs")
             return@submit
+        }
+        if(!privateMode){
+            val learnedCommand=com.kingston.jarvis.control.DeviceCommandParser.parse(transcript)
+            val commandRecognized=learnedCommand!=null && learnedCommand.none{it.type==com.kingston.jarvis.control.DeviceCommandType.CLARIFY}
+            com.kingston.jarvis.control.VoiceLearningStore.recordUtterance(context, transcript, commandRecognized)
         }
         val turnTiming=com.kingston.jarvis.voice.LiveTurnTiming().apply{markSpeechEnd(speechEndAtMs)}
         val audioSeconds=capture.audioSeconds
@@ -747,6 +757,18 @@ class MainActivity:ComponentActivity(){
                 stopVoiceSession()
             }else{
                 val localAnswer=deviceAction?.message?:LocalCommandRouter.answer(transcript)
+                val cachedAnswer=if(localAnswer==null)com.kingston.jarvis.brain.CommonAnswerCache.get(transcript) else null
+                if(cachedAnswer!=null){
+                    localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
+                    voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                    brainStepStatus="LOCAL CACHE: repeated general question · no cloud request"
+                    liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to cachedAnswer)).takeLast(100)
+                    if(!privateMode)saveLiveHistory(context,liveTranscript)
+                    modelLabel="LOCAL COMMON-QUESTION CACHE · no Neurons used"
+                    mode=3
+                    speakLive(sessionId,cachedAnswer,replyEpoch)
+                    return@submit
+                }
                 if(localAnswer!=null){
                     localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
                     voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
@@ -818,6 +840,7 @@ class MainActivity:ComponentActivity(){
                                 activeSpeechText=null
                                 responseInFlight=false
                                 liveUtteranceJoiner.finishReply()
+                                logVoiceEvent("reply_latency", "total_ms=${SystemClock.elapsedRealtime()-cloudStarted}")
                                 ttsStepStatus="TTS: Reply complete"
                                 audioOutputStatus="AUDIO OUTPUT: Complete"
                                 mode=0
@@ -838,6 +861,7 @@ class MainActivity:ComponentActivity(){
                                 ttsStepStatus="TTS FAILED: $failure"
                                 audioOutputStatus="AUDIO OUTPUT: Failed"
                                 showLiveReplyFailure(transcript,"TTS $failure")
+                                logVoiceEvent("reply_latency", "total_ms=${SystemClock.elapsedRealtime()-cloudStarted}")
                                 retryListening(sessionId,900L)
                             }
                         }}
@@ -913,6 +937,7 @@ class MainActivity:ComponentActivity(){
                                 cloudWorkerMs=workerModelMs.takeIf{it>=0L}
                                 liveStageTimings=(liveStageTimings+" · cloud stream complete ${roundTrip}ms"+(if(workerModelMs>=0L)" · Worker model ${workerModelMs}ms" else " · Worker model unreported")).take(700)
                                 if(!brainOk){
+                                    logVoiceEvent("reply_latency", "total_ms=$roundTrip")
                                     main.removeCallbacks(thinkingWatchdog)
                                     logVoiceEvent("error", answer)
                                     speechStream.cancel()
@@ -927,6 +952,7 @@ class MainActivity:ComponentActivity(){
                                     ttsStepStatus="TTS: No reply audio queued"
                                     retryListening(sessionId,900L)
                                 }else{
+                                    com.kingston.jarvis.brain.CommonAnswerCache.put(transcript, answer)
                                     logVoiceEvent("reply", "complete ${roundTrip}ms")
                                     replyFailureNeedsSignIn=false
                                     brainStepStatus="CLOUD BRAIN STREAM OK: $model · ${roundTrip} ms"
@@ -1348,7 +1374,8 @@ class MainActivity:ComponentActivity(){
                                 val prompt=typedPrompt.ifBlank{"Please inspect and summarize the attached media or file."}
                                 val displayPrompt=prompt+(if(selectedUris.isNotEmpty())"\nAttachments: "+selectedUris.joinToString{ChatAttachmentProcessor.displayName(context,it)} else "")
                                 if((typedPrompt.isNotEmpty()||selectedUris.isNotEmpty())&&!chatBusy){
-                                    val dashboardRequest=if(selectedUris.isEmpty())com.kingston.jarvis.control.DeviceCommandParser.parse(prompt)?.singleOrNull()?.takeIf{it.type==com.kingston.jarvis.control.DeviceCommandType.SHOW_APP_DASHBOARD}else null
+                                    val localDeviceCommand=if(selectedUris.isEmpty())com.kingston.jarvis.control.DeviceCommandParser.parse(prompt)?.singleOrNull() else null
+                                    val dashboardRequest=localDeviceCommand?.takeIf{it.type==com.kingston.jarvis.control.DeviceCommandType.SHOW_APP_DASHBOARD}
                                     if(dashboardRequest!=null){
                                         chatBusy=true;chatSources=emptyList();taskSource="On-device dashboard";taskStatus="Opening the selected app and checking safe navigation labels";mode=2
                                         chatMessages=chatMessages+(displayPrompt to "Checking dashboard locally…")
@@ -1362,6 +1389,25 @@ class MainActivity:ComponentActivity(){
                                                 if(!privateMode&&result?.sensitive!=true)saveChatHistory(context,chatMessages)
                                                 taskStatus=if(message.startsWith("READ-ONLY DASHBOARD"))"Dashboard read verified from visible screen text" else "Dashboard not verified · no guessed numbers"
                                                 modelLabel="LOCAL DASHBOARD · no Neurons used";reply=message;mode=if(message.startsWith("READ-ONLY DASHBOARD"))3 else 5
+                                            }
+                                        }
+                                    }
+                                    else if(localDeviceCommand!=null){
+                                        chatBusy=true;chatSources=emptyList();taskSource="On-device command";taskStatus="Running deterministic device command · no Cloud AI";mode=2
+                                        chatMessages=chatMessages+(displayPrompt to "Handling this command locally…")
+                                        chatDraft="";keyboard?.hide()
+                                        val commandStartedAtMs=SystemClock.elapsedRealtime()
+                                        chatScope.launch{
+                                            val result=runCatching{DeviceActionExecutor.execute(context,prompt)}.getOrNull()
+                                            main.post{
+                                                chatBusy=false
+                                                val message=result?.message?:"I couldn't complete that command safely."
+                                                LiveDiagnosticsLog.record("reply_latency", "total_ms=${SystemClock.elapsedRealtime()-commandStartedAtMs}")
+                                                val updated=chatMessages.toMutableList();if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to message;chatMessages=updated
+                                                if(!privateMode)saveChatHistory(context,chatMessages)
+                                                taskStatus=if(message.startsWith("Blocked")||message.startsWith("Could not"))"Stopped safely · no cloud request" else "Handled locally · no cloud request"
+                                                modelLabel="LOCAL DEVICE COMMAND · no Neurons used";reply=message;mode=if(taskStatus.startsWith("Stopped"))5 else 3
+                                                if(result?.stopSession==true)stopVoiceSession()
                                             }
                                         }
                                     }
@@ -1421,12 +1467,15 @@ class MainActivity:ComponentActivity(){
                                                 chatAttachmentStatus=if(selectedUris.isEmpty())"" else "Preparing attachments locally…"
                                                 val payloads=withContext(Dispatchers.IO){ChatAttachmentProcessor.prepare(context,selectedUris)}
                                                 chatAttachmentStatus=if(selectedUris.isEmpty())"" else "Sending ${selectedUris.size} selected file(s) · no file copy is stored by JARVIS"
+                                                val chatRequestStartedAtMs=SystemClock.elapsedRealtime()
                                                 cloud.ask(prompt,payloads){ok,answer,model,plan,sources->main.post{
+                                                    LiveDiagnosticsLog.record("reply_latency", "total_ms=${SystemClock.elapsedRealtime()-chatRequestStartedAtMs}")
                                                     chatBusy=false
                                                     chatSources=if(ok)sources else emptyList()
                                                     if(!ok && (answer.contains("Session expired",true)||answer.contains("Login required",true)))cloudStatus="SESSION INVALID"
                                                     val userFacingCloudError=when {
                                                         answer.contains("HTTP 503",true) || answer.contains("temporarily unavailable",true) -> "Cloud AI is temporarily unavailable (HTTP 503). No answer was generated; please retry."
+                                                        answer.contains("HTTP 502",true) || answer.contains("HTTP 504",true) || answer.contains("timeout",true) -> "Cloud connection timed out or the server is temporarily unavailable. JARVIS retried once; tap SEND to retry again. Local device commands still work."
                                                         answer.contains("HTTP 413",true) -> "The selected image set exceeds the cloud request size limit. Choose fewer or smaller images."
                                                         answer.contains("HTTP 400",true) && answer.contains("image",true) -> "The cloud could not accept this image format or size. Choose a JPEG/PNG/WebP image and retry."
                                                         else -> answer
@@ -1439,8 +1488,12 @@ class MainActivity:ComponentActivity(){
                                                         chatAttachments=emptyList();chatAttachmentStatus="";chatAttachmentConsent=false
                                                         val steps=plan?.optJSONArray("steps")
                                                         taskPlan=if(steps!=null)buildList{for(i in 0 until steps.length()){val step=steps.optJSONObject(i)?:continue;add(step.optString("description").ifBlank{"Step ${i+1}"})}}else listOf("Understand request","Send to shared Cloud Brain","Check the real response")
-                                                        reply=answer;modelLabel="CLOUD · $model";cloudStatus="CLOUD CONNECTED";taskStatus="Completed · real cloud response received";mode=3
-                                                        cloud.loadMemory{saved,items->if(saved)main.post{memoryItems=items}}
+                                                        reply=answer
+                                                        modelLabel=if(model=="LOCAL CACHE")"LOCAL COMMON-QUESTION CACHE" else "CLOUD · $model"
+                                                        cloudStatus=if(model=="LOCAL CACHE")cloudStatus else "CLOUD CONNECTED"
+                                                        taskStatus=if(model=="LOCAL CACHE")"Answered from local cache · no cloud request" else "Completed · real cloud response received"
+                                                        mode=3
+                                                        if(model!="LOCAL CACHE")cloud.loadMemory{saved,items->if(saved)main.post{memoryItems=items}}
                                                     }else{chatDraft=prompt;chatAttachmentStatus=if(userFacingCloudError.contains("temporarily unavailable",true))"Cloud is temporarily unavailable. Your message and selected files remain here; the app already retried once. Tap SEND to retry again." else "Cloud request failed. Your message and selected files remain here; tap SEND to retry.";reply=userFacingCloudError;taskStatus="Failed · $userFacingCloudError";modelLabel="CLOUD ERROR";cloudStatus="CLOUD ERROR";mode=5}
                                                 }}
                                             }catch(e:Exception){main.post{
@@ -1694,7 +1747,7 @@ class MainActivity:ComponentActivity(){
                             steps=9,
                             modifier=Modifier.fillMaxWidth().testTag("live-pause-slider")
                         )
-                        Text("Default 1.5 s · 0.25 s slider steps · 3 s finalization watchdog uses partial text if endpoint stalls",color=muted,fontSize=9.sp)
+                        Text("Default 2.0 s · 0.25 s slider steps · short commands still finish quickly; incomplete phrases wait 2.5 s",color=muted,fontSize=9.sp)
                         Text("Warm engine: ${if(ttsWarmReady) "READY" else "LOADING"} · $ttsWarmStatus",color=muted,fontSize=9.sp)
                         Text("Language",color=cyan,fontSize=14.sp)
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
@@ -1703,10 +1756,12 @@ class MainActivity:ComponentActivity(){
                         OutlinedTextField(value=correctionIntended,onValueChange={correctionIntended=it},modifier=Modifier.fillMaxWidth(),label={Text("Correct phrase")},singleLine=true)
                         Button(onClick={
                             val saved=com.kingston.jarvis.control.TamilCorrectionMemory.save(correctionHeard,correctionIntended)
-                            correctionMemoryStatus=if(saved){correctionHeard="";correctionIntended="";"Correction saved locally."}else "Enter two different non-empty phrases."
+                            if(saved)com.kingston.jarvis.control.VoiceLearningStore.recordCorrection(context)
+                            correctionMemoryStatus=if(saved){correctionHeard="";correctionIntended="";"Correction saved locally; it can update command matching without editing app code."}else "Enter two different non-empty phrases."
                         },modifier=Modifier.fillMaxWidth()){Text("SAVE MY CORRECTION")}
                         OutlinedButton(onClick={com.kingston.jarvis.control.TamilCorrectionMemory.clear();correctionMemoryStatus="Local correction memory cleared."},modifier=Modifier.fillMaxWidth()){Text("CLEAR LOCAL CORRECTION MEMORY")}
                         Text(correctionMemoryStatus+" · ${com.kingston.jarvis.control.TamilCorrectionMemory.entries().size} saved pair(s)",color=muted,fontSize=9.sp)
+                        Text(com.kingston.jarvis.control.VoiceLearningStore.dailySummary(context)+" · stored on this phone only; no cloud sync or code edits",color=muted,fontSize=9.sp)
                         Text("Model",color=cyan,fontSize=14.sp)
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
                         Text("Diagnostics",color=cyan,fontSize=14.sp)

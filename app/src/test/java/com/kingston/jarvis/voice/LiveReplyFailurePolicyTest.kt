@@ -41,4 +41,12 @@ class LiveReplyFailurePolicyTest {
     @Test fun malformedSseShowsParseFailureAndRecovers() = assertRecovers(LiveReplyFailurePolicy.fromError("MALFORMED_SSE: JSONException"), LiveReplyFailureKind.MALFORMED_SSE)
 
     @Test fun ttsFailureShowsSpeechOutputFailureAndRecovers() = assertRecovers(LiveReplyFailurePolicy.fromError("TTS AudioTrack did not start"), LiveReplyFailureKind.TTS_NOT_STARTED)
+
+    @Test fun http503ExplainsOneRetryAndKeepsOfflineCommandsAvailable() {
+        val failure = LiveReplyFailurePolicy.fromError("HTTP 503: Cloud AI is temporarily unavailable")
+        assertEquals(LiveReplyFailureKind.SERVER_ERROR, failure.kind)
+        assertTrue(failure.message.contains("retried once"))
+        assertTrue(failure.message.contains("Offline commands still work"))
+    }
+
 }
