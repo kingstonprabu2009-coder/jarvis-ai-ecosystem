@@ -109,7 +109,7 @@ class VideoEditor(private val context:Context){
                         if(overlayBitmap!=null){val overlay=BitmapOverlay.createStaticBitmapOverlay(overlayBitmap);overlays+=overlay to overlayBitmap;segmentOverlays+=overlay}
                     }
                     segment.timedCaptions.filter{it.text.isNotBlank()&&it.startMs>=0L&&it.endMs>it.startMs}.forEach{caption->
-                        val captionBitmap=createTimedCaptionBitmap(caption.text,width,height)
+                        val captionBitmap=createTimedCaptionBitmap(caption.text,width,height,caption.fontScale)
                         val captionOverlay=TimedCaptionBitmapOverlay(captionBitmap,caption)
                         overlays+=captionOverlay to captionBitmap
                         segmentOverlays+=captionOverlay
@@ -206,7 +206,7 @@ class VideoEditor(private val context:Context){
         }catch(_:Exception){0L}finally{runCatching{retriever.release()}}
     }
 
-    private fun createTimedCaptionBitmap(text:String,width:Int,height:Int):Bitmap{
+    private fun createTimedCaptionBitmap(text:String,width:Int,height:Int,fontScale:Float=1f):Bitmap{
         val bitmapWidth=(width*0.88f).toInt().coerceAtLeast(320)
         val bitmapHeight=(height*0.13f).toInt().coerceAtLeast(120)
         val bitmap=Bitmap.createBitmap(bitmapWidth,bitmapHeight,Bitmap.Config.ARGB_8888)
@@ -215,7 +215,7 @@ class VideoEditor(private val context:Context){
         canvas.drawRoundRect(RectF(0f,0f,bitmapWidth.toFloat(),bitmapHeight.toFloat()),bitmapHeight*0.22f,bitmapHeight*0.22f,background)
         val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.WHITE;typeface=Typeface.create(Typeface.DEFAULT,Typeface.BOLD);textAlign=Paint.Align.CENTER}
         val safeText=text.replace('\n',' ').take(54)
-        var textSize=height*0.035f
+        var textSize=height*0.035f*fontScale.coerceIn(0.4f,2.5f)
         paint.textSize=textSize
         while(paint.measureText(safeText)>bitmapWidth*0.86f&&textSize>height*0.018f){textSize*=0.92f;paint.textSize=textSize}
         canvas.drawText(safeText,bitmapWidth/2f,bitmapHeight/2f-(paint.ascent()+paint.descent())/2f,paint)
@@ -226,7 +226,7 @@ class VideoEditor(private val context:Context){
         override fun getBitmap(presentationTimeUs:Long)=bitmap
         override fun getOverlaySettings(presentationTimeUs:Long):OverlaySettings{
             val state=TimedCaptionPlanner.state(caption,presentationTimeUs/1000L)
-            return OverlaySettings.Builder().setAlphaScale(state.alpha).setScale(state.scale,state.scale).setBackgroundFrameAnchor(0f,state.anchorY).setOverlayFrameAnchor(0f,0f).build()
+            return OverlaySettings.Builder().setAlphaScale(state.alpha).setScale(state.scale,state.scale).setBackgroundFrameAnchor(state.anchorX,state.anchorY).setOverlayFrameAnchor(0f,0f).build()
         }
     }
 

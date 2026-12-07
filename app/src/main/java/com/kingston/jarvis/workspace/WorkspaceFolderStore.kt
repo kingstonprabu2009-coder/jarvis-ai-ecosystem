@@ -77,6 +77,64 @@ object WorkspaceFolderStore {
         }.getOrDefault(emptyList())
     }
 
+    private fun isVideoFile(file: DocumentFile): Boolean {
+        val mime = file.type.orEmpty().lowercase()
+        val extension = file.name.orEmpty().substringAfterLast('.', "").lowercase()
+        return mime.startsWith("video/") || extension in setOf("mp4", "mov", "mkv", "webm", "m4v", "3gp", "avi")
+    }
+
+    /** Videos inside the explicitly named reference videos folder (or the selected folder itself). */
+    fun listReferenceVideos(context: Context): List<DocumentFile> {
+        if (status(context) != Status.CHOSEN) return emptyList()
+        val active = uri(context, ACTIVE_URI) ?: return emptyList()
+        return runCatching {
+            val root = DocumentFile.fromTreeUri(context, active) ?: return emptyList()
+            val referenceFolder = if (root.name.equals("reference videos", true)) root
+                else root.listFiles().firstOrNull { it.isDirectory && it.name.equals("reference videos", true) }
+                ?: return emptyList()
+            referenceFolder.listFiles().filter { it.isFile && isVideoFile(it) }.sortedBy { it.name.orEmpty().lowercase() }
+        }.getOrDefault(emptyList())
+    }
+
+    /** User source clips in Workspace, excluding the reference videos folder. */
+    fun listWorkspaceVideos(context: Context): List<DocumentFile> {
+        if (status(context) != Status.CHOSEN) return emptyList()
+        val active = uri(context, ACTIVE_URI) ?: return emptyList()
+        return runCatching {
+            val root = DocumentFile.fromTreeUri(context, active) ?: return emptyList()
+            if (root.name.equals("reference videos", true)) return emptyList()
+            val found = linkedMapOf<String, DocumentFile>()
+            fun visit(folder: DocumentFile, depth: Int) {
+                if (depth > 2) return
+                folder.listFiles().forEach { child ->
+                    if (child.isFile && isVideoFile(child)) found[child.uri.toString()] = child
+                    else if (child.isDirectory && !child.name.equals("reference videos", true)) visit(child, depth + 1)
+                }
+            }
+            visit(root, 0)
+            found.values.sortedBy { it.name.orEmpty().lowercase() }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveTextFile(context: Context, fileName: String, mimeType: String, content: String): String? {
+        if (status(context) != Status.CHOSEN) return null
+        val active = uri(context, ACTIVE_URI) ?: return null
+        if (!hasWritePermission(context, active)) return null
+        return runCatching {
+            val root = DocumentFile.fromTreeUri(context, active) ?: return null
+            val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100).ifBlank { "jarvis-export.json" }
+            val file = root.createFile(mimeType, safeName) ?: return null
+            try {
+                context.contentResolver.openOutputStream(file.uri, "w")?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+                    ?: throw IllegalStateException("Workspace output stream is unavailable.")
+                file.uri.toString()
+            } catch (error: Exception) {
+                runCatching { file.delete() }
+                throw error
+            }
+        }.getOrNull()
+    }
+
     fun openFile(context: Context, file: DocumentFile): Boolean {
         if (status(context) != Status.CHOSEN || !file.isFile) return false
         return runCatching {

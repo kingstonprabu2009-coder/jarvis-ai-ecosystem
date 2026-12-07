@@ -38,8 +38,8 @@ data class VideoEditProject(
 
 data class AudioTrack(val name:String,val clips:List<Uri>)
 data class VideoTrack(val name:String,val segments:List<VideoSegment>,val offsetMs:Long=0L,val opacity:Float=0.85f,val scale:Float=0.38f)
-data class TimedCaption(val text:String,val startMs:Long,val endMs:Long,val animation:String="FADE")
-data class TimedCaptionVisualState(val alpha:Float,val scale:Float,val anchorY:Float)
+data class TimedCaption(val text:String,val startMs:Long,val endMs:Long,val animation:String="FADE",val positionX:Float=0f,val positionY:Float=-0.76f,val fontScale:Float=1f)
+data class TimedCaptionVisualState(val alpha:Float,val scale:Float,val anchorY:Float,val anchorX:Float=0f)
 
 object VideoTrackPlanner {
     fun compositedTrackCount(mainClipCount:Int,overlayTrackClipCounts:List<Int>):Int=(if(mainClipCount>0)1 else 0)+overlayTrackClipCounts.count{it>0}
@@ -52,15 +52,15 @@ object VideoTrackPlanner {
 object TimedCaptionPlanner {
     val animations=listOf("FADE","POP","SLIDE")
     fun state(caption:TimedCaption,timeMs:Long,fadeMs:Long=220L):TimedCaptionVisualState {
-        if(caption.endMs<=caption.startMs||timeMs<caption.startMs||timeMs>caption.endMs)return TimedCaptionVisualState(0f,1f,-0.76f)
+        if(caption.endMs<=caption.startMs||timeMs<caption.startMs||timeMs>caption.endMs)return TimedCaptionVisualState(0f,1f,caption.positionY,caption.positionX)
         val fade=fadeMs.coerceAtLeast(1L)
         val fadeIn=((timeMs-caption.startMs).toFloat()/fade).coerceIn(0f,1f)
         val fadeOut=((caption.endMs-timeMs).toFloat()/fade).coerceIn(0f,1f)
         val alpha=minOf(fadeIn,fadeOut)
         val animation=caption.animation.uppercase()
         val scale=if(animation=="POP")0.82f+0.18f*alpha else 1f
-        val anchorY=if(animation=="SLIDE")-0.76f-0.12f*(1f-alpha) else -0.76f
-        return TimedCaptionVisualState(alpha,scale,anchorY)
+        val anchorY=if(animation=="SLIDE")caption.positionY-0.12f*(1f-alpha) else caption.positionY
+        return TimedCaptionVisualState(alpha,scale,anchorY,caption.positionX)
     }
 }
 

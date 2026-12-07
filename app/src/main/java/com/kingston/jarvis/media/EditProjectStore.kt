@@ -15,7 +15,7 @@ class EditProjectStore(context:Context){
             .put("speed",clip.speed.toDouble()).put("speed_ramp",clip.speedRamp)
             .put("product_name",clip.productName).put("price",clip.priceBadge).put("details",clip.suppliedDetails).put("motion",clip.motionPreset)
             .put("motion_keyframes",JSONArray().apply{clip.motionKeyframes.forEach{frame->put(JSONObject().put("time_ms",frame.timeMs).put("scale",frame.scale.toDouble()).put("x",frame.translateX.toDouble()).put("y",frame.translateY.toDouble()))}})
-            .put("timed_captions",JSONArray().apply{clip.timedCaptions.forEach{caption->put(JSONObject().put("text",caption.text).put("start_ms",caption.startMs).put("end_ms",caption.endMs).put("animation",caption.animation))}})
+            .put("timed_captions",JSONArray().apply{clip.timedCaptions.forEach{caption->put(JSONObject().put("text",caption.text).put("start_ms",caption.startMs).put("end_ms",caption.endMs).put("animation",caption.animation).put("position_x",caption.positionX.toDouble()).put("position_y",caption.positionY.toDouble()).put("font_scale",caption.fontScale.toDouble()))}})
             .put("transition_in_ms",clip.transitionInMs).put("transition_out_ms",clip.transitionOutMs))
     }}
 
@@ -26,7 +26,7 @@ class EditProjectStore(context:Context){
             val keyframes=c.optJSONArray("motion_keyframes")?:JSONArray()
             val motion=buildList{for(k in 0 until keyframes.length()){val frame=keyframes.optJSONObject(k)?:continue;add(MotionKeyframe(frame.optLong("time_ms",0L),frame.optDouble("scale",1.0).toFloat(),frame.optDouble("x",0.0).toFloat(),frame.optDouble("y",0.0).toFloat()))}}
             val captionsJson=c.optJSONArray("timed_captions")?:JSONArray()
-            val captions=buildList{for(k in 0 until captionsJson.length()){val item=captionsJson.optJSONObject(k)?:continue;val text=item.optString("text");val start=item.optLong("start_ms",0L);val end=item.optLong("end_ms",0L);if(text.isNotBlank()&&end>start)add(TimedCaption(text,start,end,item.optString("animation","FADE")))}}
+            val captions=buildList{for(k in 0 until captionsJson.length()){val item=captionsJson.optJSONObject(k)?:continue;val text=item.optString("text");val start=item.optLong("start_ms",0L);val end=item.optLong("end_ms",0L);if(text.isNotBlank()&&end>start)add(TimedCaption(text,start,end,item.optString("animation","FADE"),item.optDouble("position_x",0.0).toFloat().coerceIn(-0.9f,0.9f),item.optDouble("position_y",-0.76).toFloat().coerceIn(-0.9f,0.9f),item.optDouble("font_scale",1.0).toFloat().coerceIn(0.4f,2.5f)))}}
             add(VideoSegment(Uri.parse(rawUri),c.optLong("start_ms",0L),c.optLong("end_ms",-1L).takeIf{it>=0L},c.optDouble("speed",1.0).toFloat(),c.optBoolean("speed_ramp",false),c.optString("product_name"),c.optString("price"),c.optString("details"),c.optString("motion","NONE"),motion,captions,c.optLong("transition_in_ms",0L),c.optLong("transition_out_ms",0L)))
         }
     }

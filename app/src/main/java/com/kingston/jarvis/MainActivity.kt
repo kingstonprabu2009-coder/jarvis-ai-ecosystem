@@ -73,6 +73,15 @@ import com.kingston.jarvis.media.VideoTrack
 import com.kingston.jarvis.media.TimedCaption
 import com.kingston.jarvis.media.TimedCaptionPlanner
 import com.kingston.jarvis.media.VideoEditProject
+import com.kingston.jarvis.media.VideoStyleProfileStore
+import com.kingston.jarvis.media.ReferenceVideoAnalyzer
+import com.kingston.jarvis.media.VideoEditMediaResolver
+import com.kingston.jarvis.media.VideoClipSource
+import com.kingston.jarvis.media.VideoStyleApplier
+import com.kingston.jarvis.media.NoReferenceReelRules
+import com.kingston.jarvis.media.VideoEditChatIntent
+import com.kingston.jarvis.media.VideoTimelineEditor
+import com.kingston.jarvis.media.VideoEditUndoHistory
 import com.kingston.jarvis.media.EditProjectStore
 import com.kingston.jarvis.media.MeeshoProduct
 import com.kingston.jarvis.media.MeeshoReelPromptBuilder
@@ -254,6 +263,9 @@ class MainActivity:ComponentActivity(){
     var chatDraft by remember{mutableStateOf("")}
     var chatBusy by remember{mutableStateOf(false)}
     var chatAttachments by remember{mutableStateOf(emptyList<Uri>())}
+    var pendingEditExport by remember{mutableStateOf(false)}
+    var localEditSummary by remember{mutableStateOf("")}
+    var localEditInProgress by remember{mutableStateOf(false)}
     var chatAttachmentStatus by remember{mutableStateOf("")}
     var chatAttachmentMenu by remember{mutableStateOf(false)}
     var chatAttachmentConsent by remember{mutableStateOf(false)}
@@ -289,7 +301,11 @@ class MainActivity:ComponentActivity(){
     var editProject by remember{mutableStateOf(editProjectStore.load()?:VideoEditProject())}
     val editUndoStack=remember{mutableStateListOf<VideoEditProject>()}
     fun updateEditProject(next:VideoEditProject){
-        if(next!=editProject){editUndoStack.add(editProject);if(editUndoStack.size>20)editUndoStack.removeAt(0);editProject=next}
+        if(next!=editProject){
+            val history=VideoEditUndoHistory.record(editUndoStack.toList(),editProject,next)
+            editUndoStack.clear();editUndoStack.addAll(history)
+            editProject=next
+        }
     }
     LaunchedEffect(editProject){editProjectStore.save(editProject)}
     LaunchedEffect(selectedVideoUris){
@@ -623,6 +639,25 @@ class MainActivity:ComponentActivity(){
             mode=2
             val pendingSong = pendingYouTubeSongQuery
             val confirmation = transcript.trim().lowercase()
+            if(pendingEditExport && confirmation in setOf("confirm export","export now","start export","export it")){
+                pendingEditExport=false
+                val confirmedProject=editProject
+                onExportProject(confirmedProject){result->main.post{localEditSummary=if(result.isSuccess)"Export complete · local render verified by the editor." else "Export failed · ${result.exceptionOrNull()?.message?:"unknown error"}"}}
+                voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to "OK")).takeLast(100)
+                saveLiveHistory(context,liveTranscript)
+                speakLive(sessionId,"OK",replyEpoch)
+                return@submit
+            }
+            if(pendingEditExport && confirmation in setOf("cancel export","cancel the export","வேண்டாம்","ரத்து செய்")){
+                pendingEditExport=false
+                localEditSummary += " · Export cancelled; edit plan remains in Chat."
+                voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to "OK")).takeLast(100)
+                saveLiveHistory(context,liveTranscript)
+                speakLive(sessionId,"OK",replyEpoch)
+                return@submit
+            }
             if(pendingSong!=null && confirmation in setOf("yes","yeah","yep","ஆம்","ஆமாம்","சரி","ok","okay")){
                 pendingYouTubeSongQuery=null
                 val confirmationStarted=SystemClock.elapsedRealtime()
@@ -1258,8 +1293,12 @@ class MainActivity:ComponentActivity(){
                                         TextButton(onClick={chatAttachments=chatAttachments.filterNot{it==uri};chatAttachmentConsent=false;chatAttachmentStatus="${chatAttachments.size} file(s) selected locally"}){Text("REMOVE",fontSize=9.sp)}
                                     }
                                 }
-                                Text("On SEND, selected content is sent to Cloudflare Workers AI. Videos are analyzed as up to 3 still frames (no audio); PDFs are rendered as up to 3 page previews. TXT, MD, CSV and JSON are supported. Do not attach passwords, OTPs, banking or other private data.",color=muted,fontSize=9.sp)
-                                Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=chatAttachmentConsent,onCheckedChange={chatAttachmentConsent=it});Text("I understand these selected files will be sent to cloud for analysis.",color=Color.White,fontSize=9.sp)}
+                                if(VideoEditChatIntent.isRequest(chatDraft)||localEditInProgress){
+                                    Text("LOCAL VIDEO EDIT MODE · selected videos and Workspace clips stay on this device; no cloud AI or upload is used.",color=green,fontSize=9.sp)
+                                }else{
+                                    Text("On SEND, selected content is sent to Cloudflare Workers AI. Videos are analyzed as up to 3 still frames (no audio); PDFs are rendered as up to 3 page previews. TXT, MD, CSV and JSON are supported. Do not attach passwords, OTPs, banking or other private data.",color=muted,fontSize=9.sp)
+                                    Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=chatAttachmentConsent,onCheckedChange={chatAttachmentConsent=it});Text("I understand these selected files will be sent to cloud for analysis.",color=Color.White,fontSize=9.sp)}
+                                }
                             }
                         }
                         if(chatAttachmentStatus.isNotBlank())Text(chatAttachmentStatus,color=muted,fontSize=10.sp)
@@ -1280,6 +1319,51 @@ class MainActivity:ComponentActivity(){
                                 val displayPrompt=prompt+(if(selectedUris.isNotEmpty())"\nAttachments: "+selectedUris.joinToString{ChatAttachmentProcessor.displayName(context,it)} else "")
                                 if((typedPrompt.isNotEmpty()||selectedUris.isNotEmpty())&&!chatBusy){
                                     if(!SafetyPolicy.authorizeChat(prompt)){taskStatus="Blocked by safety policy";taskSource="Chat";mode=5}
+                                    else if(VideoEditChatIntent.isRequest(prompt)){
+                                        chatBusy=true;localEditInProgress=true;chatSources=emptyList();taskSource="On-device video editor";taskStatus="Analysing selected reference and Workspace clips locally";task=prompt;taskPlan=listOf("Find reference video and user clips in Chat/Workspace","Analyse shot rhythm, visual transitions, caption windows and audio beats on-device","Apply an editable timeline plan; wait for export confirmation")
+                                        chatMessages=chatMessages+(displayPrompt to "Thinking locally…")
+                                        if(!privateMode)saveChatHistory(context,chatMessages)
+                                        chatDraft="";keyboard?.hide()
+                                        val baseProject=editProject
+                                        val referenceRequested=prompt.contains("reference",true)||prompt.contains("same style",true)||prompt.contains("same as this",true)||prompt.contains("match this video",true)||prompt.contains("copy this style",true)
+                                        chatScope.launch{
+                                            try{
+                                                val plan=withContext(Dispatchers.IO){
+                                                    val preferWorkspaceReference=prompt.contains("reference videos",true)||prompt.contains("reference video in workspace",true)||prompt.contains("workspace reference",true)||(prompt.contains("workspace folder",true)&&prompt.contains("reference",true))
+                                                    val inputs=VideoEditMediaResolver.resolve(context,selectedUris,referenceRequested,preferWorkspaceReference)
+                                                    val analyzer=ReferenceVideoAnalyzer(context)
+                                                    val profile=if(inputs.referenceUri!=null){
+                                                        analyzer.analyze(inputs.referenceUri).also{profile->
+                                                            VideoStyleProfileStore(context).save(profile)
+                                                            WorkspaceFolderStore.saveTextFile(context,"JARVIS-style-profile-${System.currentTimeMillis()}.json","application/json",profile.toJson())
+                                                        }
+                                                    }else NoReferenceReelRules.profile(VideoEditChatIntent.requestedDurationMs(prompt))
+                                                    val sources=inputs.clipUris.map{uri->VideoClipSource(uri,analyzer.durationMs(uri))}
+                                                    VideoStyleApplier.apply(profile,sources,baseProject)
+                                                }
+                                                main.post{
+                                                    updateEditProject(plan.project)
+                                                    pendingEditExport=true
+                                                    localEditSummary=plan.summary+(if(referenceRequested)"\nReference style profile saved as readable JSON in app storage; a Workspace copy is created when the selected folder is writable." else "")+(if(plan.needsPart2.isEmpty())"" else "\nNeeds Part 2: "+plan.needsPart2.joinToString("; "))
+                                                    val updated=chatMessages.toMutableList();if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to "OK";chatMessages=updated
+                                                    if(!privateMode)saveChatHistory(context,chatMessages)
+                                                    taskStatus="Local edit plan applied · export awaits confirmation"
+                                                    taskPlan=listOf(plan.summary)+plan.needsPart2
+                                                    chatBusy=false;localEditInProgress=false;chatAttachments=emptyList();chatAttachmentConsent=false
+                                                    chatAttachmentStatus="Local-only video analysis complete · no cloud AI or upload used"
+                                                }
+                                            }catch(error:Exception){
+                                                main.post{
+                                                    chatBusy=false;localEditInProgress=false
+                                                    val message=error.message?:"Could not build the local video edit plan."
+                                                    val updated=chatMessages.toMutableList();if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to "Local edit error: $message";chatMessages=updated
+                                                    if(!privateMode)saveChatHistory(context,chatMessages)
+                                                    chatAttachmentStatus="Local edit failed · $message"
+                                                    taskStatus="Local video edit failed · no cloud request was made"
+                                                }
+                                            }
+                                        }
+                                    }
                                     else{
                                         chatBusy=true;chatSources=emptyList();taskSource="Chat";taskStatus="Preparing user-selected attachments";task=prompt;taskPlan=listOf("Process selected files locally","Send explicit user-selected content to Cloudflare Workers AI","Check and display the real response");mode=2
                                         chatMessages=chatMessages+(displayPrompt to "Thinking…")
@@ -1320,11 +1404,22 @@ class MainActivity:ComponentActivity(){
                                         }
                                     }
                                 }
-                            },enabled=!chatBusy&&(chatDraft.isNotBlank()||chatAttachments.isNotEmpty())&&(chatAttachments.isEmpty()||chatAttachmentConsent)){
+                            },enabled=!chatBusy&&(chatDraft.isNotBlank()||chatAttachments.isNotEmpty())&&(VideoEditChatIntent.isRequest(chatDraft)||chatAttachments.isEmpty()||chatAttachmentConsent)){
                                 if(chatBusy)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp) else Text("SEND")
                             }
                         }
-                        if(chatBusy)Text("JARVIS is processing the request and contacting the real cloud brain…",color=muted,fontSize=10.sp)
+                        if(localEditSummary.isNotBlank())Text(localEditSummary,color=cyan,fontSize=10.sp,modifier=Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(8.dp))
+                        if(pendingEditExport){
+                            Text("EDIT PLAN READY · export has not started",color=green,fontSize=10.sp)
+                            Button(onClick={
+                                val confirmedProject=editProject
+                                pendingEditExport=false
+                                localEditSummary += "\nExport started after your confirmation."
+                                onExportProject(confirmedProject){result->localEditSummary=if(result.isSuccess)localEditSummary+"\nExport complete." else localEditSummary+"\nExport failed: "+(result.exceptionOrNull()?.message?:"unknown error")}
+                            },modifier=Modifier.fillMaxWidth()){Text("CONFIRM & EXPORT")}
+                            OutlinedButton(onClick={pendingEditExport=false;localEditSummary += "\nExport cancelled; project remains editable."},modifier=Modifier.fillMaxWidth()){Text("CANCEL EXPORT")}
+                        }
+                        if(chatBusy)Text(if(localEditInProgress)"JARVIS is analysing and editing on this device only…" else "JARVIS is processing the request and contacting the real cloud brain…",color=muted,fontSize=10.sp)
                     }
                     "EDIT"->VideoEditorScreen(
                         editProject=editProject,
@@ -1335,7 +1430,7 @@ class MainActivity:ComponentActivity(){
                         onExportProject=onExportProject,
                         renderStatus=renderStatus,
                         canUndo=editUndoStack.isNotEmpty(),
-                        onUndo={if(editUndoStack.isNotEmpty()){editProject=editUndoStack.removeAt(editUndoStack.lastIndex);editProjectStore.save(editProject)}},
+                        onUndo={VideoEditUndoHistory.undo(editUndoStack.toList())?.let{snapshot->editUndoStack.clear();editUndoStack.addAll(snapshot.remainingHistory);editProject=snapshot.project;editProjectStore.save(editProject)}},
                         onSaveProject={editProjectStore.save(editProject);taskStatus="Edit project autosaved locally"},
                         onBack={tab="WORKSPACE"}
                     )
@@ -1693,6 +1788,8 @@ private fun VideoEditorScreen(
     var meeshoPrompt by remember{mutableStateOf("")}
     var lastExportUri by remember{mutableStateOf<Uri?>(null)}
     var editorMessage by remember{mutableStateOf("")}
+    val firstPreviewUri=editProject.segments.firstOrNull()?.uri
+    var previewPlayheadMs by remember(firstPreviewUri){mutableLongStateOf(0L)}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
         TextButton(onClick=onBack){Text("← WORKSPACE",color=cyan)}
         Text("VIDEO WORKBENCH · 1080P",color=cyan,fontSize=18.sp)
@@ -1705,7 +1802,7 @@ private fun VideoEditorScreen(
         Text("${editProject.segments.size} main clip(s) · ${editProject.videoTracks.size} parallel overlay video track(s) · ${AudioTrackPlanner.effectiveTracks(editProject).size} SFX audio track(s) · source audio ${if(editProject.muteSourceAudio||editProject.meeshoMode)"muted" else "kept"}",color=Color.White,fontSize=11.sp)
         editProject.segments.firstOrNull()?.let{segment->
             Text("GPU-DECODE PREVIEW · first selected clip",color=cyan,fontSize=9.sp)
-            HardwareVideoPreview(segment.uri,editProject.meeshoMode||editProject.muteSourceAudio)
+            HardwareVideoPreview(segment.uri,editProject.meeshoMode||editProject.muteSourceAudio,onPositionChanged={previewPlayheadMs=it})
         }
         AudioTrackPlanner.effectiveTracks(editProject).forEachIndexed{trackIndex,track->
             Row(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -1717,7 +1814,14 @@ private fun VideoEditorScreen(
             VideoTrackEditorCard(track=track,onUpdate={changed->val tracks=editProject.videoTracks.toMutableList();tracks[trackIndex]=changed;onUpdateProject(editProject.copy(videoTracks=tracks))},onRemove={onUpdateProject(editProject.copy(videoTracks=editProject.videoTracks.filterIndexed{index,_->index!=trackIndex}))})
         }
         editProject.segments.forEachIndexed{index,segment->
-            VideoClipEditorCard(index=index,segment=segment,editProject=editProject,onUpdateProject=onUpdateProject)
+            VideoClipEditorCard(
+                index=index,segment=segment,editProject=editProject,onUpdateProject=onUpdateProject,
+                onSplit={playhead->VideoTimelineEditor.splitAtPlayhead(editProject,index,playhead)?.let(onUpdateProject)},
+                onMoveUp={VideoTimelineEditor.reorder(editProject,index,index-1)?.let(onUpdateProject)},
+                onMoveDown={VideoTimelineEditor.reorder(editProject,index,index+1)?.let(onUpdateProject)},
+                canMoveUp=index>0,canMoveDown=index<editProject.segments.lastIndex,
+                playheadMsOverride=if(index==0)previewPlayheadMs else null
+            )
         }
         VideoEditorGlobalSettings(project=editProject,onUpdateProject=onUpdateProject,canUndo=canUndo,onUndo=onUndo,onSaveProject=onSaveProject)
         Button(onClick={
@@ -1760,9 +1864,30 @@ private fun VideoTrackEditorCard(track:VideoTrack,onUpdate:(VideoTrack)->Unit,on
 }
 
 @Composable
-private fun VideoClipEditorCard(index:Int,segment:VideoSegment,editProject:VideoEditProject,onUpdateProject:(VideoEditProject)->Unit){
+private fun VideoClipEditorCard(
+    index:Int,segment:VideoSegment,editProject:VideoEditProject,onUpdateProject:(VideoEditProject)->Unit,
+    onSplit:(Long)->Unit,onMoveUp:()->Unit,onMoveDown:()->Unit,canMoveUp:Boolean,canMoveDown:Boolean,playheadMsOverride:Long?
+){
+    val context=androidx.compose.ui.platform.LocalContext.current
+    var clipDurationMs by remember(segment.uri){mutableStateOf<Long?>(null)}
+    var playheadMs by remember(segment.uri,segment.startMs){mutableLongStateOf(segment.startMs+1000L)}
+    LaunchedEffect(segment.uri){clipDurationMs=withContext(Dispatchers.IO){ReferenceVideoAnalyzer(context).durationMs(segment.uri)}}
+    LaunchedEffect(clipDurationMs,segment.startMs,segment.endMs,playheadMs){
+        val end=segment.endMs?:clipDurationMs
+        if(end!=null&&end>segment.startMs+1L&&(playheadMs<=segment.startMs||playheadMs>=end))playheadMs=segment.startMs+(end-segment.startMs)/2L
+    }
+    val splitEnd=segment.endMs?:clipDurationMs
+    val activePlayheadMs=playheadMsOverride?:playheadMs
     Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
         Text("VIDEO CLIP ${index+1} · ${segment.uri.lastPathSegment?.takeLast(32)?:"Selected clip"}",color=cyan,fontSize=10.sp)
+        Row(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
+            OutlinedTextField(value=activePlayheadMs.toString(),onValueChange={value->if(playheadMsOverride==null)value.toLongOrNull()?.let{v->playheadMs=v.coerceAtLeast(0L)}},modifier=Modifier.weight(1f),label={Text(if(playheadMsOverride!=null)"Preview playhead ms" else "Playhead source ms")},singleLine=true,readOnly=playheadMsOverride!=null)
+            Button(onClick={onSplit(activePlayheadMs)},enabled=splitEnd!=null&&activePlayheadMs>segment.startMs&&activePlayheadMs<splitEnd){Text("SPLIT")}
+        }
+        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            OutlinedButton(onClick=onMoveUp,enabled=canMoveUp,modifier=Modifier.weight(1f)){Text("MOVE UP")}
+            OutlinedButton(onClick=onMoveDown,enabled=canMoveDown,modifier=Modifier.weight(1f)){Text("MOVE DOWN")}
+        }
         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
             OutlinedTextField(value=segment.startMs.toString(),onValueChange={value->value.toLongOrNull()?.let{ms->val updated=editProject.segments.toMutableList();updated[index]=segment.copy(startMs=ms.coerceAtLeast(0L));onUpdateProject(editProject.copy(segments=updated))}},modifier=Modifier.weight(1f),label={Text("Trim start ms")},singleLine=true)
             OutlinedTextField(value=segment.endMs?.toString()?:"",onValueChange={value->val updated=editProject.segments.toMutableList();updated[index]=segment.copy(endMs=value.toLongOrNull()?.takeIf{it>segment.startMs});onUpdateProject(editProject.copy(segments=updated))},modifier=Modifier.weight(1f),label={Text("Trim end ms")},singleLine=true)
@@ -1840,10 +1965,11 @@ private fun VideoEditorGlobalSettings(project:VideoEditProject,onUpdateProject:(
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun HardwareVideoPreview(uri:Uri,muted:Boolean){
+private fun HardwareVideoPreview(uri:Uri,muted:Boolean,onPositionChanged:(Long)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     val player=remember(uri){ExoPlayer.Builder(context).build().apply{setMediaItem(androidx.media3.common.MediaItem.fromUri(uri));playWhenReady=false;prepare()}}
     SideEffect{player.volume=if(muted)0f else 1f}
+    LaunchedEffect(player){while(true){onPositionChanged(player.currentPosition.coerceAtLeast(0L));delay(100L)}}
     DisposableEffect(player){onDispose{player.release()}}
     AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true}},update={it.player=player},modifier=Modifier.fillMaxWidth().height(190.dp))
 }
