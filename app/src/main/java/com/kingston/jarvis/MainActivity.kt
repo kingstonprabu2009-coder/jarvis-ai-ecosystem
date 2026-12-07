@@ -1200,7 +1200,7 @@ class MainActivity:ComponentActivity(){
                     val result=runCatching{withContext(Dispatchers.IO){com.kingston.jarvis.media.ReferenceStyleLibrary.execute(context,referenceLibraryIntent,privateMode,selectedVideoUris)}}
                     main.post {
                         if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
-                            val message=result.getOrElse{"Reference library error: ${it.message?:"operation failed"}"}.message
+                            val message=result.getOrElse{"Reference library error: ${it.message?:"operation failed"}"}
                             voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
                             liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
                             if(!privateMode)saveLiveHistory(context,liveTranscript)
