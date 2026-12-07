@@ -29,6 +29,18 @@ object DailyVoiceCommandExecutor {
         val app = context.applicationContext
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val normalized = utterance.trim().lowercase(Locale.ROOT)
+        val candidateJson = if (!privateMode) prefs.getString("contact_candidates", null) else null
+        if (candidateJson != null) {
+            val choice = when (normalized) { "one", "1", "ஒன்று", "முதல்", "முதலாவது" -> 0; "two", "2", "இரண்டு", "ரெண்டு", "இரண்டாவது" -> 1; "three", "3", "மூன்று", "மூணு", "மூன்றாவது" -> 2; else -> -1 }
+            if (choice >= 0) {
+                val candidates=readArray(candidateJson); val chosen=candidates.optJSONObject(choice)
+                if (chosen != null) {
+                    val number=chosen.optString("number"); val name=chosen.optString("name"); val body=prefs.getString("pending_text",null); val kind=prefs.getString("pending_kind","call")
+                    prefs.edit().remove("contact_candidates").putString("pending_action",kind).putString("pending_number",number).apply()
+                    return DailyCommandResult(if(kind=="call")"${name}-ku call pannattuma? Aama / illa sollunga." else "${name}-ku message: ${body.orEmpty()}. Anuppattuma? Aama / illa sollunga.")
+                }
+            }
+        }
         if (normalized in setOf("aama", "ஆமா", "ஆம்", "yes", "confirm", "சரி", "illa", "இல்லை", "no", "cancel")) {
             val pending = if (privateMode) null else prefs.getString("pending_action", null)
             if (pending != null) {
@@ -90,8 +102,8 @@ object DailyVoiceCommandExecutor {
         }
         val matches = findContacts(context, query)
         if (matches.isEmpty()) return DailyCommandResult("இந்த பெயருக்கு matching contact கிடைக்கலை. Contact list-la check pannunga.")
-        if (matches.size > 1 && score(matches[0].name, query) == score(matches[1].name, query)) {
-            if (!privateMode) prefs.edit().putString("contact_candidates", JSONArray().apply { matches.take(3).forEach { put(JSONObject().put("name",it.name).put("number",it.number)) } }.toString()).putString("pending_text", message).apply()
+        if (matches.size > 1 && score(matches[0].name, query) - score(matches[1].name, query) < 15) {
+            if (!privateMode) prefs.edit().putString("contact_candidates", JSONArray().apply { matches.take(3).forEach { put(JSONObject().put("name",it.name).put("number",it.number)) } }.toString()).putString("pending_text", message).putString("pending_kind", if(message==null)"call" else "whatsapp").apply()
             return DailyCommandResult("எந்த ${query}? ${matches.take(3).mapIndexed{i,c->"${i+1}. ${c.name}"}.joinToString(", ")}. Number sollunga: one, two, or three.")
         }
         val selected=matches.first()
