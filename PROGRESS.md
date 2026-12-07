@@ -1394,3 +1394,11 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - Reels suggestions remain local-only; no cloud call is made, so the shared 80% Neuron guard cannot be crossed by this path. Dashboard cache is checked for an explicit best-post-time field; absent evidence is not guessed.
 - Kingston voice approval promotes only approved notes into the local Learned Notes style-library template. Unapproved notes stay staged; “indha notes vendaam” asks confirmation before clearing staging.
 - MediaProjection/OCR/tutorial-audio STT remain parked. No platform automation, scraping, media download, Worker/D1/secrets, build/test/CI, or push.
+
+
+## Phase 4 — Local backup/restore and restart safeguards
+- Added version-1 allow-list local backup JSON using Android Create/Open Document pickers. Includes approved correction pairs, style templates (not reference video URIs), approved Learn notes, filtered notes, voice speed/gain, theme/animation, and night-search topics. No automatic upload.
+- Backup is blocked in Private Mode; sensitive key names and sensitive-looking note/correction text are excluded. File validation rejects non-JARVIS/unsupported versions. Restore requires explicit confirmation and first saves a local safety copy; restore replaces only whitelisted data and clears pending call/message/delete/learn confirmations.
+- App startup clears persisted call/send/delete/learn confirmations.
+- PARKED: auto-relaunch after OS/process kill and crash-loop counter (Android background-launch restrictions; no safe verified relaunch path in this pass); Piper restart/network-change announcements; pronunciation-list export (no dedicated list store identified); dashboard cache export.
+- No build/test/CI/push, Worker/D1/secrets, or phone UI interaction.

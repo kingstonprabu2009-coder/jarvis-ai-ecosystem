@@ -339,11 +339,33 @@ class MainActivity:ComponentActivity(){
         selectedSfxUris=uris
         renderStatus=if(uris.isEmpty())"No SFX selected" else "${uris.size} SFX audio clip(s) selected"
     }
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{JarvisApp(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFolder={pickWorkspaceFolder.launch(null)},workspaceFolderRevision=workspaceFolderRevision,selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it},onTtsCreated={debugPiperTts=it})}}
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState)
+        getSharedPreferences("jarvis_daily_commands_v1",MODE_PRIVATE).edit().remove("pending_action").remove("pending_number").remove("pending_text").remove("contact_candidates").apply()
+        getSharedPreferences("jarvis_reference_style_library_v1",MODE_PRIVATE).edit().remove("pending_delete").apply()
+        getSharedPreferences("jarvis_watch_learn_v1",MODE_PRIVATE).edit().putBoolean("discard_pending",false).putBoolean("learn_active",false).apply()
+        setContent{JarvisApp(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFolder={pickWorkspaceFolder.launch(null)},workspaceFolderRevision=workspaceFolderRevision,selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it},onTtsCreated={debugPiperTts=it})}}
 }
 
 @Composable private fun JarvisApp(onPickVideo:()->Unit,onPickOverlayVideo:()->Unit,onPickSfx:()->Unit,onPickWorkspaceFolder:()->Unit,workspaceFolderRevision:Int,selectedVideoUris:List<Uri>,selectedOverlayVideoUris:List<Uri>,onOverlayVideoConsumed:()->Unit,selectedSfxUris:List<Uri>,onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit,onTtsCreated:(PiperRasaTamilTts)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
+    var backupStatus by remember{mutableStateOf("No local backup yet")}
+    var pendingRestoreJson by remember{mutableStateOf<String?>(null)}
+    var showRestoreConfirm by remember{mutableStateOf(false)}
+    val createLocalBackup=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
+        if(uri==null){backupStatus="Backup save cancel pannitten."}else runCatching{
+            val json=com.kingston.jarvis.control.LocalBackupStore.create(context)
+            context.contentResolver.openOutputStream(uri,"w")?.bufferedWriter(Charsets.UTF_8)?.use{it.write(json)}?:error("File write open aagala")
+            backupStatus="Backup ready · version 1 · selected location-la save aachu"
+        }.onFailure{backupStatus=it.message?:"Backup create fail aachu"}
+    }
+    val openLocalBackup=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri==null){backupStatus="Restore file select pannala."}else runCatching{
+            val raw=context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}?:error("File read panna mudiyala")
+            com.kingston.jarvis.control.LocalBackupStore.validate(raw)
+            pendingRestoreJson=raw;showRestoreConfirm=true
+            backupStatus="Backup valid · restore confirmation wait pannudhu"
+        }.onFailure{pendingRestoreJson=null;showRestoreConfirm=false;backupStatus=if(it.message?.contains("JARVIS backup") == true)"Idhu JARVIS backup illa." else (it.message?:"Backup read fail aachu")}
+    }
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
     remember(context){com.kingston.jarvis.control.TamilCorrectionMemory.initialize(context)}
     var correctionHeard by remember{mutableStateOf("")}
@@ -385,7 +407,6 @@ class MainActivity:ComponentActivity(){
     var newPassword by remember{mutableStateOf("")}
     var passwordStatus by remember{mutableStateOf("Password changes require the current password.")}
     var backupBusy by remember{mutableStateOf(false)}
-    var backupStatus by remember{mutableStateOf("No backup exported")}
     var advancedSettingsOpen by remember{mutableStateOf(false)}
     var showBackupConfirm by remember{mutableStateOf(false)}
     var showCorrectionClearConfirm by remember{mutableStateOf(false)}
@@ -849,6 +870,11 @@ class MainActivity:ComponentActivity(){
             normalizedLearn in setOf("learn mode on","learn mode start","learn on","கற்றல் முறை ஆன்","learn mode aarambi")->"start"
             normalizedLearn in setOf("learn mode off","learn mode stop","learn off","கற்றல் முறை ஆஃப்")->"stop"
             normalizedLearn in setOf("approve learn notes","approve step notes","notes approve","கற்றதை ஒப்புதல் கொடு")->"approve"
+            normalizedLearn in setOf("backup edu","backup create","create backup","பேக்கப் எடு")->"backup_create"
+            normalizedLearn in setOf("backup restore pannu","restore backup","backup restore","பேக்கப் ரீஸ்டோர் பண்ணு")->"backup_restore"
+            normalizedLearn in setOf("backup undo","undo restore","restore undo")->"backup_undo"
+            normalizedLearn in setOf("aama","ஆம்","yes","confirm","சரி") && pendingRestoreJson!=null->"restore_confirm"
+            normalizedLearn in setOf("illa","இல்லை","no","cancel") && pendingRestoreJson!=null->"restore_cancel"
             normalizedLearn in setOf("reels idea kudu","reel idea kudu","give reels ideas","reels ideas")->"idea"
             normalizedLearn in setOf("hook kudu","give hook","reel hook kudu")->"hook"
             normalizedLearn in setOf("caption kudu","give caption","reel caption kudu")->"caption"
@@ -858,6 +884,7 @@ class MainActivity:ComponentActivity(){
         }
         if(learnCommand!=null){
             if(learnCommand=="stop_all"){
+                pendingRestoreJson=null;showRestoreConfirm=false
                 if(learnStore.isActive(context)){learnStore.stop(context);com.kingston.jarvis.control.JarvisAccessibilityService.active?.stopWatchLearn()}
                 // Continue through the existing global emergency-stop route below.
             }else{
@@ -865,6 +892,11 @@ class MainActivity:ComponentActivity(){
                     "start"->learnStore.start(context,privateMode)
                     "stop"->{val msg=learnStore.stop(context);msg}
                     "approve"->learnStore.approve(context)
+                    "backup_create"->{if(privateMode)"Private Mode active; backup edukka mudiyadhu." else {createLocalBackup.launch("JARVIS-backup-v1.json");"Backup file picker open pannitten. Kingston save location choose pannunga; upload automatic-ah panna maatten."}}
+                    "backup_restore"->{if(privateMode)"Private Mode active; restore panna mudiyadhu." else {openLocalBackup.launch(arrayOf("application/json","text/json"));"JARVIS backup file select pannunga. Restore-ku munnaadi confirmation kekkuren."}}
+                    "restore_confirm"->{val raw=pendingRestoreJson;pendingRestoreJson=null;showRestoreConfirm=false;if(raw==null)"Restore file pending illa." else runCatching{com.kingston.jarvis.control.LocalBackupStore.restore(context,raw)}.getOrElse{it.message?:"Restore fail aachu"}}
+                    "restore_cancel"->{pendingRestoreJson=null;showRestoreConfirm=false;"Restore cancel pannitten; current data change aagala."}
+                    "backup_undo"->runCatching{com.kingston.jarvis.control.LocalBackupStore.undoRestore(context)}.getOrElse{it.message?:"Safety restore fail aachu"}
                     "discard"->learnStore.requestDiscard(context)
                     "discard_confirm"->learnStore.confirmDiscard(context)
                     "discard_cancel"->learnStore.cancelDiscard(context)
@@ -1679,6 +1711,7 @@ class MainActivity:ComponentActivity(){
                 }
             }
             Spacer(Modifier.height(6.dp))
+            if(showRestoreConfirm && pendingRestoreJson!=null) androidx.compose.material3.AlertDialog(onDismissRequest={showRestoreConfirm=false;pendingRestoreJson=null;backupStatus="Restore cancel pannitten."},title={Text("Restore JARVIS backup?")},text={Text("Ippo irukkura data-va maathidatuma? Restore-ku munnaadi safety copy save aagum. Voice-la Aama / Illa sollalaam.")},confirmButton={TextButton(onClick={val raw=pendingRestoreJson;pendingRestoreJson=null;showRestoreConfirm=false;backupStatus=runCatching{com.kingston.jarvis.control.LocalBackupStore.restore(context,raw?:"")}.getOrElse{it.message?:"Restore fail aachu"}}){Text("RESTORE")}},dismissButton={TextButton(onClick={pendingRestoreJson=null;showRestoreConfirm=false;backupStatus="Restore cancel pannitten."}){Text("CANCEL")}})
             if(showBackupConfirm) androidx.compose.material3.AlertDialog(onDismissRequest={showBackupConfirm=false},title={Text("Export cloud backup?")},text={Text("A redacted backup will be requested and saved on this device. Continue only if you want this export.")},confirmButton={TextButton(onClick={showBackupConfirm=false;backupBusy=true;backupStatus="Exporting redacted cloud backup…";cloud.exportCloudBackup{ok,result->main.post{backupBusy=false;if(ok){runCatching{val dir=context.getExternalFilesDir("backups")?:File(context.filesDir,"backups");dir.mkdirs();val file=File(dir,"jarvis-cloud-backup-${System.currentTimeMillis()}.json");file.writeText(result);backupStatus="Backup saved to ${file.absolutePath}"}.onFailure{backupStatus="Backup received but local save failed: ${it.message}"}}else backupStatus="Backup failed · $result"}}}){Text("EXPORT")}},dismissButton={TextButton(onClick={showBackupConfirm=false}){Text("CANCEL")}})
             if(showCorrectionClearConfirm) androidx.compose.material3.AlertDialog(onDismissRequest={showCorrectionClearConfirm=false},title={Text("Clear saved corrections?")},text={Text("This removes the locally saved correction pairs. This cannot be undone.")},confirmButton={TextButton(onClick={showCorrectionClearConfirm=false;com.kingston.jarvis.control.TamilCorrectionMemory.clear();correctionMemoryStatus="Local correction memory cleared."}){Text("CLEAR")}},dismissButton={TextButton(onClick={showCorrectionClearConfirm=false}){Text("CANCEL")}})
             if(showCrashDeleteConfirm) androidx.compose.material3.AlertDialog(onDismissRequest={showCrashDeleteConfirm=false},title={Text("Delete crash report?")},text={Text("The pending local crash report will be permanently deleted from this device.")},confirmButton={TextButton(onClick={showCrashDeleteConfirm=false;crashReportManager.clear();pendingCrashReport=null;crashReportStatus="Pending report deleted from this device."}){Text("DELETE")}},dismissButton={TextButton(onClick={showCrashDeleteConfirm=false}){Text("CANCEL")}})
@@ -2307,8 +2340,10 @@ class MainActivity:ComponentActivity(){
                             Text("ADMIN CLOUD TOOLS",color=cyan,fontSize=14.sp)
                             Button(onClick={auditBusy=true;auditStatus="Running…";cloud.runSecurityAudit{ok,result->main.post{auditBusy=false;auditStatus=if(ok)result else "Audit failed · $result"}}},enabled=!auditBusy,modifier=Modifier.fillMaxWidth()){if(auditBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("RUN SECURITY AUDIT")}
                             Text(auditStatus,color=muted,fontSize=9.sp)
-                            Button(onClick={showBackupConfirm=true},enabled=!backupBusy,modifier=Modifier.fillMaxWidth()){if(backupBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("EXPORT CLOUD BACKUP")}
+                            Button(onClick={createLocalBackup.launch("JARVIS-backup-v1.json")},modifier=Modifier.fillMaxWidth()){Text("CREATE LOCAL BACKUP")}
+                            Button(onClick={openLocalBackup.launch(arrayOf("application/json","text/json"))},modifier=Modifier.fillMaxWidth()){Text("RESTORE LOCAL BACKUP")}
                             Text(backupStatus,color=muted,fontSize=9.sp)
+                            Button(onClick={showBackupConfirm=true},enabled=!backupBusy,modifier=Modifier.fillMaxWidth()){if(backupBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)else Text("EXPORT CLOUD BACKUP")}
                             AdminInvitePanel(cloud=cloud)
                             AdminCrashReportsPanel(cloud=cloud)
                         }
