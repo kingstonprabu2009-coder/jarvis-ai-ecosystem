@@ -1255,3 +1255,17 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - **6. Unit test sources — IMPLEMENTED-NOT-TESTED.** Added `VideoExportRuntimeTest.kt` for strong/weak quality policy, 60→30 fallback, HEVC-only devices, storage estimation, recovery-state rules, thermal/memory thresholds, rotated-output verification and cache-key identity. Existing tests were not changed or removed. No tests were run.
 - **Real-phone-only proof still required:** actual codec chosen by each OEM firmware, hardware decode/encode acceleration, real output fps and bitrate, Media3 fallback behavior, HEVC playback compatibility, actual render-time improvement, sustained thermal response, memory-pressure behavior, storage estimates and process-death recovery with real persisted URI grants. Codec range maxima are capability reports, not proof that every width/height/fps combination works. API 26–28 cannot reliably label hardware codecs through the same platform flag. Video frame retrieval delegates decoder selection to Android's platform retriever; only the local audio decoder explicitly requests a hardware codec where that flag exists.
 - Static validation only: `git diff --check` passed. No tests, builds, CI, workflow dispatch, push, phone/phone-app interaction, secrets, keystore, protected artifact `46819107203`, `notebookt`, `jarvi8c4`, voice/Kaggle files, cloud AI, or third-party AI were used or touched. `.gitignore` and pre-existing untracked CI/log/checkpoint artifacts were left unstaged and untouched.
+
+## Housekeeping sync — 7 Dec 2026
+- `3a48bb4` — Added local reference-video analysis and style-based edit planning; **IMPLEMENTED-NOT-TESTED**.
+- `e87548f` — Improved reference cut analysis, transition planning/effects and caption styling; **IMPLEMENTED-NOT-TESTED**.
+- `e759cbf` — Added adaptive export capability policy, recovery journal, safety checks and local export logs; **IMPLEMENTED-NOT-TESTED**.
+- `01a457c` — Added safe cross-app dashboard navigation and read-only visible-text snapshot reporting; **IMPLEMENTED-NOT-TESTED**.
+- `7df2dec` — Added instant voice commands, Tamil correction learning and common-reply cache; **IMPLEMENTED-NOT-TESTED**.
+- `9aa516c` — Added CapCut reference operator planning and accessibility-driven step preparation; **IMPLEMENTED-NOT-TESTED**.
+- `8f44a32` — Tightened CapCut operation claims and kept unsupported steps conservative; **IMPLEMENTED-NOT-TESTED**.
+- `b4c1d14` — Added CapCut step verification and an explicit export confirmation gate; **IMPLEMENTED-NOT-TESTED**.
+- CapCut Part 2B runner — **NOT BUILT**; no build or test evidence exists, so autonomous full-run completion is not claimed.
+- `84e3a88` — Added a scheduled daily open-data staging collector, source manifest and source documentation; **IMPLEMENTED-NOT-TESTED**.
+- `34ea28e` — Added holographic dashboard insight cards using the existing read-only dashboard snapshot path; **IMPLEMENTED-NOT-TESTED**.
+- `b61fc3f` — Added fixed-category Worker inference failure logging and phase/reason error codes for 503 responses; **IMPLEMENTED-NOT-TESTED** (local code commit only; no deploy or typecheck run in this housekeeping task).
