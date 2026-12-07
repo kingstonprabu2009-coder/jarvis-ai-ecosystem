@@ -79,6 +79,9 @@ class VideoEditor(private val context:Context){
             val width=if(project.aspectRatio=="16:9")1920 else 1080
             val height=if(project.aspectRatio=="16:9")1080 else 1920
             val sequences=mutableListOf<EditedMediaItemSequence>()
+            val transitionInputs=mutableMapOf<Int,TimelineClipPlacement>()
+            val transitionSegments=mutableMapOf<Int,VideoSegment>()
+            val compositorTracks=mutableMapOf<Int,VideoTrack>()
             videoTracks.forEachIndexed{trackIndex,track->
                 val videoItems=track.segments.mapIndexed{index,segment->
                     require(segment.startMs>=0L&&(segment.endMs==null||segment.endMs>segment.startMs)){"Invalid trim range in ${track.name} clip ${index+1}"}
@@ -100,6 +103,18 @@ class VideoEditor(private val context:Context){
                             Matrix().apply { setScale(frame.scale,frame.scale,0.5f,0.5f);postTranslate(frame.translateX,frame.translateY) }
                         }
                     }
+                    if(segment.transitionTypeIn=="WHIP"||segment.transitionTypeOut=="WHIP"){
+                        effects+=MatrixTransformation { presentationTimeUs ->
+                            val local=presentationTimeUs/1000L
+                            val duration=clipDurationMs(segment).coerceAtLeast(1L)
+                            val rotation=when{
+                                segment.transitionTypeIn=="WHIP"&&local<segment.transitionInMs->ClipTransitionPlanner.visual("WHIP",local,duration,segment.transitionInMs,0L).rotationDegrees
+                                segment.transitionTypeOut=="WHIP"&&segment.transitionOutMs>0L&&local>duration-segment.transitionOutMs->ClipTransitionPlanner.visual("WHIP",local,duration,0L,segment.transitionOutMs).rotationDegrees
+                                else->0f
+                            }
+                            Matrix().apply { postRotate(rotation,width*0.5f,height*0.5f) }
+                        }
+                    }
                     if(project.hue!=0f||project.saturation!=0f||project.lightness!=0f){
                         effects+=HslAdjustment.Builder().adjustHue(project.hue.coerceIn(-180f,180f)).adjustSaturation(project.saturation.coerceIn(-100f,100f)).adjustLightness(project.lightness.coerceIn(-100f,100f)).build()
                     }
@@ -109,18 +124,25 @@ class VideoEditor(private val context:Context){
                         if(overlayBitmap!=null){val overlay=BitmapOverlay.createStaticBitmapOverlay(overlayBitmap);overlays+=overlay to overlayBitmap;segmentOverlays+=overlay}
                     }
                     segment.timedCaptions.filter{it.text.isNotBlank()&&it.startMs>=0L&&it.endMs>it.startMs}.forEach{caption->
-                        val captionBitmap=createTimedCaptionBitmap(caption.text,width,height,caption.fontScale)
+                        val captionBitmap=createTimedCaptionBitmap(caption,width,height)
                         val captionOverlay=TimedCaptionBitmapOverlay(captionBitmap,caption)
                         overlays+=captionOverlay to captionBitmap
                         segmentOverlays+=captionOverlay
                     }
                     val clipDuration=clipDurationMs(segment)
                     if(clipDuration>0L&&(segment.transitionInMs>0L||segment.transitionOutMs>0L)){
-                        val fadeBitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
-                        Canvas(fadeBitmap).drawColor(Color.BLACK)
-                        val fadeOverlay=FadeTransitionBitmapOverlay(fadeBitmap,clipDuration,segment.transitionInMs,segment.transitionOutMs)
-                        overlays+=fadeOverlay to fadeBitmap
-                        segmentOverlays+=fadeOverlay
+                        if(segment.transitionTypeIn=="FADE_BLACK"||segment.transitionTypeOut=="FADE_BLACK"){
+                            val fadeBitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+                            Canvas(fadeBitmap).drawColor(Color.BLACK)
+                            val fadeOverlay=FadeTransitionBitmapOverlay(fadeBitmap,clipDuration,if(segment.transitionTypeIn=="FADE_BLACK")segment.transitionInMs else 0L,if(segment.transitionTypeOut=="FADE_BLACK")segment.transitionOutMs else 0L)
+                            overlays+=fadeOverlay to fadeBitmap;segmentOverlays+=fadeOverlay
+                        }
+                        if(segment.transitionTypeIn=="FLASH"||segment.transitionTypeOut=="FLASH"){
+                            val flashBitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+                            Canvas(flashBitmap).drawColor(Color.WHITE)
+                            val flashOverlay=FlashTransitionBitmapOverlay(flashBitmap,clipDuration,segment.transitionInMs,segment.transitionOutMs,segment.transitionTypeIn=="FLASH",segment.transitionTypeOut=="FLASH")
+                            overlays+=flashOverlay to flashBitmap;segmentOverlays+=flashOverlay
+                        }
                     }
                     if(segmentOverlays.isNotEmpty())effects+=OverlayEffect(segmentOverlays)
                     // Only the main video track may contribute source audio. Overlay tracks are silent;
@@ -129,6 +151,7 @@ class VideoEditor(private val context:Context){
                     val audioProcessors=mutableListOf<androidx.media3.common.audio.AudioProcessor>()
                     val baseSpeed=(segment.speed.takeIf{it!=1f}?:project.speed).coerceIn(0.5f,2f)
                     val speedProvider:SpeedRampProvider?=when{
+                        segment.speedKeyframes.isNotEmpty()->SpeedRampProvider(segment.speedKeyframes.map{it.copy(speed=(it.speed*baseSpeed).coerceIn(0.25f,4f))})
                         project.speedRamp||segment.speedRamp->SpeedRampProvider(listOf(SpeedKeyframe(0L,baseSpeed),SpeedKeyframe(1000L,(baseSpeed*1.55f).coerceAtMost(3f)),SpeedKeyframe(2200L,(baseSpeed*0.65f).coerceAtLeast(0.35f)),SpeedKeyframe(3600L,baseSpeed)))
                         baseSpeed!=1f->SpeedRampProvider(listOf(SpeedKeyframe(0L,baseSpeed)))
                         else->null
@@ -143,20 +166,37 @@ class VideoEditor(private val context:Context){
                     }
                     EditedMediaItem.Builder(media).setFrameRate(30).setRemoveAudio(removeSourceAudio).setEffects(Effects(audioProcessors,effects)).build()
                 }
-                val sequenceBuilder=EditedMediaItemSequence.Builder()
-                val trackOffsetMs=track.offsetMs.coerceIn(0L,60_000L)
-                if(trackOffsetMs>0L){
-                    // Media3 1.5.1 only supports sequence gaps for audio. A transparent image
-                    // preserves a real video input while delaying the overlay without blacking
-                    // out the main sequence.
-                    val transparentFrame=createTransparentFrameFile(width,height)
-                    temporaryFiles+=transparentFrame
-                    val blankMedia=MediaItem.Builder().setUri(Uri.fromFile(transparentFrame)).setImageDurationMs(trackOffsetMs).build()
-                    val blankItem=EditedMediaItem.Builder(blankMedia).setDurationUs(trackOffsetMs*1000L).setFrameRate(30).setRemoveAudio(true).build()
-                    sequenceBuilder.addItem(blankItem)
+                if(trackIndex==0){
+                    val durations=track.segments.mapIndexed{index,segment->clipDurationMs(segment).takeIf{it>0L}?:((segment.endMs?:0L)-segment.startMs).coerceAtLeast(1L)}
+                    val placements=ClipTransitionPlanner.timeline(durations,track.segments.map{it.transitionInMs},track.segments.map{it.transitionOutMs},track.segments.map{it.transitionTypeIn},track.segments.map{it.transitionTypeOut})
+                    videoItems.forEachIndexed{index,item->
+                        val placement=placements[index]
+                        val sequenceBuilder=EditedMediaItemSequence.Builder()
+                        if(placement.startMs>0L){
+                            val transparentFrame=createTransparentFrameFile(width,height);temporaryFiles+=transparentFrame
+                            val blankMedia=MediaItem.Builder().setUri(Uri.fromFile(transparentFrame)).setImageDurationMs(placement.startMs).build()
+                            sequenceBuilder.addItem(EditedMediaItem.Builder(blankMedia).setDurationUs(placement.startMs*1000L).setFrameRate(30).setRemoveAudio(true).build())
+                        }
+                        sequenceBuilder.addItem(item)
+                        val inputId=sequences.size
+                        sequences+=sequenceBuilder.build()
+                        transitionInputs[inputId]=placement
+                        transitionSegments[inputId]=track.segments[index]
+                    }
+                }else{
+                    val sequenceBuilder=EditedMediaItemSequence.Builder()
+                    val trackOffsetMs=track.offsetMs.coerceIn(0L,60_000L)
+                    if(trackOffsetMs>0L){
+                        val transparentFrame=createTransparentFrameFile(width,height);temporaryFiles+=transparentFrame
+                        val blankMedia=MediaItem.Builder().setUri(Uri.fromFile(transparentFrame)).setImageDurationMs(trackOffsetMs).build()
+                        val blankItem=EditedMediaItem.Builder(blankMedia).setDurationUs(trackOffsetMs*1000L).setFrameRate(30).setRemoveAudio(true).build()
+                        sequenceBuilder.addItem(blankItem)
+                    }
+                    sequenceBuilder.addItems(videoItems)
+                    val inputId=sequences.size
+                    sequences+=sequenceBuilder.build()
+                    compositorTracks[inputId]=track
                 }
-                sequenceBuilder.addItems(videoItems)
-                sequences+=sequenceBuilder.build()
             }
             audioTracks.forEach{track->
                 val sfxItems=track.clips.map{uri->EditedMediaItem.Builder(MediaItem.fromUri(uri)).setRemoveVideo(true).build()}
@@ -165,7 +205,15 @@ class VideoEditor(private val context:Context){
             val compositorSettings=object:VideoCompositorSettings{
                 override fun getOutputSize(inputSizes:List<Size>)=Size(width,height)
                 override fun getOverlaySettings(inputId:Int,presentationTimeUs:Long):OverlaySettings{
-                    val track=videoTracks.getOrNull(inputId)?:return OverlaySettings.Builder().build()
+                    val segment=transitionSegments[inputId]
+                    val placement=transitionInputs[inputId]
+                    if(segment!=null&&placement!=null){
+                        val local=(presentationTimeUs/1000L-placement.startMs).coerceAtLeast(0L)
+                        val type=if(local<segment.transitionInMs)segment.transitionTypeIn else segment.transitionTypeOut
+                        val state=ClipTransitionPlanner.visual(type,local,placement.durationMs,segment.transitionInMs,segment.transitionOutMs)
+                        return OverlaySettings.Builder().setAlphaScale(state.alpha).setScale(state.scale,state.scale).setBackgroundFrameAnchor(0f,0f).setOverlayFrameAnchor(state.anchorX,state.anchorY).build()
+                    }
+                    val track=compositorTracks[inputId]?:return OverlaySettings.Builder().build()
                     val scale=track.scale.coerceIn(0.15f,1f)
                     return OverlaySettings.Builder().setAlphaScale(track.opacity.coerceIn(0f,1f)).setScale(scale,scale).setBackgroundFrameAnchor(0f,0f).setOverlayFrameAnchor(0f,0f).build()
                 }
@@ -206,24 +254,53 @@ class VideoEditor(private val context:Context){
         }catch(_:Exception){0L}finally{runCatching{retriever.release()}}
     }
 
-    private fun createTimedCaptionBitmap(text:String,width:Int,height:Int,fontScale:Float=1f):Bitmap{
-        val bitmapWidth=(width*0.88f).toInt().coerceAtLeast(320)
-        val bitmapHeight=(height*0.13f).toInt().coerceAtLeast(120)
+    private fun createTimedCaptionBitmap(caption:TimedCaption,width:Int,height:Int):Bitmap{
+        val bitmapWidth=(width*0.92f).toInt().coerceAtLeast(320)
+        val bitmapHeight=(height*0.18f).toInt().coerceAtLeast(150)
         val bitmap=Bitmap.createBitmap(bitmapWidth,bitmapHeight,Bitmap.Config.ARGB_8888)
-        val canvas=Canvas(bitmap)
-        val background=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=0xD807182A.toInt()}
-        canvas.drawRoundRect(RectF(0f,0f,bitmapWidth.toFloat(),bitmapHeight.toFloat()),bitmapHeight*0.22f,bitmapHeight*0.22f,background)
-        val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.WHITE;typeface=Typeface.create(Typeface.DEFAULT,Typeface.BOLD);textAlign=Paint.Align.CENTER}
-        val safeText=text.replace('\n',' ').take(54)
-        var textSize=height*0.035f*fontScale.coerceIn(0.4f,2.5f)
-        paint.textSize=textSize
-        while(paint.measureText(safeText)>bitmapWidth*0.86f&&textSize>height*0.018f){textSize*=0.92f;paint.textSize=textSize}
-        canvas.drawText(safeText,bitmapWidth/2f,bitmapHeight/2f-(paint.ascent()+paint.descent())/2f,paint)
+        renderTimedCaptionBitmap(bitmap,caption,caption.startMs)
         return bitmap
     }
 
-    private class TimedCaptionBitmapOverlay(private val bitmap:Bitmap,private val caption:TimedCaption):BitmapOverlay(){
-        override fun getBitmap(presentationTimeUs:Long)=bitmap
+    private fun renderTimedCaptionBitmap(bitmap:Bitmap,caption:TimedCaption,timeMs:Long){
+        val canvas=Canvas(bitmap)
+        canvas.drawColor(Color.TRANSPARENT,android.graphics.PorterDuff.Mode.CLEAR)
+        val width=bitmap.width.toFloat();val height=bitmap.height.toFloat()
+        val background=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=caption.backgroundColorArgb}
+        if(caption.backgroundColorArgb!=Color.TRANSPARENT)canvas.drawRoundRect(RectF(0f,0f,width,height),height*0.22f,height*0.22f,background)
+        val safeText=caption.text.replace('\n',' ').take(100)
+        val words=safeText.split(Regex("\\s+")).filter{it.isNotBlank()}
+        val base=Paint(Paint.ANTI_ALIAS_FLAG).apply{typeface=Typeface.create(Typeface.DEFAULT,Typeface.BOLD);textAlign=Paint.Align.CENTER}
+        var textSize=height*0.43f*caption.fontScale.coerceIn(0.55f,2.2f)
+        base.textSize=textSize
+        while(base.measureText(safeText)>width*0.90f&&textSize>height*0.18f){textSize*=0.92f;base.textSize=textSize}
+        val centerY=height/2f-(base.ascent()+base.descent())/2f
+        if(caption.shadowEnabled)base.setShadowLayer(height*0.055f,0f,height*0.025f,0xCC000000.toInt())
+        val activeWord=if(caption.wordByWord&&words.isNotEmpty())(((timeMs-caption.startMs).coerceAtLeast(0L).toFloat()/caption.endMs.minus(caption.startMs).coerceAtLeast(1L))*words.size).toInt().coerceIn(0,words.lastIndex) else -1
+        if(caption.wordByWord&&words.size>1){
+            val gap=textSize*0.28f
+            val widths=words.map{base.measureText(it)}
+            val total=widths.sum()+gap*(words.size-1)
+            var x=(width-total)/2f
+            words.forEachIndexed{index,word->
+                val w=widths[index]
+                val color=if(index==activeWord)0xFFFFD54F.toInt() else caption.textColorArgb
+                val outline=Paint(base).apply{style=Paint.Style.STROKE;strokeWidth=caption.outlineWidth.coerceIn(0f,12f);color=caption.outlineColorArgb;clearShadowLayer()}
+                if(caption.outlineWidth>0f)canvas.drawText(word,x+w/2f,centerY,outline)
+                base.color=color;canvas.drawText(word,x+w/2f,centerY,base);x+=w+gap
+            }
+        }else{
+            base.color=caption.textColorArgb
+            if(caption.outlineWidth>0f){val outline=Paint(base).apply{style=Paint.Style.STROKE;strokeWidth=caption.outlineWidth.coerceIn(0f,12f);color=caption.outlineColorArgb;clearShadowLayer()};canvas.drawText(safeText,width/2f,centerY,outline)}
+            canvas.drawText(safeText,width/2f,centerY,base)
+        }
+    }
+
+    private inner class TimedCaptionBitmapOverlay(private val bitmap:Bitmap,private val caption:TimedCaption):BitmapOverlay(){
+        override fun getBitmap(presentationTimeUs:Long):Bitmap {
+            if(caption.wordByWord)renderTimedCaptionBitmap(bitmap,caption,presentationTimeUs/1000L)
+            return bitmap
+        }
         override fun getOverlaySettings(presentationTimeUs:Long):OverlaySettings{
             val state=TimedCaptionPlanner.state(caption,presentationTimeUs/1000L)
             return OverlaySettings.Builder().setAlphaScale(state.alpha).setScale(state.scale,state.scale).setBackgroundFrameAnchor(state.anchorX,state.anchorY).setOverlayFrameAnchor(0f,0f).build()
@@ -235,6 +312,16 @@ class VideoEditor(private val context:Context){
         override fun getOverlaySettings(presentationTimeUs:Long):OverlaySettings{
             val alpha=TransitionPlanner.blackAlpha(presentationTimeUs/1000L,durationMs,fadeInMs,fadeOutMs)
             return OverlaySettings.Builder().setAlphaScale(alpha).build()
+        }
+    }
+
+    private class FlashTransitionBitmapOverlay(private val bitmap:Bitmap,private val durationMs:Long,private val fadeInMs:Long,private val fadeOutMs:Long,private val flashIn:Boolean,private val flashOut:Boolean):BitmapOverlay(){
+        override fun getBitmap(presentationTimeUs:Long)=bitmap
+        override fun getOverlaySettings(presentationTimeUs:Long):OverlaySettings{
+            val time=presentationTimeUs/1000L
+            val inAlpha=if(flashIn&&fadeInMs>0L&&time<fadeInMs)0.9f*(1f-time.toFloat()/fadeInMs) else 0f
+            val outAlpha=if(flashOut&&fadeOutMs>0L&&time>durationMs-fadeOutMs)0.9f*(time-(durationMs-fadeOutMs)).toFloat()/fadeOutMs else 0f
+            return OverlaySettings.Builder().setAlphaScale(maxOf(inAlpha,outAlpha).coerceIn(0f,0.9f)).build()
         }
     }
 

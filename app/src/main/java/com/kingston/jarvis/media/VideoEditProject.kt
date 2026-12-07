@@ -15,7 +15,10 @@ data class VideoSegment(
     val motionKeyframes:List<MotionKeyframe> = emptyList(),
     val timedCaptions:List<TimedCaption> = emptyList(),
     val transitionInMs:Long=0L,
-    val transitionOutMs:Long=0L
+    val transitionOutMs:Long=0L,
+    val transitionTypeIn:String="FADE_BLACK",
+    val transitionTypeOut:String="FADE_BLACK",
+    val speedKeyframes:List<SpeedKeyframe> = emptyList()
 )
 
 data class VideoEditProject(
@@ -38,7 +41,11 @@ data class VideoEditProject(
 
 data class AudioTrack(val name:String,val clips:List<Uri>)
 data class VideoTrack(val name:String,val segments:List<VideoSegment>,val offsetMs:Long=0L,val opacity:Float=0.85f,val scale:Float=0.38f)
-data class TimedCaption(val text:String,val startMs:Long,val endMs:Long,val animation:String="FADE",val positionX:Float=0f,val positionY:Float=-0.76f,val fontScale:Float=1f)
+data class TimedCaption(
+    val text:String,val startMs:Long,val endMs:Long,val animation:String="FADE",val positionX:Float=0f,val positionY:Float=-0.76f,val fontScale:Float=1f,
+    val stylePreset:String="POP_BOUNCE_OUTLINE_SHADOW",val textColorArgb:Int=0xFFFFFFFF.toInt(),val outlineColorArgb:Int=0xFF07182A.toInt(),
+    val backgroundColorArgb:Int=0xD807182A.toInt(),val outlineWidth:Float=3f,val shadowEnabled:Boolean=true,val wordByWord:Boolean=false
+)
 data class TimedCaptionVisualState(val alpha:Float,val scale:Float,val anchorY:Float,val anchorX:Float=0f)
 
 object VideoTrackPlanner {
@@ -50,7 +57,7 @@ object VideoTrackPlanner {
 }
 
 object TimedCaptionPlanner {
-    val animations=listOf("FADE","POP","SLIDE")
+    val animations=listOf("FADE","POP","SLIDE","POP_BOUNCE","SLIDE_UP","WORD_HIGHLIGHT")
     fun state(caption:TimedCaption,timeMs:Long,fadeMs:Long=220L):TimedCaptionVisualState {
         if(caption.endMs<=caption.startMs||timeMs<caption.startMs||timeMs>caption.endMs)return TimedCaptionVisualState(0f,1f,caption.positionY,caption.positionX)
         val fade=fadeMs.coerceAtLeast(1L)
@@ -58,9 +65,53 @@ object TimedCaptionPlanner {
         val fadeOut=((caption.endMs-timeMs).toFloat()/fade).coerceIn(0f,1f)
         val alpha=minOf(fadeIn,fadeOut)
         val animation=caption.animation.uppercase()
-        val scale=if(animation=="POP")0.82f+0.18f*alpha else 1f
-        val anchorY=if(animation=="SLIDE")caption.positionY-0.12f*(1f-alpha) else caption.positionY
+        val progress=((timeMs-caption.startMs).toFloat()/fade).coerceIn(0f,1f)
+        val bounce=if(animation=="POP_BOUNCE") (1f+0.22f*kotlin.math.sin(progress*kotlin.math.PI.toFloat()).toFloat()*(1f-progress)) else 0f
+        val scale=when(animation){"POP","POP_BOUNCE"->0.72f+0.28f*alpha+bounce;else->1f}
+        val anchorY=if(animation=="SLIDE"||animation=="SLIDE_UP")caption.positionY-0.18f*(1f-alpha) else caption.positionY
         return TimedCaptionVisualState(alpha,scale,anchorY,caption.positionX)
+    }
+}
+
+data class TransitionVisualState(val alpha:Float=1f,val scale:Float=1f,val anchorX:Float=0f,val anchorY:Float=0f,val rotationDegrees:Float=0f,val flashAlpha:Float=0f)
+
+data class TimelineClipPlacement(val index:Int,val startMs:Long,val durationMs:Long,val overlapBeforeMs:Long)
+
+object ClipTransitionPlanner {
+    val supportedTypes=listOf("NONE","CROSSFADE","ZOOM_IN","ZOOM_OUT","SWIPE_LEFT","SLIDE_UP","WHIP","FLASH","GLITCH")
+
+    fun timeline(durationsMs:List<Long>,transitionInMs:List<Long>,transitionOutMs:List<Long>,transitionInTypes:List<String> = emptyList(),transitionOutTypes:List<String> = emptyList()):List<TimelineClipPlacement>{
+        var cursor=0L
+        return durationsMs.mapIndexed { index,duration ->
+            val incomingType=transitionInTypes.getOrElse(index){"CROSSFADE"}
+            val outgoingType=transitionOutTypes.getOrElse(index-1){"CROSSFADE"}
+            val compatible=index>0&&incomingType==outgoingType&&incomingType in supportedTypes&&incomingType!="NONE"
+            val overlap=if(!compatible)0L else minOf(transitionInMs.getOrElse(index){0L},transitionOutMs.getOrElse(index-1){0L},duration/2L,durationsMs[index-1]/2L).coerceAtLeast(0L)
+            val start=(cursor-overlap).coerceAtLeast(0L)
+            cursor=start+duration.coerceAtLeast(0L)
+            TimelineClipPlacement(index,start,duration.coerceAtLeast(0L),overlap)
+        }
+    }
+
+    fun visual(type:String,timeMs:Long,durationMs:Long,transitionInMs:Long,transitionOutMs:Long):TransitionVisualState{
+        val duration=durationMs.coerceAtLeast(1L)
+        val incoming=if(transitionInMs>0L&&timeMs<transitionInMs) (timeMs.toFloat()/transitionInMs).coerceIn(0f,1f) else 1f
+        val outgoing=if(transitionOutMs>0L&&timeMs>duration-transitionOutMs) ((duration-timeMs).toFloat()/transitionOutMs).coerceIn(0f,1f) else 1f
+        val progress=minOf(incoming,outgoing)
+        val entering=timeMs<transitionInMs
+        val leaving=transitionOutMs>0L&&timeMs>duration-transitionOutMs
+        val p=if(leaving)outgoing else incoming
+        return when(type.uppercase()){
+            "CROSSFADE"->TransitionVisualState(alpha=progress)
+            "ZOOM_IN"->TransitionVisualState(alpha=progress,scale=if(entering)1.28f-0.28f*p else 1f+0.18f*(1f-p))
+            "ZOOM_OUT"->TransitionVisualState(alpha=progress,scale=if(entering)0.72f+0.28f*p else 1f+0.25f*(1f-p))
+            "SWIPE_LEFT"->TransitionVisualState(alpha=progress,anchorX=if(entering)1f-p else -(1f-p))
+            "SLIDE_UP"->TransitionVisualState(alpha=progress,anchorY=if(entering)1f-p else -(1f-p))
+            "WHIP"->TransitionVisualState(alpha=progress,scale=1.08f,anchorX=if(entering)0.35f*(1f-p) else -0.35f*(1f-p),rotationDegrees=if(entering)-9f*(1f-p) else 9f*(1f-p))
+            "FLASH"->TransitionVisualState(alpha=progress,flashAlpha=if(entering)0.9f*(1f-p) else 0.9f*(1f-p))
+            "GLITCH"->{val jitter=if(progress<1f) (((timeMs/35L)%2L)*2L-1L).toFloat()*0.018f else 0f;TransitionVisualState(alpha=progress,anchorX=jitter,scale=1.01f)}
+            else->TransitionVisualState()
+        }
     }
 }
 

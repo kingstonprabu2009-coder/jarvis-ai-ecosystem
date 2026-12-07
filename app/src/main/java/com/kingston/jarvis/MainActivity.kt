@@ -39,8 +39,12 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1801,8 +1805,8 @@ private fun VideoEditorScreen(
         }
         Text("${editProject.segments.size} main clip(s) · ${editProject.videoTracks.size} parallel overlay video track(s) · ${AudioTrackPlanner.effectiveTracks(editProject).size} SFX audio track(s) · source audio ${if(editProject.muteSourceAudio||editProject.meeshoMode)"muted" else "kept"}",color=Color.White,fontSize=11.sp)
         editProject.segments.firstOrNull()?.let{segment->
-            Text("GPU-DECODE PREVIEW · first selected clip",color=cyan,fontSize=9.sp)
-            HardwareVideoPreview(segment.uri,editProject.meeshoMode||editProject.muteSourceAudio,onPositionChanged={previewPlayheadMs=it})
+            Text("FULL TIMELINE PREVIEW · ${editProject.segments.size} clips · cuts / captions / transition motion",color=cyan,fontSize=9.sp)
+            HardwareVideoTimelinePreview(editProject.segments,editProject.meeshoMode||editProject.muteSourceAudio,onPositionChanged={index,position->if(index==0)previewPlayheadMs=segment.startMs+position})
         }
         AudioTrackPlanner.effectiveTracks(editProject).forEachIndexed{trackIndex,track->
             Row(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -1841,7 +1845,7 @@ private fun VideoEditorScreen(
         },modifier=Modifier.fillMaxWidth()){Text("SHARE EXPORTED VIDEO · MANUAL TAP")}
         if(editorMessage.isNotBlank())Text(editorMessage,color=green,fontSize=10.sp)
         Text("Render: $renderStatus",color=Color.White,fontSize=10.sp)
-        Text("Implemented: composited multi-video tracks with offset, opacity and picture-in-picture scale; parallel SFX tracks; timed captions with fade/pop/slide motion; per-clip fade transitions; trim, manual BPM-grid snapping, speed and transform keyframes, HSL grade, product/price overlays, autosave, undo and measured 1080p export. Share opens only when you tap it.",color=muted,fontSize=10.sp)
+        Text("Implemented: full multi-clip preview; overlapping Media3 clip transitions (crossfade, zoom, swipe/slide, whip, flash and approximate glitch); animated Tamil/English caption presets with word highlight, outline, shadow and box; trim, speed/transform keyframes, HSL grade, overlays, autosave and undo. Export uses the same timeline.",color=muted,fontSize=10.sp)
         Text("Still unfinished: automatic beat detection, masks/chroma key, background removal, object tracking, stabilization, advanced noise cleanup, voice corrections, advanced templates and external editor control. Screen recording is not included in the FPS sample recorder.",color=muted,fontSize=10.sp)
         Text("POCO M3: 1080p output and a 30fps maximum are configured; Android selects an available encoder. Multi-effect rendering and 4K source files may be slow or memory-limited. Real-device export speed, heat and quality are NEEDS-USER-TEST.",color=cyan,fontSize=10.sp)
     }
@@ -1911,10 +1915,23 @@ private fun VideoClipEditorCard(
                 OutlinedTextField(value="%.2f".format(keyframe.translateY),onValueChange={v->v.toFloatOrNull()?.let{y->val frames=segment.motionKeyframes.toMutableList();frames[keyIndex]=keyframe.copy(translateY=y.coerceIn(-0.5f,0.5f));val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionKeyframes=frames);onUpdateProject(editProject.copy(segments=updated))}},modifier=Modifier.weight(1f),label={Text("Y offset")},singleLine=true)
             }
         }
-        SettingToggle("Fade transition in / out","Fade from black at clip start and to black at clip end.",segment.transitionInMs>0L||segment.transitionOutMs>0L){enabled->
-            val updated=editProject.segments.toMutableList();updated[index]=segment.copy(transitionInMs=if(enabled)500L else 0L,transitionOutMs=if(enabled)500L else 0L);onUpdateProject(editProject.copy(segments=updated))
+        SettingToggle("Fade transition in / out","Fade from black at clip start and to black at clip end.",segment.transitionTypeIn=="FADE_BLACK"&&segment.transitionInMs>0L||segment.transitionTypeOut=="FADE_BLACK"&&segment.transitionOutMs>0L){enabled->
+            val updated=editProject.segments.toMutableList();updated[index]=segment.copy(transitionInMs=if(enabled)500L else 0L,transitionOutMs=if(enabled)500L else 0L,transitionTypeIn="FADE_BLACK",transitionTypeOut="FADE_BLACK");onUpdateProject(editProject.copy(segments=updated))
         }
-        TextButton(onClick={val updated=editProject.segments.toMutableList();updated[index]=segment.copy(timedCaptions=segment.timedCaptions+TimedCaption("Caption text",0L,2500L,"FADE"));onUpdateProject(editProject.copy(segments=updated))}){Text("ADD TIMED CAPTION · ${segment.timedCaptions.size}",color=cyan,fontSize=10.sp)}
+        if(index<editProject.segments.lastIndex){
+            val types=listOf("CROSSFADE","ZOOM_IN","ZOOM_OUT","SWIPE_LEFT","SLIDE_UP","WHIP","FLASH","GLITCH","NONE")
+            val current=segment.transitionTypeOut.takeIf{it in types}?:"NONE"
+            TextButton(onClick={
+                val next=types[(types.indexOf(current)+1)%types.size]
+                val duration=if(next=="NONE")0L else 360L
+                val updated=editProject.segments.toMutableList()
+                updated[index]=segment.copy(transitionOutMs=duration,transitionTypeOut=next)
+                updated[index+1]=updated[index+1].copy(transitionInMs=duration,transitionTypeIn=next)
+                onUpdateProject(editProject.copy(segments=updated))
+            }){Text("TRANSITION TO NEXT · ${segment.transitionTypeOut} · ${segment.transitionOutMs} ms ↻",color=cyan,fontSize=9.sp)}
+            if(segment.transitionOutMs>0L)Slider(value=segment.transitionOutMs.toFloat().coerceIn(120f,1000f),onValueChange={duration->val updated=editProject.segments.toMutableList();updated[index]=segment.copy(transitionOutMs=duration.toLong());updated[index+1]=updated[index+1].copy(transitionInMs=duration.toLong());onUpdateProject(editProject.copy(segments=updated))},valueRange=120f..1000f)
+        }
+        TextButton(onClick={val updated=editProject.segments.toMutableList();updated[index]=segment.copy(timedCaptions=segment.timedCaptions+TimedCaption("Caption text",0L,2500L,"POP_BOUNCE"));onUpdateProject(editProject.copy(segments=updated))}){Text("ADD TIMED CAPTION · ${segment.timedCaptions.size}",color=cyan,fontSize=10.sp)}
         segment.timedCaptions.forEachIndexed{captionIndex,caption->
             TimedCaptionEditorCard(caption=caption,onUpdate={changed->val captions=segment.timedCaptions.toMutableList();captions[captionIndex]=changed;val updated=editProject.segments.toMutableList();updated[index]=segment.copy(timedCaptions=captions);onUpdateProject(editProject.copy(segments=updated))},onRemove={val captions=segment.timedCaptions.toMutableList().apply{removeAt(captionIndex)};val updated=editProject.segments.toMutableList();updated[index]=segment.copy(timedCaptions=captions);onUpdateProject(editProject.copy(segments=updated))})
         }
@@ -1930,9 +1947,16 @@ private fun TimedCaptionEditorCard(caption:TimedCaption,onUpdate:(TimedCaption)-
             OutlinedTextField(value=caption.endMs.toString(),onValueChange={value->value.toLongOrNull()?.takeIf{it>caption.startMs}?.let{onUpdate(caption.copy(endMs=it))}},modifier=Modifier.weight(1f),label={Text("End ms")},singleLine=true)
         }
         Row(verticalAlignment=Alignment.CenterVertically){
-            TextButton(onClick={val current=TimedCaptionPlanner.animations.indexOf(caption.animation).coerceAtLeast(0);onUpdate(caption.copy(animation=TimedCaptionPlanner.animations[(current+1)%TimedCaptionPlanner.animations.size]))}){Text("TEXT ANIMATION · ${caption.animation} ↻",color=cyan,fontSize=9.sp)}
+            TextButton(onClick={
+                val presets=listOf("POP_BOUNCE_OUTLINE_SHADOW","SLIDE_UP_BOX","WORD_HIGHLIGHT","BIG_TAMIL_ENGLISH")
+                val next=presets[(presets.indexOf(caption.stylePreset).coerceAtLeast(0)+1)%presets.size]
+                onUpdate(caption.copy(stylePreset=next,animation=when(next){"SLIDE_UP_BOX"->"SLIDE_UP";"WORD_HIGHLIGHT"->"WORD_HIGHLIGHT";else->"POP_BOUNCE"},wordByWord=next=="WORD_HIGHLIGHT",fontScale=if(next=="BIG_TAMIL_ENGLISH")1.8f else caption.fontScale,outlineWidth=if(next=="BIG_TAMIL_ENGLISH")4f else caption.outlineWidth))
+            }){Text("CAPTION PRESET · ${caption.stylePreset} ↻",color=cyan,fontSize=9.sp)}
+            TextButton(onClick={onUpdate(caption.copy(wordByWord=!caption.wordByWord))}){Text(if(caption.wordByWord)"WORD HIGHLIGHT ON" else "WORD HIGHLIGHT OFF",color=cyan,fontSize=8.sp)}
             TextButton(onClick=onRemove){Text("REMOVE",color=cyan,fontSize=9.sp)}
         }
+        Text("SIZE · ${"%.1f".format(caption.fontScale)}×",color=muted,fontSize=9.sp)
+        Slider(value=caption.fontScale.coerceIn(0.7f,2.2f),onValueChange={onUpdate(caption.copy(fontScale=it))},valueRange=0.7f..2.2f)
     }
 }
 
@@ -1965,11 +1989,51 @@ private fun VideoEditorGlobalSettings(project:VideoEditProject,onUpdateProject:(
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun HardwareVideoPreview(uri:Uri,muted:Boolean,onPositionChanged:(Long)->Unit){
+private fun HardwareVideoTimelinePreview(segments:List<VideoSegment>,muted:Boolean,onPositionChanged:(Int,Long)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
-    val player=remember(uri){ExoPlayer.Builder(context).build().apply{setMediaItem(androidx.media3.common.MediaItem.fromUri(uri));playWhenReady=false;prepare()}}
+    val timelineKey=segments.map{listOf(it.uri.toString(),it.startMs.toString(),it.endMs?.toString().orEmpty())}.flatten().joinToString("|")
+    val player=remember(timelineKey){ExoPlayer.Builder(context).build().apply{
+        val items=segments.map{segment->androidx.media3.common.MediaItem.Builder().setUri(segment.uri).apply{
+            if(segment.endMs!=null)setClippingConfiguration(androidx.media3.common.MediaItem.ClippingConfiguration.Builder().setStartPositionMs(segment.startMs).setEndPositionMs(segment.endMs).build())
+            else if(segment.startMs>0L)setClippingConfiguration(androidx.media3.common.MediaItem.ClippingConfiguration.Builder().setStartPositionMs(segment.startMs).build())
+        }.build()}
+        setMediaItems(items);playWhenReady=false;prepare()
+    }}
+    var currentIndex by remember(player){mutableIntStateOf(0)}
+    var currentPosition by remember(player){mutableLongStateOf(0L)}
     SideEffect{player.volume=if(muted)0f else 1f}
-    LaunchedEffect(player){while(true){onPositionChanged(player.currentPosition.coerceAtLeast(0L));delay(100L)}}
+    LaunchedEffect(player){while(true){currentIndex=player.currentMediaItemIndex.coerceIn(0,(segments.size-1).coerceAtLeast(0));currentPosition=player.currentPosition.coerceAtLeast(0L);onPositionChanged(currentIndex,currentPosition);delay(50L)}}
     DisposableEffect(player){onDispose{player.release()}}
-    AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true}},update={it.player=player},modifier=Modifier.fillMaxWidth().height(190.dp))
+    val segment=segments.getOrNull(currentIndex)
+    val duration=segment?.let{(it.endMs?.minus(it.startMs)?:30_000L).coerceAtLeast(1L)}?:1L
+    val transitionType=segment?.let{if(currentPosition<it.transitionInMs)it.transitionTypeIn else it.transitionTypeOut}?:"NONE"
+    val transition=segment?.let{com.kingston.jarvis.media.ClipTransitionPlanner.visual(transitionType,currentPosition,duration,it.transitionInMs,it.transitionOutMs)}
+    val caption=segment?.timedCaptions?.firstOrNull{currentPosition>=it.startMs&&currentPosition<=it.endMs}
+    BoxWithConstraints(Modifier.fillMaxWidth().height(210.dp).background(Color.Black,RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center){
+        AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true}},update={it.player=player},modifier=Modifier.fillMaxSize().graphicsLayer{
+            alpha=transition?.alpha?:1f;scaleX=transition?.scale?:1f;scaleY=transition?.scale?:1f
+            translationX=(transition?.anchorX?:0f)*size.width*0.5f;translationY=(transition?.anchorY?:0f)*size.height*0.5f
+            rotationZ=transition?.rotationDegrees?:0f
+        })
+        if((transition?.flashAlpha?:0f)>0f)Box(Modifier.fillMaxSize().background(Color.White.copy(alpha=transition?.flashAlpha?:0f)))
+        if(caption!=null){
+            val visual=TimedCaptionPlanner.state(caption,currentPosition)
+            val previewCaption=remember(caption,currentPosition){
+                buildAnnotatedString{
+                    val words=caption.text.split(Regex("\\s+")).filter{it.isNotBlank()}
+                    val active=if(caption.wordByWord&&words.isNotEmpty())(((currentPosition-caption.startMs).coerceAtLeast(0L).toFloat()/caption.endMs.minus(caption.startMs).coerceAtLeast(1L))*words.size).toInt().coerceIn(0,words.lastIndex) else -1
+                    words.forEachIndexed{wordIndex,word->
+                        withStyle(SpanStyle(color=if(wordIndex==active)Color(0xFFFFD54F) else Color(caption.textColorArgb))){append(word)}
+                        if(wordIndex<words.lastIndex)append(" ")
+                    }
+                }
+            }
+            Text(previewCaption,fontSize=(18f*caption.fontScale).coerceIn(12f,38f).sp,
+                style=TextStyle(shadow=androidx.compose.ui.graphics.Shadow(Color.Black,androidx.compose.ui.geometry.Offset(2f,2f),4f)),
+                modifier=Modifier.offset(x=maxWidth*(caption.positionX/2f),y=maxHeight*(caption.positionY/2f))
+                    .graphicsLayer{alpha=visual.alpha;scaleX=visual.scale;scaleY=visual.scale}
+                    .background(Color(caption.backgroundColorArgb),RoundedCornerShape(8.dp)).padding(horizontal=10.dp,vertical=6.dp))
+        }
+        Text("CLIP ${currentIndex+1}/${segments.size} · ${currentPosition} ms",color=Color.White,fontSize=9.sp,modifier=Modifier.align(Alignment.BottomStart).background(Color.Black.copy(alpha=0.65f)).padding(5.dp))
+    }
 }
