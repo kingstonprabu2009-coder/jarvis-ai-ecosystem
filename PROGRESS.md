@@ -1330,3 +1330,8 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - Comments analysis: **PARKED / NOT IMPLEMENTED**. Existing snapshot does not safely separate comment text from author identity, so no comment corpus is retained or analyzed.
 - Worker provider-error 503 logging: **IMPLEMENTED-NOT-TESTED**, local commit `b61fc3f`; not deployed. Deployment remains pending final CI validation and explicit approval.
 - `dd96e48` — Synced the implementation/status ledger for the requested JARVIS commits and explicitly recorded CapCut Part 2B, screen-off refresh, comments-analysis and Worker deployment limits; **IMPLEMENTED-NOT-TESTED**.
+
+## Phase 2A — Daily Voice Commands (2026-12-07)
+- Added `DailyVoiceCommand` intent model and multilingual phrase parser as a first-stage command classification layer; emits confirmation-required call/message intents and never performs UI taps.
+- Full Android action execution, persistence, private-mode integration, undo/activity-log wiring, Live Search dispatch, and voice/TTS confirmation integration remain incomplete and are not claimed as implemented.
+- No tests/build/CI/push/device UI/cloud operations performed for this phase.
