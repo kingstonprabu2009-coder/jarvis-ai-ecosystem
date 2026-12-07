@@ -32,7 +32,7 @@ object DailyVoiceCommandParser {
             .replace("jarvis nillu", "stop all")
             .replace("ஜார்விஸ் நில்லு", "stop all")
             .replace("நிறுத்து", "stop all")
-        if (s in setOf("stop all", "stop", "cancel everything", "ellathayum nillu")) return DailyVoiceCommand.Stop
+        if (s in setOf("stop all", "stop", "cancel everything", "ellathayum nillu", "jarvis nillu", "ஜார்விஸ் நில்லு", "நில்லு")) return DailyVoiceCommand.Stop
         if (s in setOf("undo", "idhu vendaam", "வேண்டாம்", "திரும்ப பண்ணு")) return DailyVoiceCommand.Undo
         if (s in setOf("thirumba sollu", "repeat that", "say that again", "மீண்டும் சொல்லு", "திரும்ப சொல்லு")) return DailyVoiceCommand.RepeatLast
         if (s.contains("innaiku enna pannina") || s.contains("what did you do today") || s.contains("இன்னைக்கு என்ன பண்ணின")) return DailyVoiceCommand.ActivitySummary
@@ -58,6 +58,10 @@ object DailyVoiceCommandParser {
         Regex("^(?:remember|note|idha ninaivu vachuko|இத நினைவு வச்சுக்கோ)\\s+(.+)$").matchEntire(raw, RegexOption.IGNORE_CASE)?.let {
             return DailyVoiceCommand.Remember(it.groupValues[1].trim())
         }
+        Regex("^(?:call\\s+(.+)|(.+?)(?:-ku| ku|க்கு)\\s+(?:call|கால்)\\s*(?:pannu|பண்ணு)?)$", RegexOption.IGNORE_CASE).matchEntire(raw)?.let {
+            val target = (it.groupValues[1].ifBlank { it.groupValues[2] }).trim()
+            if (target.isNotBlank()) return DailyVoiceCommand.ConfirmCall(target)
+        }
         Regex("^(?:call|[a-z ]+ku call pannu|[அ-ஹா-ூெ-ௌ்]+க்கு கால் பண்ணு)\\s*(.*)$", RegexOption.IGNORE_CASE).matchEntire(raw)?.let {
             val target = it.groupValues[1].trim().ifEmpty { it.value.removeSuffix(" call pannu").removePrefix("call ").trim() }
             if (target.isNotBlank()) return DailyVoiceCommand.ConfirmCall(target)
@@ -65,8 +69,10 @@ object DailyVoiceCommandParser {
         if (s.startsWith("whatsapp ") || s.startsWith("message ") || s.startsWith("whatsapp-la ")) {
             val body = raw.substringAfter(' ').trim()
             val split = body.split(Regex("\\s+(?:nu|to)\\s+"), limit = 2)
-            if (split.size == 2 && split[0].isNotBlank() && split[1].isNotBlank())
-                return DailyVoiceCommand.ConfirmMessage(split[0].trim(), split[1].trim())
+            if (split.size == 2 && split[0].isNotBlank() && split[1].isNotBlank()) return DailyVoiceCommand.ConfirmMessage(split[0].trim(), split[1].trim())
+        }
+        Regex("^(.+?)(?:-ku| ku|க்கு)\\s+(?:whatsapp|message)\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(raw)?.let {
+            return DailyVoiceCommand.ConfirmMessage(it.groupValues[1].trim(), it.groupValues[2].trim())
         }
         val media = when {
             s in setOf("next song", "adutha paattu", "அடுத்த பாட்டு") -> DailyVoiceCommand.Media.Operation.NEXT

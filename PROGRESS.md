@@ -1342,3 +1342,12 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - Private Mode skips notes and activity logging. Activity records contain action labels only; no message body, OTP, password, or contact number is recorded.
 - Explicitly incomplete: call/message contact resolution and confirmation, natural-language reminder scheduling, Live Search quick-answer dispatch, repeat mode, flashlight/DND direct toggle, brightness adjustment/undo, and full cancellation of all Android intents. These paths do not claim success or perform the sensitive action.
 - No tests/build/CI/push/phone UI/cloud/Worker/D1/secrets operations performed.
+
+
+## Phase 2A-4 — Contacts, reminder and cancellation final round (2026-12-07)
+- Added READ_CONTACTS manifest declaration and local contact lookup gated by an already-granted READ_CONTACTS permission. If absent, JARVIS opens this app's permission settings and asks Kingston to allow it; it never grants permission. Contact matching normalizes Tamil/English/Thanglish Unicode letters and ranks up to three candidate names. Ambiguous equal-score matches ask the user to choose; no contact is silently selected in that case.
+- Added voice confirmation state for calls and WhatsApp messages. Call confirmation opens Android ACTION_DIAL only (the user must tap Call; no direct call). WhatsApp confirmation opens a wa.me chat with the message prefilled; the user must review and tap Send. Contact numbers/message bodies are excluded from activity logs. Private Mode refuses to persist pending confirmation state.
+- Reminder creation remains an Android Clock handoff from Phase 2A-3; this does not prove an exact alarm was scheduled. Reliable in-app AlarmManager scheduling, exact-time parsing across Tamil/English/Thanglish, and cancellation/undo of Clock-handed alarms are **PARKED**. After Clock handoff, the user must cancel inside Clock.
+- Global `Jarvis nillu` continues to route through the existing emergency stop which cancels Live speech/search, Night Search and approved dataset work; a pending contact confirmation can be declined with “illa”. Cancelling an Android activity already handed to Clock/Dial/WhatsApp is not claimed.
+- Music repeat and percentage brightness remain **PARKED** after the single implementation attempt; no unsupported controls or blind UI taps were added.
+- **IMPLEMENTED-NOT-TESTED**. No build, tests, CI, push, phone UI, Worker/D1/secrets access or cloud deployment performed. Existing tests and unrelated dirty files were preserved.

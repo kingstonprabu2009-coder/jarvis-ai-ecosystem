@@ -6,6 +6,11 @@ import android.media.AudioManager
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.net.Uri
+import android.provider.ContactsContract
+import android.content.pm.PackageManager
+import android.Manifest
+import java.net.URLEncoder
+import java.util.Locale
 import android.os.Build
 import android.hardware.camera2.CameraManager
 import android.app.NotificationManager
@@ -21,12 +26,27 @@ object DailyVoiceCommandExecutor {
     private const val LOG = "activity"
 
     fun execute(context: Context, utterance: String, privateMode: Boolean): DailyCommandResult? {
-        val command = DailyVoiceCommandParser.parse(utterance) ?: return null
         val app = context.applicationContext
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val normalized = utterance.trim().lowercase(Locale.ROOT)
+        if (normalized in setOf("aama", "ஆமா", "ஆம்", "yes", "confirm", "சரி", "illa", "இல்லை", "no", "cancel")) {
+            val pending = if (privateMode) null else prefs.getString("pending_action", null)
+            if (pending != null) {
+                if (normalized in setOf("illa", "இல்லை", "no", "cancel")) { prefs.edit().remove("pending_action").remove("pending_number").remove("pending_text").apply(); return DailyCommandResult("சரி, pending action cancel panniten.") }
+                val number = prefs.getString("pending_number", null)
+                val message = prefs.getString("pending_text", null)
+                prefs.edit().remove("pending_action").remove("pending_number").remove("pending_text").apply()
+                return when (pending) {
+                    "call" -> { if (number.isNullOrBlank()) DailyCommandResult("Contact number கிடைக்கலை; call pannala.") else { app.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(number)}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); DailyCommandResult("Dial screen open panniten. Call button neenga tap pannunga; call automatic-ah pannala.") } }
+                    "whatsapp" -> { if (number.isNullOrBlank() || message.isNullOrBlank()) DailyCommandResult("Recipient/message data கிடைக்கலை; send pannala.") else { val digits=number.filter{it.isDigit()}; val uri=Uri.parse("https://wa.me/$digits?text="+URLEncoder.encode(message,"UTF-8")); app.startActivity(Intent(Intent.ACTION_VIEW,uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); DailyCommandResult("WhatsApp chat open panniten. Message prefill aagum; Send neenga tap pannunga.") } }
+                    else -> null
+                }
+            }
+        }
+        val command = DailyVoiceCommandParser.parse(utterance) ?: return null
         if (command is DailyVoiceCommand.Stop) return DailyCommandResult("சரி, JARVIS Live session-ஐ நிறுத்துகிறது.", true)
-        if (command is DailyVoiceCommand.ConfirmCall) return DailyCommandResult("Contact permission மற்றும் verified contact picker flow இங்கே இல்லை. யாரையும் guess பண்ணி call செய்யவில்லை.")
-        if (command is DailyVoiceCommand.ConfirmMessage) return DailyCommandResult("WhatsApp contact matching மற்றும் visible Send-button verification இன்னும் இல்லை. Message அனுப்பவில்லை; content அல்லது number log செய்யவில்லை.")
+        if (command is DailyVoiceCommand.ConfirmCall) return resolveContact(app, prefs, command.contactQuery, null, privateMode)
+        if (command is DailyVoiceCommand.ConfirmMessage) return resolveContact(app, prefs, command.targetQuery, command.message, privateMode)
         if (command is DailyVoiceCommand.QuickAnswer) return DailyCommandResult("இந்த கேள்விக்கு Live Search result வரவில்லை; தவறான answer சொல்ல மாட்டேன். Search-ஐ தனியாக கேளுங்கள்.")
         if (command is DailyVoiceCommand.Remember && privateMode) return DailyCommandResult("Private Mode active; note save pannala.")
         if (command is DailyVoiceCommand.RepeatLast) {
@@ -54,12 +74,44 @@ object DailyVoiceCommandExecutor {
                 is DailyVoiceCommand.ConfirmCall, is DailyVoiceCommand.ConfirmMessage, is DailyVoiceCommand.QuickAnswer, is DailyVoiceCommand.Stop, is DailyVoiceCommand.RepeatLast -> ""
             }
         } catch (_: Exception) { "Android action start ஆகலை; எந்த permission-யும் bypass pannala." }
-        if (!privateMode) {
+        if (!privateMode && command !is DailyVoiceCommand.ConfirmCall && command !is DailyVoiceCommand.ConfirmMessage) {
             prefs.edit().putString("last_reply", result).apply()
             appendLog(prefs, safeLabel(command), result)
         }
-        return DailyCommandResult(result)
+        return DailyCommandResult(result, sensitive = command is DailyVoiceCommand.ConfirmCall || command is DailyVoiceCommand.ConfirmMessage)
     }
+
+    private data class ContactMatch(val name: String, val number: String)
+
+    private fun resolveContact(context: Context, prefs: android.content.SharedPreferences, query: String, message: String?, privateMode: Boolean): DailyCommandResult {
+        if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return DailyCommandResult("Contacts permission allow pannunga; naan permission grant panna maatten.")
+        }
+        val matches = findContacts(context, query)
+        if (matches.isEmpty()) return DailyCommandResult("இந்த பெயருக்கு matching contact கிடைக்கலை. Contact list-la check pannunga.")
+        if (matches.size > 1 && score(matches[0].name, query) == score(matches[1].name, query)) {
+            if (!privateMode) prefs.edit().putString("contact_candidates", JSONArray().apply { matches.take(3).forEach { put(JSONObject().put("name",it.name).put("number",it.number)) } }.toString()).putString("pending_text", message).apply()
+            return DailyCommandResult("எந்த ${query}? ${matches.take(3).mapIndexed{i,c->"${i+1}. ${c.name}"}.joinToString(", ")}. Number sollunga: one, two, or three.")
+        }
+        val selected=matches.first()
+        if (privateMode) return DailyCommandResult("Private Mode active; contact action confirmation save pannala. Private Mode off pannitu retry pannunga.")
+        prefs.edit().putString("pending_action", if(message==null)"call" else "whatsapp").putString("pending_number",selected.number).putString("pending_text",message).apply()
+        return DailyCommandResult(if(message==null)"${selected.name}-ku call pannattuma? Aama / illa sollunga." else "${selected.name}-ku message: ${message}. Anuppattuma? Aama / illa sollunga.")
+    }
+
+    private fun findContacts(context: Context, query: String): List<ContactMatch> {
+        val rows=mutableListOf<ContactMatch>()
+        val projection=arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,ContactsContract.CommonDataKinds.Phone.NUMBER)
+        context.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,projection,null,null,null)?.use { c ->
+            val ni=c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME); val pi=c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            while(c.moveToNext() && rows.size<500){val name=c.getString(ni).orEmpty();val number=c.getString(pi).orEmpty();if(name.isNotBlank()&&number.isNotBlank())rows.add(ContactMatch(name,number))}
+        }
+        val q=fold(query)
+        return rows.distinctBy{it.number}.map{it to score(it.name,q)}.filter{it.second>0}.sortedByDescending{it.second}.take(3).map{it.first}
+    }
+    private fun fold(value:String)=value.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]"),"")
+    private fun score(name:String, query:String):Int { val n=fold(name);val q=fold(query);if(q.isBlank())return 0;return when{n==q->100;n.startsWith(q)->85;n.contains(q)->70;q.contains(n)->60;else->{val a=n.toSet();val b=q.toSet();val overlap=a.intersect(b).size; if(overlap>=maxOf(2,b.size/2)) overlap*10 else 0}} }
 
     private fun setAlarm(context: Context, hour: Int, minute: Int, label: String): String {
         val i = Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, hour).putExtra(AlarmClock.EXTRA_MINUTES, minute).putExtra(AlarmClock.EXTRA_MESSAGE, label).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
