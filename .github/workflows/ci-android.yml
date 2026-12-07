@@ -702,9 +702,10 @@ jobs:
           curl -fsS --retry 5 --retry-all-errors --retry-delay 2 https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev/health
           echo "Requested previous Worker version restored; health endpoint passed."
 
+  # Disabled: data must remain in local staging until Kingston approves individual items.
   tamil-rag-ingest:
     needs: [artifact-storage-guard, brain-tests, cloud-worker-check]
-    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.ingest_tamil_data) }}
+    if: ${{ false }}
     runs-on: ubuntu-latest
     env:
       JARVIS_WORKER_URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev
@@ -731,9 +732,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Disabled: no scheduled Worker/D1 mutation without explicit approval.
   tanglish-rag-cleanup:
     needs: [artifact-storage-guard, brain-tests, cloud-worker-check]
-    if: ${{ github.event_name == 'schedule' }}
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

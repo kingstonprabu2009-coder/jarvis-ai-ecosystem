@@ -154,3 +154,45 @@ The same eight public source records are seeded into the existing Cloudflare D1 
 - `GET /v1/admin/security-audit` reports table/configuration/count checks without returning secret values. `admin_audit_log` records administrative actions without storing invite codes or credentials.
 - Update manifests require HTTPS release hosts, SHA-256 values and the fixed existing APK signer fingerprint `2c4916a820317c8612198239970d2fc8a7c20eb80d6cdb4bef3f905bda3575cf`. The manifest checker does not download or install APKs. Release distribution is not configured because the repository is private and no public release host/R2 bucket is enabled.
 - Password change requires the current password and rotates sessions. Forgot-password delivery remains unavailable until a verified free-tier email sender/domain is configured; no reset email is sent and no reset token is printed in this build.
+
+## 2026-12-07 — Daily open-data discovery (Part 1)
+
+The daily collector is data_pipeline/daily_collect.py, configured by
+data_pipeline/daily_sources.json and scheduled by
+.github/workflows/jarvis-daily-data-collector.yml at 03:35 UTC. It searches
+public Hugging Face dataset/model metadata and GitHub repository metadata for:
+Tamil speech/text, Tanglish correction and command phrases, video-editing
+workflows/styles, and Android phone/UI automation.
+
+**Collection boundary:** this first stage collects candidate metadata only
+(title, short public description, canonical source ID/URL, topic, declared
+licence and collection timestamp). It does not download dataset rows, audio,
+video, model weights, source archives, READMEs or phone data. It never uses
+Google AI, paid APIs, API keys, personal accounts or private/gated sources.
+Kaggle's public metadata endpoint is attempted without credentials; if it
+requires authentication, the daily report records that it was unavailable.
+No Kaggle credentials are requested or stored.
+
+**Licence gate:** only MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC,
+MPL-2.0, Unlicense, CC0-1.0, CC-BY-4.0 and CC-BY-SA-4.0 declarations pass.
+Unknown, missing, custom, non-commercial and no-derivatives terms are rejected.
+A passing declaration is a candidate signal, not a legal determination;
+Kingston must review the source card/repository and attribution/share-alike
+obligations before approval.
+
+**Privacy and quality gate:** email, phone, social-handle and credential-like
+patterns in titles/descriptions are rejected. Only short metadata is staged;
+raw examples, comments, transcripts and user/device data are not collected.
+Exact source IDs are de-duplicated. The workflow stores JSONL candidates under
+data_pipeline/staging/ and a daily count/rejection/error report under
+data_pipeline/reports/; those local runtime folders are git-ignored and are
+uploaded as a seven-day Actions artifact for review.
+
+Every accepted record is marked pending_kingston_approval and approved=false.
+There is deliberately no promotion, model-training, Worker/D1, RAG-ingest or
+app-brain write step. The previous scheduled tamil-rag-ingest and
+tanglish-rag-cleanup jobs in ci-android.yml are disabled to prevent unattended
+cloud writes/deletes. Fine-tuning remains a separate, manual future task after
+explicit approval and a sufficiently large reviewed batch. This first stage is
+metadata discovery, not a claim that full Tamil/Tanglish speech corpora or
+editing examples have already been collected.

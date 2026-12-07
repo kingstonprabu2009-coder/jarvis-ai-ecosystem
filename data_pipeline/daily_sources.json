@@ -1,0 +1,29 @@
+{
+  "huggingface_datasets": [
+    {"query": "Tamil speech recognition dataset", "topic": "tamil_speech_text"},
+    {"query": "Tamil language corpus", "topic": "tamil_speech_text"},
+    {"query": "Tanglish code switching", "topic": "tanglish_corrections_commands"},
+    {"query": "Tamil-English intent classification", "topic": "tanglish_corrections_commands"},
+    {"query": "video editing dataset", "topic": "video_editing"},
+    {"query": "video summarization temporal segmentation", "topic": "video_editing"},
+    {"query": "Android UI automation", "topic": "phone_ui_automation"}
+  ],
+  "huggingface_models": [
+    {"query": "Tamil ASR", "topic": "tamil_speech_text"},
+    {"query": "Tamil text normalization", "topic": "tanglish_corrections_commands"},
+    {"query": "video understanding", "topic": "video_editing"},
+    {"query": "mobile UI grounding", "topic": "phone_ui_automation"}
+  ],
+  "github_repository_searches": [
+    {"query": "Tamil speech recognition dataset", "topic": "tamil_speech_text"},
+    {"query": "Tanglish transliteration correction", "topic": "tanglish_corrections_commands"},
+    {"query": "video editing transitions captions timeline", "topic": "video_editing"},
+    {"query": "Android accessibility UI automation", "topic": "phone_ui_automation"}
+  ],
+  "kaggle_queries": [
+    {"query": "Tamil language speech text", "topic": "tamil_speech_text"},
+    {"query": "Tamil English code switching", "topic": "tanglish_corrections_commands"},
+    {"query": "video editing action recognition", "topic": "video_editing"},
+    {"query": "Android UI automation", "topic": "phone_ui_automation"}
+  ]
+}
