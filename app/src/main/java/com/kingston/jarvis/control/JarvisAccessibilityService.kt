@@ -22,13 +22,13 @@ class JarvisAccessibilityService:AccessibilityService(){
  @Volatile private var lastExternalPackage:String?=null
  @Volatile private var lastExternalPackageAt:Long=0L
  enum class DashboardStep { FOUND, TARGET_TAPPED, NAVIGATION_TAPPED, NOT_FOUND, BLOCKED }
- override fun onServiceConnected(){super.onServiceConnected();active=this}
+ override fun onServiceConnected(){super.onServiceConnected();active=this;com.kingston.jarvis.media.CapCutCoreRunner.onAccessibilityWindowChanged();com.kingston.jarvis.media.CapCutCoreRunner.resume(this)}
  override fun onDestroy(){if(active===this)active=null;super.onDestroy()}
  private val heldVolumeKeys=mutableSetOf<Int>()
- override fun onAccessibilityEvent(event:AccessibilityEvent?){val pkg=event?.packageName?.toString()?:return;if(SafetyPolicy.isBlockedPackage(pkg)){blockedWindow=true;lastExternalPackage=null;lastExternalPackageAt=0L;return};if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){blockedWindow=false;if(pkg!=packageName){lastExternalPackage=pkg;lastExternalPackageAt=SystemClock.elapsedRealtime()}};if(com.kingston.jarvis.control.WatchLearnStore.isActive(this)&&!SafetyPolicy.isBlockedPackage(pkg)&&isSafeWindow()){val root=rootInActiveWindow;if(root!=null){val text=StringBuilder();collectText(root,text);com.kingston.jarvis.control.WatchLearnStore.captureVisibleText(this,text.toString(),event.eventType)}}}
+ override fun onAccessibilityEvent(event:AccessibilityEvent?){if(event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,AccessibilityEvent.TYPE_WINDOWS_CHANGED))com.kingston.jarvis.media.CapCutCoreRunner.onAccessibilityWindowChanged();val pkg=event?.packageName?.toString()?:return;if(SafetyPolicy.isBlockedPackage(pkg)){blockedWindow=true;lastExternalPackage=null;lastExternalPackageAt=0L;return};if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){blockedWindow=false;if(pkg!=packageName){lastExternalPackage=pkg;lastExternalPackageAt=SystemClock.elapsedRealtime()}};if(com.kingston.jarvis.control.WatchLearnStore.isActive(this)&&!SafetyPolicy.isBlockedPackage(pkg)&&isSafeWindow()){val root=rootInActiveWindow;if(root!=null){val text=StringBuilder();collectText(root,text);com.kingston.jarvis.control.WatchLearnStore.captureVisibleText(this,text.toString(),event.eventType)}}}
  override fun onInterrupt(){blockedWindow=true}
  fun canControlCurrentWindow():Boolean=isSafeWindow()
- fun stopWatchLearn(){com.kingston.jarvis.control.WatchLearnStore.stop(this)}
+ fun stopWatchLearn(){com.kingston.jarvis.media.CapCutCoreRunner.stopActive();com.kingston.jarvis.control.WatchLearnStore.stop(this)}
  /** Read-only CapCut accessibility snapshot; no screen is opened and no tap is performed. */
  fun capCutVisibleScreen():CapCutVisibleScreen?{
   val root=rootInActiveWindow?:return null
@@ -91,6 +91,28 @@ class JarvisAccessibilityService:AccessibilityService(){
   if(!gate.consumeAuthorization())return false
   val result=capCutTapAndVerify(CapCutStepKind.SAVE_DRAFT,exact,listOf("Exporting","Preparing export","Resolution","Frame rate","Export"))
   return result.status==com.kingston.jarvis.media.CapCutVerificationStatus.SUCCESS
+ }
+
+ /** Unique exact visible CapCut label action used by CapCutCoreRunner; no coordinate fallback. */
+ fun tapCapCutNodeByExactLabel(label:String):Boolean{
+  if(label.isBlank()||label.length>80)return false
+  val before=capCutVisibleScreen()?:return false
+  if(!CapCutScreenMapper.safeToContinue(before))return false
+  val root=rootInActiveWindow?:return false
+  val matches=mutableListOf<AccessibilityNodeInfo>()
+  fun visit(node:AccessibilityNodeInfo){
+   if(!node.isVisibleToUser||!node.isEnabled||!node.isClickable||node.isPassword)return
+   val text=node.text?.toString()?.trim().orEmpty()
+   val desc=node.contentDescription?.toString()?.trim().orEmpty()
+   if(text.equals(label,true)||desc.equals(label,true))matches+=node
+   for(i in 0 until node.childCount)node.getChild(i)?.let{visit(it)}
+  }
+  visit(root)
+  val target=matches.distinct().singleOrNull()?:return false
+  if(!CapCutScreenMapper.safeToContinue(capCutVisibleScreen()?:return false))return false
+  val accepted=target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+  val after=capCutVisibleScreen()
+  return accepted&&after!=null&&CapCutScreenMapper.safeToContinue(after)
  }
 
  fun capCutTapVisibleLabel(label:String):Boolean{

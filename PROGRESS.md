@@ -1410,3 +1410,10 @@ No SELECT above has been run. No D1 rows have been inserted, updated or deleted 
 - **PARKED / NOT IMPLEMENTED:** integrated seek-to-time + clip selection + split execution; Normal speed slider/tick execution; caption text entry; event-driven fast runner with one retry/skip log; durable last-step resume after app kill; quick-plan confirmation; view-only Explore-Learn traversal, pending learned-note approval integration and automatic back/close. Existing plan/verification models are not an operational runner.
 - The attached 86-second recording was reviewed for visible labels and the “No internet connection” screen. No coordinates or blind taps were introduced.
 - **IMPLEMENTED-NOT-TESTED** for the label/safety contract only. No build, tests, CI, push, phone UI interaction, Worker/D1/secrets access or cloud deployment. Existing tests and unrelated dirty files were preserved.
+
+
+## CapCut Part 2B-1 — Runner Base (2026-12-07)
+- Added `CapCutCoreRunner` with an exact-label allow-list (`Split`, `Speed`, `Normal`, `Change audio pitch`, `Text`, `Add text`, `Enter text`), unique clickable-node matching through the Accessibility service, and no coordinate fallback. Missing/ambiguous labels return false; the step log records `kandupidikka mudiyala`.
+- Added accessibility window/content-change event notification and event-driven readiness polling with a 3-second maximum, one retry, then skip + local log. Each completed or skipped step advances a local checkpoint containing plan ID, serialized steps and last completed step. Service reconnection resumes only plans still marked running; explicit stop marks the plan paused and preserves the checkpoint.
+- Wired runner stop into the existing `stopWatchLearn()` emergency-stop hook and the global “Jarvis nillu” route when its command branch is present. Export is not added to the runner allow-list; existing export gate is untouched.
+- **IMPLEMENTED-NOT-TESTED:** no build/test/CI, phone UI action, push, Worker/D1/secrets or cloud deployment. Existing tests and unrelated dirty `.gitignore` / `.ci-*` files were not staged.
