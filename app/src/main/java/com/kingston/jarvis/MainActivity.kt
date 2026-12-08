@@ -790,6 +790,14 @@ class MainActivity:ComponentActivity(){
     }
     lateinit var startVoiceCapture: () -> Unit
     fun retryListening(sessionId: Int, delayMs: Long = 900L) {
+        if (MainActivity.directAsrInjectionForTests) {
+            voiceSessionGate.transition(sessionId, VoiceStage.LISTENING)
+            logVoiceEvent("state", "LISTENING · CI direct ASR text injection")
+            mode=1
+            micStepStatus="MIC: CI direct ASR text injection · no microphone audio"
+            sttStepStatus="STT: Waiting for injected transcript"
+            return
+        }
         if (sherpaAsrReady && micCapture.isLiveSessionRunning) {
             voiceSessionGate.transition(sessionId, VoiceStage.LISTENING)
             logVoiceEvent("state", "LISTENING")
