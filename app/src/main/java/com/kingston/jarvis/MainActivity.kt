@@ -445,7 +445,7 @@ class MainActivity:ComponentActivity(){
         setupWizardActive=true
         setupWizardStep=if(restart)0 else setupWizardStep.coerceAtLeast(0)
         setupPrefs.edit().putBoolean("started",true).apply()
-        if(ttsController.isReady())speakSetupStep() else multilingualTts.prepare{ready,_->if(ready)speakSetupStep()else multilingualTts.speak("Offline voice ready illa; setup later retry pannunga.",callback={})}
+        if(ttsController.isReady())speakSetupStep() else multilingualTts.prepare{ready,_->if(setupWizardActive){if(ready)speakSetupStep()else multilingualTts.speak("Offline voice ready illa; setup later retry pannunga.",callback={})}}
     }
     LaunchedEffect(Unit){
         val pending=com.kingston.jarvis.safety.BackgroundResourceGuard.consumePendingSpeech(context)
@@ -722,6 +722,7 @@ class MainActivity:ComponentActivity(){
         }
     }
     DisposableEffect(ttsController,micCapture,sherpaAsr,audioManager,audioFocusRequest){onDispose{
+        setupWizardActive=false
         if(LiveSessionRuntime.isActive && ownsLiveSessionState) LiveSessionRuntime.markActivityDisposed()
         else { audioManager.abandonAudioFocusRequest(audioFocusRequest);multilingualTts.release();micCapture.shutdown();sherpaAsr.release() }
     }}

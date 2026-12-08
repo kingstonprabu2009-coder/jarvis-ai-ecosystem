@@ -12,7 +12,9 @@ import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import java.io.File
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -21,7 +23,7 @@ import kotlin.math.sqrt
 class PiperRasaTamilTts(context: Context) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
-    private val executor = Executors.newSingleThreadExecutor()
+    @Volatile private var executor: ExecutorService = Executors.newSingleThreadExecutor()
     private val cancelled = AtomicBoolean(false)
     @Volatile private var engine: OfflineTts? = null
     @Volatile private var acknowledgementAudio: com.k2fsa.sherpa.onnx.GeneratedAudio? = null
@@ -35,6 +37,30 @@ class PiperRasaTamilTts(context: Context) {
 
     fun isReady(): Boolean = engine != null
 
+    @Synchronized
+    private fun ensureExecutor(): ExecutorService {
+        if (executor.isShutdown || executor.isTerminated) executor = Executors.newSingleThreadExecutor()
+        return executor
+    }
+
+    /** Serialize submission with release so a disposed executor is never reused. */
+    private fun submit(task: () -> Unit): Boolean = synchronized(this) {
+        try {
+            ensureExecutor().execute(task)
+            true
+        } catch (rejected: RejectedExecutionException) {
+            android.util.Log.w("JarvisTTS", "TTS executor rejected work; recreating it", rejected)
+            executor = Executors.newSingleThreadExecutor()
+            try {
+                executor.execute(task)
+                true
+            } catch (retry: RejectedExecutionException) {
+                android.util.Log.e("JarvisTTS", "TTS executor unavailable after recreation", retry)
+                false
+            }
+        }
+    }
+
     fun setSpeechSpeed(value: Float) { speechSpeed = SpeechSpeed.clamp(value) }
     fun setSpeechGain(value: Float) { speechGain = value.coerceIn(0.5f, 2.5f) }
     private fun toPcmShort(sample: Float): Short = (PcmGainLimiter.apply(sample, speechGain) * 32767f).toInt().coerceIn(-32767, 32767).toShort()
@@ -45,21 +71,26 @@ class PiperRasaTamilTts(context: Context) {
             main.post { callback(true, 0L, "already prepared") }
             return
         }
-        executor.execute {
+        val accepted = submit {
             val started = System.nanoTime()
             val result = runCatching { prewarmEngineAndAcknowledgement() }
             val elapsed = (System.nanoTime() - started) / 1_000_000L
             main.post { callback(result.isSuccess, elapsed, result.exceptionOrNull()?.message.orEmpty()) }
         }
+        if (!accepted) main.post { callback(false, 0L, "TTS executor unavailable") }
     }
 
     fun speakTamil(text: String, onAmplitude: (Float) -> Unit = {}, onFirstAudio: (Long) -> Unit = {}, callback: (String) -> Unit) {
         cancelled.set(false)
         lastFirstAudioLatencyMs = null
-        executor.execute {
+        val accepted = submit {
             val message = runCatching { streamSpeech(text, onAmplitude, onFirstAudio) }
                 .fold(onSuccess = { it }, onFailure = { "Piper Rasa TTS failed: ${it.message ?: it.javaClass.simpleName}" })
             main.post { onAmplitude(0f); callback(message) }
+        }
+        if (!accepted) {
+            android.util.Log.w("JarvisTTS", "Ignoring speech request because the TTS executor is unavailable")
+            main.post { onAmplitude(0f); callback("Piper Rasa TTS unavailable.") }
         }
     }
 
@@ -204,6 +235,7 @@ class PiperRasaTamilTts(context: Context) {
         }
     }
 
+    @Synchronized
     private fun synthesize(text: String): com.k2fsa.sherpa.onnx.GeneratedAudio {
         require(text.isNotBlank()) { "No Tamil text to synthesize" }
         val tts = ensureEngine()
@@ -252,14 +284,12 @@ class PiperRasaTamilTts(context: Context) {
         }
     }
 
-    fun release() {
+    fun release() = synchronized(this) {
         stopSpeaking()
         executor.shutdownNow()
-        synchronized(this) {
-            engine?.release()
-            engine = null
-            acknowledgementAudio = null
-        }
+        engine?.release()
+        engine = null
+        acknowledgementAudio = null
     }
 
 }
