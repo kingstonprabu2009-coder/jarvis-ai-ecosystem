@@ -1,6 +1,7 @@
 export interface Env {
   DB: D1Database; AI: Ai; PROJECTS?: R2Bucket; JARVIS_R2_ENABLED?: string; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string;
   JARVIS_BOOTSTRAP_INVITE?: string; JARVIS_OWNER_EMAIL?: string; JARVIS_ALLOWED_ORIGIN?: string; JARVIS_INGEST_TOKEN?: string; JARVIS_DAILY_NEURON_LIMIT?: string;
+  GEMINI_API_KEY?: string; JARVIS_GEMINI_LIVE_MODEL?: string; JARVIS_GEMINI_VOICE_NAME?: string;
 }
 const MODEL_DEFAULT = "@cf/zai-org/glm-4.7-flash";
 const encoder = new TextEncoder();
@@ -265,6 +266,113 @@ async function fetchPublicPage(rawUrl:string):Promise<{url:string;text:string}>{
 }
 function urlsIn(text:string):string[]{return [...text.matchAll(/https?:\/\/[^\s<>"']+/gi)].map(match=>match[0].trim().replace(/[.,;!?)}\]]+$/g,""));}
 
+
+const GEMINI_LIVE_WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+function geminiLiveSetup(env:Env,handle:string|null){
+ const model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim();
+ const voice=(env.JARVIS_GEMINI_VOICE_NAME||"Kore").trim();
+ return {setup:{
+  model:"models/"+model,
+  generationConfig:{responseModalities:["AUDIO"],speechConfig:{languageCode:"ta-IN",voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}},
+  systemInstruction:{parts:[{text:"You are JARVIS voice output. Speak the exact text supplied by the user turn faithfully, in natural Tamil or Tanglish matching its script and wording. Do not add greetings, explanations, translations, or extra words. Output speech only."}]},
+  sessionResumption:handle?{handle}:{}
+ }};
+}
+async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
+ await userId(req,env);
+ if(req.headers.has("Origin")&&!allowedCorsOrigin(req,env))return json({error:"Origin is not allowed"},403);
+ if(req.headers.get("Upgrade")?.toLowerCase()!=="websocket")return json({error:"WebSocket upgrade required"},426);
+ if(!env.GEMINI_API_KEY?.trim())return json({error:"Gemini Live is not configured on the Worker."},503);
+ const [client,server]=Object.values(new WebSocketPair());
+ server.accept();
+ let upstream:WebSocket|null=null,latestHandle:string|null=null,resumeInFlight:Promise<void>|null=null,closed=false;
+ const sendClient=(value:unknown)=>{if(server.readyState===WebSocket.OPEN)server.send(JSON.stringify(value));};
+ const openGemini=async(handle:string|null):Promise<WebSocket>=>{
+  const url=new URL(GEMINI_LIVE_WS);url.searchParams.set("key",env.GEMINI_API_KEY!.trim());
+  const socket=new WebSocket(url.toString());
+  await new Promise<void>((resolve,reject)=>{
+   let settled=false,opened=false;
+   const finish=(error?:Error)=>{if(settled)return;settled=true;clearTimeout(timer);if(error)reject(error);else resolve();};
+   const timer=setTimeout(()=>finish(new Error("Gemini Live setup timeout")),12000);
+   socket.addEventListener("open",()=>{
+    opened=true;
+    try{socket.send(JSON.stringify(geminiLiveSetup(env,handle)));}
+    catch{finish(new Error("Gemini Live setup send failed"));}
+   });
+   socket.addEventListener("message",(event:MessageEvent)=>{
+    let message:any;try{message=JSON.parse(String(event.data));}catch{return;}
+    if(message?.setupComplete)finish();
+    onGeminiMessage(socket,message);
+   });
+   socket.addEventListener("error",()=>finish(new Error("Gemini Live connection failed")));
+   socket.addEventListener("close",()=>{if(!settled)finish(new Error(opened?"Gemini Live closed during setup":"Gemini Live connection closed"));});
+  });
+  socket.addEventListener("close",()=>{if(socket===upstream&&!resumeInFlight&&!closed)sendClient({type:"fallback",reason:"gemini_connection_closed"});});
+  socket.addEventListener("error",()=>{if(socket===upstream&&!resumeInFlight&&!closed)sendClient({type:"fallback",reason:"gemini_connection_error"});});
+  return socket;
+ };
+ const onGeminiMessage=(socket:WebSocket,message:any)=>{
+  const update=message?.sessionResumptionUpdate;
+  if(update&&typeof update.newHandle==="string"&&update.newHandle)latestHandle=update.newHandle;
+  if(message?.goAway){
+   sendClient({type:"connection_go_away",time_left:message.goAway.timeLeft||null});
+   if(socket===upstream&&!resumeInFlight){
+    if(!latestHandle){upstream=null;if(socket.readyState<WebSocket.CLOSING)socket.close(1011,"session resumption unavailable");sendClient({type:"fallback",reason:"session_resumption_handle_missing"});return;}
+    resumeInFlight=(async()=>{
+     try{
+      const next=await openGemini(latestHandle);
+      if(closed||server.readyState!==WebSocket.OPEN){next.close(1000,"client closed");return;}
+      const previous=upstream;upstream=next;
+      sendClient({type:"session_resumed"});
+      if(previous&&previous.readyState< WebSocket.CLOSING)previous.close(1000,"resumed");
+     }catch{
+      const previous=upstream;upstream=null;
+      if(previous&&previous.readyState<WebSocket.CLOSING)previous.close(1011,"session resumption failed");
+      sendClient({type:"fallback",reason:"session_resume_failed"});
+     }
+     finally{resumeInFlight=null;}
+    })();
+   }
+  }
+  const parts=message?.serverContent?.modelTurn?.parts;
+  if(Array.isArray(parts)){
+   for(const part of parts){
+    const audio=part?.inlineData||part?.inline_data;
+    if(typeof audio?.data==="string"&&audio.data){
+     // Forward each upstream PCM payload immediately; do not aggregate or wait for turnComplete.
+     sendClient({type:"audio_chunk",mime_type:audio.mimeType||audio.mime_type||"audio/pcm;rate=24000",sample_rate_hz:24000,channels:1,encoding:"pcm_s16le",data:audio.data});
+    }
+   }
+  }
+  if(message?.serverContent?.turnComplete)sendClient({type:"turn_complete"});
+  if(message?.serverContent?.interrupted)sendClient({type:"interrupted"});
+ };
+ server.addEventListener("message",async(event:MessageEvent)=>{
+  if(typeof event.data!=="string"){sendClient({type:"error",code:"TEXT_FRAME_REQUIRED"});return;}
+  let message:any;try{message=JSON.parse(event.data);}catch{sendClient({type:"error",code:"INVALID_JSON"});return;}
+  if(message?.type==="close"){server.close(1000,"client requested close");return;}
+  if(message?.type!=="text"||typeof message.text!=="string"||!message.text.trim()||message.text.length>8000){
+   sendClient({type:"error",code:"INVALID_TEXT_TURN"});return;
+  }
+  try{
+   if(resumeInFlight)await resumeInFlight;
+   if(!upstream||upstream.readyState!==WebSocket.OPEN){sendClient({type:"fallback",reason:"gemini_connection_unavailable"});return;}
+   upstream.send(JSON.stringify({clientContent:{turns:[{role:"user",parts:[{text:message.text.trim()}]}],turnComplete:true}}));
+  }catch{sendClient({type:"fallback",reason:"gemini_send_failed"});}
+ });
+ server.addEventListener("close",()=>{closed=true;if(upstream&&upstream.readyState<WebSocket.CLOSING)upstream.close(1000,"client disconnected");});
+ server.addEventListener("error",()=>{closed=true;if(upstream&&upstream.readyState<WebSocket.CLOSING)upstream.close(1011,"client socket error");});
+ try{
+  upstream=await openGemini(null);
+  if(closed){upstream.close(1000,"client closed during setup");}
+  else sendClient({type:"ready",provider:"gemini-live",language:"ta-IN",sample_rate_hz:24000,channels:1,voice_name:(env.JARVIS_GEMINI_VOICE_NAME||"Kore").trim()});
+ }catch{
+  sendClient({type:"fallback",reason:"gemini_setup_failed"});
+  if(server.readyState===WebSocket.OPEN)server.close(1011,"Gemini Live unavailable");
+ }
+ return new Response(null,{status:101,webSocket:client});
+}
+
 async function route(req:Request,env:Env,internalTestIp?:string):Promise<Response>{
  const u=new URL(req.url),path=u.pathname,method=req.method;
  if(method==="OPTIONS"){
@@ -272,6 +380,7 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   if(!origin)return new Response(null,{status:403,headers:{"vary":"Origin"}});
   return new Response(null,{status:204,headers:{"access-control-allow-origin":origin,"access-control-allow-methods":"GET,POST,PUT,DELETE,OPTIONS","access-control-allow-headers":"authorization,content-type,x-jarvis-ingest-token","vary":"Origin"}});
  }
+ if(path==="/v1/voice/gemini/live"&&method==="GET")return await handleGeminiLiveProxy(req,env);
  if((path==="/health"||path==="/")&&method==="GET")return json({status:"ok",service:"jarvis-cloud-brain-v2-20261129",provider:"cloudflare_workers_ai",model:env.JARVIS_MODEL||MODEL_DEFAULT,mode:"cloud"});
  if(path==="/v1/app/update"&&method==="GET"){
   const current=Number(new URL(req.url).searchParams.get("version_code")||0);
@@ -845,4 +954,4 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
  if(path==="/v1/actions"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT action,outcome,created_at FROM actions WHERE user_id=? ORDER BY created_at DESC LIMIT 100").bind(uid).all();return json({items:rows.results||[]});}
  return json({error:"Not found"},404);
 }
-export default {async fetch(req:Request,env:Env){try{await init(env);const response=await route(req,env);const headers=new Headers(response.headers);const origin=allowedCorsOrigin(req,env);if(origin){headers.set("access-control-allow-origin",origin);headers.set("vary","Origin");}else if(req.headers.has("Origin")){headers.set("vary","Origin");}return new Response(response.body,{status:response.status,headers});}catch(e:any){const msg=String(e?.message||e),path=new URL(req.url).pathname;console.error("[worker.request] failed",{path,code:String(e?.code||""),message:safeError(msg,220)});if(msg==="AUTH_REQUIRED")return json({error:"Login required"},401);if(msg==="SESSION_EXPIRED")return json({error:"Session expired"},401);if(msg==="ADMIN_REQUIRED")return json({error:"Admin authorization required"},403);if(/no such table|no such column/i.test(msg))return json({error:"Cloud database schema is not ready. Apply the JARVIS D1 migrations and retry."},503);if(path==="/v1/auth/register")return json({error:"Registration service temporarily unavailable. Please retry shortly."},503);return json({error:"Cloud brain temporarily unavailable. Please retry."},503);}}};
+export default {async fetch(req:Request,env:Env){try{await init(env);const response=await route(req,env);if(response.status===101)return response;const headers=new Headers(response.headers);const origin=allowedCorsOrigin(req,env);if(origin){headers.set("access-control-allow-origin",origin);headers.set("vary","Origin");}else if(req.headers.has("Origin")){headers.set("vary","Origin");}return new Response(response.body,{status:response.status,headers});}catch(e:any){const msg=String(e?.message||e),path=new URL(req.url).pathname;console.error("[worker.request] failed",{path,code:String(e?.code||""),message:safeError(msg,220)});if(msg==="AUTH_REQUIRED")return json({error:"Login required"},401);if(msg==="SESSION_EXPIRED")return json({error:"Session expired"},401);if(msg==="ADMIN_REQUIRED")return json({error:"Admin authorization required"},403);if(/no such table|no such column/i.test(msg))return json({error:"Cloud database schema is not ready. Apply the JARVIS D1 migrations and retry."},503);if(path==="/v1/auth/register")return json({error:"Registration service temporarily unavailable. Please retry shortly."},503);return json({error:"Cloud brain temporarily unavailable. Please retry."},503);}}};
