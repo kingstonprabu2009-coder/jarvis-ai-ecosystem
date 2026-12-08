@@ -230,12 +230,13 @@ class JarvisUiSmokeTest {
         compose.waitForIdle()
         try {
             compose.waitUntil(5_000) {
-                compose.onAllNodesWithText("ADVANCED SETTINGS").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithText("← SETTINGS").fetchSemanticsNodes().isNotEmpty()
             }
         } catch (failure: AssertionError) {
             compose.onRoot(useUnmergedTree = true).printToLog("test02-after-diagnostics-back")
             throw failure
         }
+        compose.onNodeWithText("← SETTINGS").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("ADVANCED SETTINGS").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Tamil/Tanglish auto-correction", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Misheard phrase").assertDoesNotExist()

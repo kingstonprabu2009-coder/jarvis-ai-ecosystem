@@ -2224,7 +2224,7 @@ class MainActivity:ComponentActivity(){
                         Text("Return here after changing an Android setting. Status is re-read from Android; JARVIS never fakes a grant.",color=muted,fontSize=10.sp)
                     }
                     "DIAGNOSTICS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){
-                        TextButton(onClick={tab="SET";advancedSettingsOpen=true}){Text("← ADVANCED SETTINGS",color=cyan)}
+                        TextButton(onClick={advancedSettingsOpen=true;tab="SET"}){Text("← ADVANCED SETTINGS",color=cyan)}
                         Text("DIAGNOSTICS",color=cyan,fontSize=20.sp)
                         OutlinedButton(onClick={if(!testConnectionBusy){testConnectionBusy=true;testConnectionStatus="Checking /health + authenticated profile…";cloud.testConnection{ok,result->main.post{testConnectionBusy=false;testConnectionStatus=result;logVoiceEvent("connection_test",if(ok)"OK · $result" else result)}}}},modifier=Modifier.fillMaxWidth(),enabled=!testConnectionBusy){Text(if(testConnectionBusy)"TESTING CONNECTION…" else "TEST CONNECTION")}
                         Text("Test connection: $testConnectionStatus",color=muted,fontSize=10.sp)
