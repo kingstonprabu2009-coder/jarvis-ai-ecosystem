@@ -21,6 +21,8 @@ internal object LocalMockCloudServer {
     private val users = ConcurrentHashMap<String, String>()
     private val memories = ConcurrentHashMap<String, MutableMap<Int, String>>()
     private val knowledge = ConcurrentHashMap<String, JSONObject>()
+    val forcedImage503Requests = AtomicInteger(0)
+    val forcedImage503AttachmentRequests = AtomicInteger(0)
     @Volatile private var server: ServerSocket? = null
 
     @Synchronized fun start(): String {
@@ -110,6 +112,14 @@ internal object LocalMockCloudServer {
                 return json(if (authorized) 200 else 401, JSONObject().put("saved", true).put("id", 7001))
             }
             if (path == "/v1/knowledge" && method == "GET") return json(if (authorized) 200 else 401, JSONObject().put("items", JSONArray(knowledge.values.toList())))
+            if (path == "/v1/brain/ask" && method == "POST" && body.optString("prompt") == "CI_FORCE_503_IMAGE_RETRY") {
+                val attempt = forcedImage503Requests.incrementAndGet()
+                if (body.optJSONArray("attachments")?.length()?.let { it > 0 } == true) forcedImage503AttachmentRequests.incrementAndGet()
+                if (attempt == 1) return json(503, JSONObject().put("error", "temporarily unavailable"))
+                return json(if (authorized) 200 else 401, JSONObject().put("status", "ok")
+                    .put("answer", "Image attachment retry succeeded after one forced 503")
+                    .put("route", JSONObject().put("model", "Local in-memory CI mock")).put("sources", JSONArray()))
+            }
             if (path == "/v1/brain/ask" && method == "POST") {
                 val sources = JSONArray()
                 knowledge.values.forEach { sources.put(JSONObject().put("title", it.optString("title")).put("source", it.optString("source")).put("license", it.optString("license")).put("url", it.optString("url"))) }

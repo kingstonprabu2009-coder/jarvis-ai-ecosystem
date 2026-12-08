@@ -74,13 +74,6 @@ class JarvisUiSmokeTest {
             MainActivity.voiceEngineFactoryForTests = { FakeVoiceEngine() }
             MainActivity.directAsrInjectionForTests = false
             val context = InstrumentationRegistry.getInstrumentation().targetContext
-            // Seed the loopback backend before Compose launches MainActivity. CloudBrainClient
-            // reads endpoint/token from SharedPreferences on each request, so recreating the
-            // fresh Activity here is unnecessary and can race the first Sherpa model load.
-            val endpoint = LocalMockCloudServer.start()
-            check(endpoint.startsWith("http://127.0.0.1:")) { "CI backend must be the in-process loopback mock" }
-            context.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
-                .edit().remove("token").remove("email").putString("endpoint", endpoint).commit()
             // Clear persisted chat before the Compose rule launches MainActivity.
             // Recreating that already-fresh activity in every @Before caused a second
             // Sherpa model load per test and consumed the fixed 15-minute suite budget.
@@ -148,9 +141,15 @@ class JarvisUiSmokeTest {
         val invite = "local-mock-one-use-invite"
         val endpoint = LocalMockCloudServer.start()
         check(endpoint.startsWith("http://127.0.0.1:")) { "CI backend must be the in-process loopback mock" }
-        check(compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
-            .getString("endpoint", "") == endpoint) { "Loopback endpoint must be seeded before Activity launch" }
+        compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
+            .edit().remove("token").remove("email").putString("endpoint", endpoint).commit()
+        // Wait until the first Activity's native recognizer is ready before recreation.
+        // This prevents the old Sherpa JNI load from overlapping the replacement Activity.
+        awaitAppTamilAsr()
+        compose.activityRule.scenario.recreate()
         compose.waitForIdle()
+        check(compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
+            .getString("endpoint", "") == endpoint) { "Loopback endpoint was not retained after Activity recreation" }
 
         compose.onNodeWithText("Email").performTextInput(email)
         compose.onNodeWithText("Password · 10+ characters").performTextInput(password)
@@ -853,6 +852,16 @@ class JarvisUiSmokeTest {
         val memoryAdded=java.util.concurrent.atomic.AtomicBoolean(false)
         cloud.addMemory(memoryValue){ok,_->memoryAdded.set(ok);addMemoryLatch.countDown()}
         check(addMemoryLatch.await(30,TimeUnit.SECONDS)&&memoryAdded.get()){"Cloud memory add failed"}
+        val image503Latch=CountDownLatch(1)
+        val image503Ok=java.util.concurrent.atomic.AtomicBoolean(false)
+        val image503Answer=java.util.concurrent.atomic.AtomicReference("")
+        cloud.ask("CI_FORCE_503_IMAGE_RETRY", listOf(pdfPayload)){ok,text,_,_,_->image503Ok.set(ok);image503Answer.set(text);image503Latch.countDown()}
+        check(image503Latch.await(30,TimeUnit.SECONDS)&&image503Ok.get()&&image503Answer.get().contains("after one forced 503")) {
+            "Image attachment was not retained through exactly one forced HTTP 503 retry: ${image503Answer.get().take(160)}"
+        }
+        check(LocalMockCloudServer.forcedImage503Requests.get()==2 && LocalMockCloudServer.forcedImage503AttachmentRequests.get()==2) {
+            "Forced HTTP 503 retry did not resend the selected image payload exactly once"
+        }
         val memoryLoadLatch=CountDownLatch(1)
         val memoryItems=java.util.concurrent.atomic.AtomicReference<List<Pair<Int,String>>>(emptyList())
         cloud.loadMemory{ok,items->if(ok)memoryItems.set(items);memoryLoadLatch.countDown()}
