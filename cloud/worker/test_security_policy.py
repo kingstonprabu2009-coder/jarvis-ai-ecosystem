@@ -170,3 +170,15 @@ def test_password_change_verifies_current_password_and_rotates_sessions():
     assert 'passwordHash(current,row.password_salt)!==row.password_hash' in SOURCE
     assert 'DELETE FROM sessions WHERE user_id=?' in SOURCE
     assert 'INSERT INTO sessions(token_hash,user_id,expires_at,created_at)' in SOURCE
+
+
+def test_quality_probe_disables_gemma4_thinking_and_logs_safe_empty_response_metadata():
+    section = SOURCE.split('if(path==="/internal/quality-probe"', 1)[1].split('if(path==="/internal/smoke-test"', 1)[0]
+    assert '[MODEL_DEFAULT,"@cf/google/gemma-4-26b-a4b-it"].includes(model)' in section
+    assert 'reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}' in section
+    assert 'quality_probe_empty_model_response' in section
+    assert 'response_shape:' in section
+    assert 'finish_reason:' in section
+    assert 'usage:safeUsage' in section
+    assert 'for(const key of ["prompt_tokens","completion_tokens","input_tokens","output_tokens","total_tokens","neurons"])' in section
+    assert 'console.warn("quality_probe_empty_model_response"' in section

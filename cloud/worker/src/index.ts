@@ -459,10 +459,19 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
     out={response:streamText,usage:providerUsage};
     streamMetrics={first_token_ms:firstTokenMs,first_sentence_ms:firstSentenceMs,first_sentence_boundary:sentenceBoundary,stream_total_ms:modelElapsedMs,transport:"workers_ai_sse"};
    }else{
-    out=await env.AI.run(model,{messages:[{role:"system",content:system},{role:"user",content:prompt}],max_tokens:outputBudget,temperature:0.2,...(model===MODEL_DEFAULT?{reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}}:{})});
+    out=await env.AI.run(model,{messages:[{role:"system",content:system},{role:"user",content:prompt}],max_tokens:outputBudget,temperature:0.2,...([MODEL_DEFAULT,"@cf/google/gemma-4-26b-a4b-it"].includes(model)?{reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}}:{})});
     modelElapsedMs=Date.now()-modelStarted;
    }
-   const raw=extractModelText(out),answer=normalizeAnswer(prompt,raw);if(!answer)throw new Error("empty_model_response");
+   const raw=extractModelText(out),answer=normalizeAnswer(prompt,raw);
+   if(!answer){
+    const usage=out?.usage&&typeof out.usage==="object"?out.usage:{};
+    const safeUsage:Record<string,number>={};
+    for(const key of ["prompt_tokens","completion_tokens","input_tokens","output_tokens","total_tokens","neurons"]){const value=Number(usage[key]);if(Number.isFinite(value))safeUsage[key]=value;}
+    const shape=(value:any)=>value&&typeof value==="object"?Object.fromEntries(Object.entries(value).map(([key,item]:[string,any])=>[key,Array.isArray(item)?"array":item===null?"null":typeof item])):null;
+    const finishReason=out?.choices?.[0]?.finish_reason??out?.finish_reason??out?.response?.finish_reason??out?.result?.finish_reason??null;
+    console.warn("quality_probe_empty_model_response",{model,response_shape:{root:shape(out),first_choice:shape(out?.choices?.[0]),first_message:shape(out?.choices?.[0]?.message),result:shape(out?.result)},finish_reason:typeof finishReason==="string"?finishReason.slice(0,80):null,usage:safeUsage});
+    throw new Error("empty_model_response");
+   }
    const u=out?.usage||{},pi=Number(u.prompt_tokens??u.input_tokens),po=Number(u.completion_tokens??u.output_tokens),hasTokens=Number.isFinite(pi)&&pi>=0&&Number.isFinite(po)&&po>=0;
    const inputTokens=hasTokens?Math.ceil(pi):estimatedInputTokens,outputTokens=hasTokens?Math.ceil(po):Math.min(outputBudget,Math.max(1,Math.ceil(answer.length/3)));
    const n=Number(u.neurons),actual=Number.isFinite(n)&&n>0?Math.ceil(n):Math.max(1,Math.ceil((inputTokens*rates.input+outputTokens*rates.output)/1000000));
