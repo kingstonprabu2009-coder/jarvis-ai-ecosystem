@@ -225,6 +225,8 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Orb FPS:", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Gemini first audio:", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("← ADVANCED SETTINGS").performClick()
+        compose.onNodeWithText("ADVANCED SETTINGS").assertIsDisplayed()
+        compose.onNodeWithText("← SETTINGS").performClick()
         compose.onNodeWithText("Tamil/Tanglish auto-correction", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Misheard phrase").assertDoesNotExist()
         compose.onNodeWithText("Correct phrase").assertDoesNotExist()

@@ -1,127 +1,57 @@
-name: JARVIS Gemini Live 5-run benchmark
-
+name: JARVIS Gemini Live read-only benchmark route
 on:
   workflow_dispatch:
     inputs:
-      source_run_id:
-        description: "Completed emulator CI run containing measured Live stage timings"
+      deploy_route:
+        description: Deploy the read-only Gemini Live benchmark route
         required: true
-        type: string
-        default: "48021882487"
-      source_job_id:
-        description: "android-emulator-tests job ID from the source run"
-        required: true
-        type: string
-        default: "147326094478"
-
+        type: boolean
+        default: true
 permissions:
-  actions: read
   contents: read
-
 concurrency:
-  group: jarvis-gemini-live-bench-${{ github.ref }}
+  group: jarvis-gemini-live-bench
   cancel-in-progress: false
-
 jobs:
-  gemini-live-bench:
-    if: ${{ github.ref == 'refs/heads/ui-auth-cloud-smoke' }}
+  deploy-gemini-live-bench:
+    if: ${{ inputs.deploy_route }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: cloud/worker
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      JARVIS_WORKER_URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev
+      JARVIS_BENCH_BEARER: ${{ secrets.JARVIS_BENCH_BEARER }}
+      JARVIS_ASR_FINAL_MS: ${{ vars.JARVIS_ASR_FINAL_MS }}
+      JARVIS_BRAIN_FIRST_TOKEN_MS: ${{ vars.JARVIS_BRAIN_FIRST_TOKEN_MS }}
     steps:
       - uses: actions/checkout@v4
-      - name: Extract measured ASR and brain timing from completed emulator run
-        id: inputs
-        env:
-          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
-          SOURCE_JOB_ID: ${{ inputs.source_job_id }}
-        shell: bash
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cloud/worker/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - name: Deploy Worker bundle containing the read-only benchmark route
         run: |
           set -euo pipefail
-          gh run view "$SOURCE_RUN_ID" --json status,conclusion,headBranch > "$RUNNER_TEMP/source-run.json"
-          python3 - <<'PY'
-          import json, os, sys
-          from pathlib import Path
-          run = json.loads(Path(os.environ['RUNNER_TEMP'] + '/source-run.json').read_text())
-          if run.get('headBranch') != 'ui-auth-cloud-smoke' or run.get('status') != 'completed' or run.get('conclusion') != 'success':
-              raise SystemExit('Source emulator run must be completed, successful, and on ui-auth-cloud-smoke.')
-          PY
-          gh run view "$SOURCE_RUN_ID" --job "$SOURCE_JOB_ID" --log > "$RUNNER_TEMP/source-emulator.log"
-          python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          lines = Path(os.environ['RUNNER_TEMP'] + '/source-emulator.log').read_text(errors='replace').splitlines()
-          matches = [line for line in lines if 'JarvisLiveLatencyTest' in line and 'Cloud first token=' in line]
-          if not matches:
-              raise SystemExit('No measured JarvisLiveLatencyTest timing line found in source run.')
-          match = re.search(r'Cloud first token=(\d+)ms;.*ASR finalization p95=(\d+)\s*ms', matches[-1])
-          if not match:
-              raise SystemExit('Could not parse measured first-token and ASR-finalization timings.')
-          brain, asr = map(int, match.groups())
-          if brain <= 0 or asr <= 0:
-              raise SystemExit('Measured ASR and brain timings must be positive.')
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f'asr_final_ms={asr}\nbrain_first_token_ms={brain}\n')
-          summary = Path(os.environ['GITHUB_STEP_SUMMARY'])
-          summary.write_text(f'ASR finalization p95: {asr} ms\nBrain first token: {brain} ms (instrumentation local-mock SSE; not a live Worker inference measurement)\n')
-          print(f'Measured inputs extracted: ASR final p95={asr} ms; brain first token={brain} ms (local-mock SSE).')
-          PY
-      - name: Run five authenticated Gemini Live audio probes
-        env:
-          JARVIS_WORKER_URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev
-          JARVIS_BENCH_BEARER: ${{ secrets.JARVIS_BENCH_BEARER }}
-          ASR_FINAL_MS: ${{ steps.inputs.outputs.asr_final_ms }}
-          BRAIN_FIRST_TOKEN_MS: ${{ steps.inputs.outputs.brain_first_token_ms }}
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          npx wrangler deploy --config wrangler.toml
+      - name: Verify unauthenticated requests are rejected without D1 writes
         run: |
-          python3 - <<'PY'
-          import json, os, sys
-          import requests
-          token = os.environ.get('JARVIS_BENCH_BEARER', '')
-          if not token:
-              raise SystemExit('JARVIS_BENCH_BEARER repository secret is unavailable.')
-          payload = {
-              'runs': 5,
-              'prompt': 'வணக்கம். இன்று எப்படி இருக்கிறீர்கள்? தமிழில் சுருக்கமாக பதில் சொல்லுங்கள்.',
-              'asr_final_ms': int(os.environ['ASR_FINAL_MS']),
-              'brain_first_token_ms': int(os.environ['BRAIN_FIRST_TOKEN_MS']),
-          }
-          url = os.environ['JARVIS_WORKER_URL'].rstrip('/') + '/internal/gemini-live-bench'
-          try:
-              response = requests.post(url, headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}, json=payload, timeout=240)
-          except requests.RequestException as error:
-              raise SystemExit(f'Gemini benchmark request failed: {type(error).__name__}')
-          if response.status_code == 401:
-              try:
-                  reason = response.json().get('error', 'Authentication rejected')
-              except ValueError:
-                  reason = 'Authentication rejected'
-              print(f'AUTH_401_OR_TOKEN_EXPIRED: {reason}')
-              raise SystemExit(2)
-          try:
-              result = response.json()
-          except ValueError:
-              raise SystemExit(f'Gemini benchmark returned non-JSON HTTP {response.status_code}.')
-          if response.status_code != 200 or result.get('status') != 'ok':
-              print(json.dumps({'http_status': response.status_code, 'status': result.get('status'), 'error': result.get('error'), 'completed_samples': result.get('completed_samples', [])}, ensure_ascii=False))
-              raise SystemExit(1)
-          print('GEMINI_LIVE_BENCH ' + json.dumps({
-              'provider': result.get('provider'),
-              'language': result.get('language'),
-              'runs': result.get('runs'),
-              'samples': result.get('samples'),
-              'average_ms': result.get('average_ms'),
-              'worst_ms': result.get('worst_ms'),
-              'target_total_ms': result.get('target_total_ms'),
-              'gate_passed': result.get('gate_passed'),
-              'production_d1_writes': result.get('production_d1_writes'),
-              'brain_input_source': 'instrumentation_local_mock_sse_not_live_worker',
-          }, ensure_ascii=False))
-          summary = os.environ['GITHUB_STEP_SUMMARY']
-          with open(summary, 'a') as out:
-              out.write('\n## Gemini Live five-run benchmark\n\n')
-              out.write('| Run | ASR final (ms) | Brain first token (ms, local mock) | Gemini first audio (ms) | Total (ms) |\n|---:|---:|---:|---:|---:|\n')
-              for row in result['samples']:
-                  out.write(f"| {row['run']} | {row['asr_final_ms']} | {row['brain_first_token_ms']} | {row['gemini_first_audio_ms']} | {row['total_post_speech_to_audio_ms']} |\n")
-              out.write(f"\nAverage: `{result['average_ms']}`  \nWorst: `{result['worst_ms']}`  \nGate passed: `{result['gate_passed']}`  \nProduction D1 writes: `{result['production_d1_writes']}`\n")
-          PY
+          set -euo pipefail
+          code="$(curl -sS -o "$RUNNER_TEMP/gemini-bench-auth.json" -w '%{http_code}' \
+            -X POST "$JARVIS_WORKER_URL/internal/gemini-live-bench" \
+            -H 'content-type: application/json' \
+            --data '{"runs":5,"prompt":"வணக்கம்","asr_final_ms":1,"brain_first_token_ms":1}')"
+          test "$code" = 401
+          grep -q 'Login required' "$RUNNER_TEMP/gemini-bench-auth.json"
+          echo 'Unauthenticated benchmark rejected (401); no production D1 writes.'
+      - name: Run authenticated five-sample Gemini benchmark when a dedicated token and measured stages exist
+        if: ${{ env.JARVIS_BENCH_BEARER != '' && env.JARVIS_ASR_FINAL_MS != '' && env.JARVIS_BRAIN_FIRST_TOKEN_MS != '' }}
+        working-directory: .
+        run: python3 scripts/gemini_live_bench.py

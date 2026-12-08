@@ -41,6 +41,11 @@ on:
         required: false
         type: string
         default: ""
+      run_gemini_live_bench:
+        description: "Run five authenticated Gemini Live first-audio probes using the already-deployed read-only route"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: jarvis-ci-${{ github.ref }}
@@ -553,6 +558,30 @@ jobs:
                   raise SystemExit(f'Invalid Live stage timing: {key}')
           print('Piper sample and Live timing proof verified.')
           PY
+      - name: Run five-run authenticated Gemini Live benchmark
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.run_gemini_live_bench }}
+        env:
+          JARVIS_WORKER_URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev
+          JARVIS_BENCH_BEARER: ${{ secrets.JARVIS_BENCH_BEARER }}
+        run: |
+          python3 - <<'PYBENCH'
+          import os, subprocess, sys
+          from pathlib import Path
+          reports = list(Path('emulator-chat-screenshots').rglob('live-pipeline-latency.txt'))
+          if len(reports) != 1:
+              raise SystemExit(f'Expected one Live timing report, found {len(reports)}.')
+          values = dict(line.split('=', 1) for line in reports[0].read_text(encoding='utf-8').splitlines() if '=' in line)
+          if values.get('cloud_mode') != 'local_mock_sse' or values.get('network') != 'instrumentation_loopback_not_worker':
+              raise SystemExit('Brain timing provenance must remain the explicitly identified local mock SSE measurement.')
+          asr = int(values.get('asr_finalization_p95_ms', '0'))
+          brain = int(values.get('cloud_first_token_ms', '0'))
+          if asr <= 0 or brain <= 0:
+              raise SystemExit('Measured ASR finalization and brain first-token timings must both be positive.')
+          os.environ['JARVIS_ASR_FINAL_MS'] = str(asr)
+          os.environ['JARVIS_BRAIN_FIRST_TOKEN_MS'] = str(brain)
+          print(f'Gemini bench inputs: ASR final p95={asr} ms; brain first token={brain} ms (local-mock SSE, not live Worker inference).')
+          subprocess.run([sys.executable, 'scripts/gemini_live_bench.py'], check=True, env=os.environ.copy())
+          PYBENCH
       - name: Verify human-review voice WAV set
         if: success()
         run: |
