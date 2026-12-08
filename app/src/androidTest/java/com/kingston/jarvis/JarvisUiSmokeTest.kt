@@ -144,10 +144,10 @@ class JarvisUiSmokeTest {
         compose.waitUntil(30_000) {
             runCatching {
                 compose.activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
-                    compose.onAllNodesWithTag("jarvis-app-ready").fetchSemanticsNodes().isNotEmpty()
+                    compose.onAllNodesWithTag("jarvis-app-ready", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }.getOrDefault(false)
         }
-        compose.onNodeWithTag("jarvis-app-ready").assertIsDisplayed()
+        compose.onNodeWithTag("jarvis-app-ready", useUnmergedTree = true).assertIsDisplayed()
         compose.waitForIdle()
     }
 

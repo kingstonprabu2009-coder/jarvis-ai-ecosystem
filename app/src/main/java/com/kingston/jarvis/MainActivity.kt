@@ -1761,7 +1761,8 @@ class MainActivity:ComponentActivity(){
     val activeBackground=if(themeChoice=="Deep Space")Color(0xFF061525) else bg
     val activeSurface=if(themeChoice=="Deep Space")Color(0xFF0B2035) else panel
     MaterialTheme(colorScheme=darkColorScheme(background=activeBackground,surface=activeSurface,primary=cyan,onBackground=Color.White,onSurface=Color.White)){
-        Column(Modifier.fillMaxSize().testTag("jarvis-app-ready").background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0xFF0C2940),activeBackground),radius=1500f)).imePadding().padding(horizontal=16.dp, vertical=10.dp).animateContentSize()){
+        Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0xFF0C2940),activeBackground),radius=1500f)).imePadding().padding(horizontal=16.dp, vertical=10.dp).animateContentSize()){
+            Box(Modifier.size(1.dp).testTag("jarvis-app-ready"))
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                 Column { Text("J A R V I S",color=cyan,fontSize=23.sp) }
                 if(authenticated) Row(verticalAlignment=Alignment.CenterVertically){
