@@ -234,7 +234,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("LIVE device performance · NEEDS-USER-TEST").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Orb FPS:", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Gemini first audio:", substring = true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("← ADVANCED SETTINGS").performClick()
+        compose.onNodeWithText("← ADVANCED SETTINGS").performScrollTo().performClick()
         compose.waitForIdle()
         try {
             compose.waitUntil(5_000) {
