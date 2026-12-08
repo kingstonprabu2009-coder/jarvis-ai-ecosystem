@@ -288,6 +288,10 @@ function geminiLiveSetupVariant(env:Env,variant:number){
  if(variant>=3)setup.sessionResumption={};
  return {setup};
 }
+async function parseGeminiWebSocketMessage(data:any):Promise<any>{
+ const raw=typeof data==="string"?data:data instanceof Blob?await data.text():data instanceof ArrayBuffer||ArrayBuffer.isView(data)?new TextDecoder().decode(data):String(data);
+ return JSON.parse(raw);
+}
 async function openGeminiWebSocket(env:Env,diagnostics:any):Promise<WebSocket>{
  const started=Date.now(),url=new URL(GEMINI_LIVE_WS);url.searchParams.set("key",env.GEMINI_API_KEY!.trim());
  return await new Promise<WebSocket>((resolve,reject)=>{
@@ -319,7 +323,7 @@ async function probeGeminiSetup(env:Env,variant:number):Promise<{ok:boolean;diag
   let settled=false,messages=0,closeCode:number|null=null,closeReason="",timer:any=null;
   const finish=(ok:boolean,code:string,detail?:string)=>{if(settled)return;settled=true;if(timer!==null)clearTimeout(timer);diagnostics.setup_ms=Date.now()-started-diagnostics.connect_ms;diagnostics.messages_received=messages;diagnostics.elapsed_ms=Date.now()-started;if(closeCode!==null){diagnostics.close_code=closeCode;diagnostics.close_reason=safeError(closeReason,180);}else if(ok){diagnostics.close_code=1000;diagnostics.close_reason="setup probe finished (client initiated)";}if(detail)diagnostics.detail=safeError(detail,320);if(!ok)diagnostics.failed_stage="setup";try{if(socket.readyState<WebSocket.CLOSING)socket.close(1000,"setup probe finished");}catch{}resolve({ok,diagnostics:{...diagnostics,error:ok?undefined:code}});};
   timer=setTimeout(()=>finish(false,"GEMINI_SETUP_COMPLETE_TIMEOUT"),40000);
-  socket.addEventListener("message",(event:MessageEvent)=>{messages++;let message:any;try{message=JSON.parse(String(event.data));}catch(error:any){diagnostics.first_frame_parse_error=safeError(error,120);return;}if(message?.error||message?.serverError){const value=message.error||message.serverError;finish(false,"GEMINI_SERVER_ERROR",typeof value==="string"?value:JSON.stringify(value));return;}if(message?.setupComplete)finish(true,"OK");else if(messages===1)diagnostics.first_frame_keys=Object.keys(message||{}).slice(0,12);});
+  socket.addEventListener("message",async(event:MessageEvent)=>{messages++;let message:any;try{message=await parseGeminiWebSocketMessage(event.data);}catch(error:any){diagnostics.first_frame_parse_error=safeError(error,120);return;}if(message?.error||message?.serverError){const value=message.error||message.serverError;finish(false,"GEMINI_SERVER_ERROR",typeof value==="string"?value:JSON.stringify(value));return;}if(message?.setupComplete)finish(true,"OK");else if(messages===1)diagnostics.first_frame_keys=Object.keys(message||{}).slice(0,12);});
   socket.addEventListener("error",(event:any)=>{diagnostics.socket_error=safeError(event?.message||"WebSocket error event without detail",180);});
   socket.addEventListener("close",(event:any)=>{closeCode=Number.isFinite(event?.code)?event.code:null;closeReason=String(event?.reason||"");if(!settled)finish(false,"GEMINI_WS_CLOSED",`close_code=${closeCode}; reason=${closeReason||"<empty>"}`);});
   try{socket.send(JSON.stringify(geminiLiveSetupVariant(env,variant)));}catch(error:any){finish(false,"GEMINI_SETUP_SEND_FAILED",error?.message);}
@@ -373,10 +377,10 @@ async function runGeminiLiveBenchOnce(env:Env,prompt:string):Promise<{connect_ms
   };
   const arm=(ms:number,code:string)=>{clear();stageTimer=setTimeout(()=>fail(code),ms);};
   stage="setup";setupSentAt=Date.now();diagnostics.messages_received=0;arm(40000,"GEMINI_SETUP_COMPLETE_TIMEOUT");
-  socket.addEventListener("message",(event:MessageEvent)=>{
+  socket.addEventListener("message",async(event:MessageEvent)=>{
    if(settled)return;
    diagnostics.messages_received++;
-   let message:any;try{message=JSON.parse(String(event.data));}catch(error:any){if(diagnostics.messages_received===1)diagnostics.first_frame_parse_error=safeError(error,120);return;}
+   let message:any;try{message=await parseGeminiWebSocketMessage(event.data);}catch(error:any){if(diagnostics.messages_received===1)diagnostics.first_frame_parse_error=safeError(error,120);return;}
    if(diagnostics.messages_received===1)diagnostics.first_frame_keys=Object.keys(message||{}).slice(0,12);
    if(message?.error||message?.serverError){const serverError=message.error||message.serverError;fail("GEMINI_SERVER_ERROR",typeof serverError==="string"?serverError:JSON.stringify(serverError));return;}
    if(message?.setupComplete&&stage==="setup"){
@@ -465,8 +469,8 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
     try{socket.send(JSON.stringify(geminiLiveSetup(env,handle)));}
     catch{finish(new Error("Gemini Live setup send failed"));}
    });
-   socket.addEventListener("message",(event:MessageEvent)=>{
-    let message:any;try{message=JSON.parse(String(event.data));}catch{return;}
+   socket.addEventListener("message",async(event:MessageEvent)=>{
+    let message:any;try{message=await parseGeminiWebSocketMessage(event.data);}catch{return;}
     if(message?.setupComplete)finish();
     onGeminiMessage(socket,message);
    });
