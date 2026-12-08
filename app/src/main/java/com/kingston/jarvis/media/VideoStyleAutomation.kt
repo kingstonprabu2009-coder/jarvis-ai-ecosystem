@@ -145,7 +145,7 @@ object VideoStyleAnalyzerLogic {
             val motionRatio = max(current / before, before / current)
             if (motionRatio >= 2.4f) {
                 val timeMs = windows[i].first * 500L
-                val priorPitch = audio.pitchWindowsHz.filter { it.first in (timeMs - 500L)..timeMs }.lastOrNull()?.second
+                val priorPitch = audio.pitchWindowsHz.filter { it.first in (timeMs - 500L) until timeMs }.lastOrNull()?.second
                 val nextPitch = audio.pitchWindowsHz.filter { it.first in timeMs..(timeMs + 500L) }.firstOrNull()?.second
                 val pitchRatio = if (priorPitch != null && nextPitch != null && priorPitch > 35f && nextPitch > 35f) max(priorPitch / nextPitch, nextPitch / priorPitch) else 1f
                 val pitchDirectionMatches = priorPitch != null && nextPitch != null && ((current > before && nextPitch > priorPitch) || (current < before && nextPitch < priorPitch))

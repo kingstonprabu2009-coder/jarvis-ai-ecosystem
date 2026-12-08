@@ -261,7 +261,7 @@ object CapCutScreenMapper {
     }
 
     fun effectLibraryFailureHint(labels: List<String>): String? =
-        if (labels.any { it.contains("No internet connection", ignoreCase = true) }) "VPN on pannunga." else null
+        if (labels.any { it.contains("No internet connection", ignoreCase = true) || it.contains("Failed to load effects", ignoreCase = true) }) "VPN on pannunga." else null
 
     fun safeToContinue(screen: CapCutVisibleScreen): Boolean =
         isCapCut(screen.packageName) && !screen.protected && screen.labels.none { label ->

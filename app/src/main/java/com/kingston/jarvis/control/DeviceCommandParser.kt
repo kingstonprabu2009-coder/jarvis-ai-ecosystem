@@ -158,7 +158,7 @@ object DeviceCommandParser {
         if (s in setOf("read dashboard", "dashboard read", "read insights", "read instagram insights", "read analytics", "analytics read", "instagram dashboard", "show instagram dashboard", "instagram dashboard show", "instagram insights", "show dashboard")) return DeviceCommand(DeviceCommandType.READ_DASHBOARD)
         if (s in setOf("open app", "app open")) return DeviceCommand(DeviceCommandType.CLARIFY, "Endha app open pannanum?")
         if (s in setOf("editing", "edit", "edit video", "video editing")) return DeviceCommand(DeviceCommandType.CLARIFY, "CapCut open pannattuma?")
-        exactAppName(s, installedAppNames)?.let { return DeviceCommand(DeviceCommandType.OPEN_APP, it) }
+        if (s != "insta") exactAppName(s, installedAppNames)?.let { return DeviceCommand(DeviceCommandType.OPEN_APP, it) }
         if (s in setOf("play song", "song play", "youtube song play", "youtube la song play", "play song on youtube", "பாட்டு போடு", "பாடல் போடு")) return DeviceCommand(DeviceCommandType.CLARIFY, "எந்த பாட்டை தேடணும்?")
         if (s in setOf("search youtube", "youtube search", "search on youtube")) return DeviceCommand(DeviceCommandType.CLARIFY, "YouTube-ல் என்ன தேடணும்?")
         Regex("(?i)^(?:youtube\\s+search|search\\s+on\\s+youtube)\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
