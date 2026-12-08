@@ -43,6 +43,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.work:work-runtime:2.10.0")
     implementation(files("libs/sherpa-onnx-2.0.3.aar"))
     implementation("com.github.csukuangfj.piper-phonemize:piper-phonemize:v1.6.1")

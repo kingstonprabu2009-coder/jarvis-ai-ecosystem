@@ -1,0 +1,318 @@
+package com.kingston.jarvis.voice
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Reuses one authenticated Worker WebSocket for the lifetime of a Live session.
+ * PCM frames are decoded and written to AudioTrack as each frame arrives; no full-turn
+ * audio buffer is assembled. A monotonically increasing epoch rejects stale callbacks.
+ */
+class GeminiLiveVoiceClient(
+    context: Context,
+    private val endpoint: () -> String,
+    private val token: () -> String,
+) {
+    private val main = Handler(Looper.getMainLooper())
+    private val audioExecutor = Executors.newSingleThreadExecutor()
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+    private val generation = AtomicLong(0L)
+    private val lock = Any()
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var ready = false
+    @Volatile private var closed = false
+    @Volatile private var track: AudioTrack? = null
+    private var pending: Turn? = null
+    private var active: Turn? = null
+    private var connectTimeout: Runnable? = null
+
+    private data class Turn(
+        val epoch: Long,
+        val text: String,
+        val onFirstAudio: (Long) -> Unit,
+        val onComplete: () -> Unit,
+        val onFallback: (String) -> Unit,
+        val startedAt: Long = android.os.SystemClock.elapsedRealtime(),
+        var gotAudio: Boolean = false,
+        var finished: Boolean = false,
+        var timeout: Runnable? = null,
+    )
+
+    fun speak(
+        text: String,
+        onFirstAudio: (Long) -> Unit,
+        onComplete: () -> Unit,
+        onFallback: (String) -> Unit,
+    ) {
+        val clean = text.trim()
+        if (clean.isBlank()) { onFallback("empty_reply_text"); return }
+        val turn = Turn(generation.incrementAndGet(), clean, onFirstAudio, onComplete, onFallback)
+        synchronized(lock) {
+            if (closed) { onFallback("voice_session_closed"); return }
+            active?.let { finishFallbackLocked(it, "superseded") }
+            active = turn
+            if (ready && socket?.send(JSONObject().put("type", "text").put("text", clean).toString()) == true) {
+                armTurnTimeout(turn)
+            } else {
+                pending = turn
+                if (socket == null) connectLocked()
+                else if (!ready) armConnectTimeout(turn)
+            }
+        }
+    }
+
+    private fun workerWebSocketUrl(): String {
+        val base = endpoint().trimEnd('/')
+        val scheme = when {
+            base.startsWith("https://", true) -> "wss://" + base.substring(8)
+            base.startsWith("http://", true) -> "ws://" + base.substring(7)
+            else -> throw IllegalArgumentException("Invalid Worker endpoint")
+        }
+        return "$scheme/v1/voice/gemini/live"
+    }
+
+    private fun connectLocked() {
+        if (closed || socket != null) return
+        val auth = token()
+        if (auth.isBlank()) {
+            active?.let { finishFallbackLocked(it, "auth_required") }
+            return
+        }
+        val request = try {
+            Request.Builder().url(workerWebSocketUrl()).header("Authorization", "Bearer $auth").build()
+        } catch (error: Exception) {
+            active?.let { finishFallbackLocked(it, "invalid_worker_endpoint") }
+            return
+        }
+        val ws = http.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                synchronized(lock) {
+                    if (closed || socket !== webSocket) { webSocket.close(1000, "stale session"); return }
+                    // Worker sends its ready frame only after the upstream Gemini setupComplete.
+                    // Do not race the initial text turn against the Worker↔Gemini handshake.
+                    ready = false
+                    active?.let(::armConnectTimeout)
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (socket !== webSocket) return
+                val message = runCatching { JSONObject(text) }.getOrNull() ?: return
+                when (message.optString("type")) {
+                    "ready" -> synchronized(lock) {
+                        if (closed || socket !== webSocket) return@synchronized
+                        ready = true
+                        connectTimeout?.let(main::removeCallbacks); connectTimeout = null
+                        val turn = pending
+                        pending = null
+                        if (turn != null && active === turn) {
+                            if (webSocket.send(JSONObject().put("type", "text").put("text", turn.text).toString())) armTurnTimeout(turn)
+                            else finishFallbackLocked(turn, "send_failed")
+                        }
+                    }
+                    "audio_chunk" -> {
+                        if (message.optInt("sample_rate_hz", 24000) != 24000 ||
+                            message.optInt("channels", 1) != 1 ||
+                            message.optString("encoding", "pcm_s16le") != "pcm_s16le") {
+                            failActive("unsupported_audio_format"); return
+                        }
+                        val pcm = runCatching { Base64.decode(message.optString("data"), Base64.DEFAULT) }.getOrNull()
+                        if (pcm.isNullOrEmpty()) { failActive("empty_audio_chunk"); return }
+                        if (pcm.size % 2 != 0) { failActive("invalid_pcm_chunk"); return }
+                        writeChunk(pcm)
+                    }
+                    "turn_complete" -> completeAfterQueuedAudio()
+                    "fallback", "error" -> failActive(message.optString("reason", message.optString("code", "gemini_error")))
+                    "connection_go_away", "session_resumed", "interrupted" -> Unit
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                synchronized(lock) {
+                    if (socket !== webSocket) return
+                    socket = null; ready = false
+                    active?.let { finishFallbackLocked(it, "websocket_failure") }
+                }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                synchronized(lock) {
+                    if (socket !== webSocket) return
+                    socket = null; ready = false
+                    active?.let { finishFallbackLocked(it, "websocket_closed") }
+                }
+            }
+        })
+        socket = ws
+        active?.let(::armConnectTimeout)
+    }
+
+    private fun armConnectTimeout(turn: Turn) {
+        connectTimeout?.let(main::removeCallbacks)
+        val timeout = Runnable {
+            synchronized(lock) {
+                if (active === turn && !ready) finishFallbackLocked(turn, "connect_timeout")
+            }
+        }
+        connectTimeout = timeout
+        main.postDelayed(timeout, 10_000L)
+    }
+
+    private fun armTurnTimeout(turn: Turn) {
+        turn.timeout?.let(main::removeCallbacks)
+        val timeout = Runnable {
+            synchronized(lock) {
+                if (active === turn) finishFallbackLocked(turn, if (turn.gotAudio) "reply_timeout" else "audio_timeout")
+            }
+        }
+        turn.timeout = timeout
+        main.postDelayed(timeout, 30_000L)
+    }
+
+    private fun writeChunk(pcm: ByteArray) {
+        val turn = synchronized(lock) { active?.takeIf { !it.finished } } ?: return
+        audioExecutor.execute {
+            if (!isCurrent(turn)) return@execute
+            try {
+                val output = ensureTrack()
+                var offset = 0
+                while (offset < pcm.size && isCurrent(turn)) {
+                    val written = output.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
+                    if (written <= 0) throw IllegalStateException("AudioTrack write failed: $written")
+                    offset += written
+                }
+                if (offset == pcm.size && isCurrent(turn)) {
+                    val first = synchronized(lock) {
+                        if (active !== turn || turn.finished || turn.gotAudio) false
+                        else { turn.gotAudio = true; true }
+                    }
+                    synchronized(lock) { if (active === turn && !turn.finished) { turn.gotAudio = true; armTurnTimeout(turn) } }
+                    if (first) main.post { if (isCurrent(turn)) turn.onFirstAudio(android.os.SystemClock.elapsedRealtime() - turn.startedAt) }
+                }
+            } catch (_: Exception) {
+                main.post { failActive("audio_track_error") }
+            }
+        }
+    }
+
+    @Synchronized
+    private fun ensureTrack(): AudioTrack {
+        track?.takeIf { it.state == AudioTrack.STATE_INITIALIZED }?.let { return it }
+        val minimum = AudioTrack.getMinBufferSize(24_000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        check(minimum > 0) { "24 kHz AudioTrack unavailable" }
+        return AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(24_000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+            .setBufferSizeInBytes(maxOf(minimum, 4_800))
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build().also { it.play(); track = it }
+    }
+
+    private fun completeAfterQueuedAudio() {
+        val turn = synchronized(lock) { active?.takeIf { !it.finished } } ?: return
+        audioExecutor.execute {
+            if (!isCurrent(turn)) return@execute
+            val gotAudio = synchronized(lock) { turn.gotAudio }
+            if (!gotAudio) main.post { failActive("empty_audio") }
+            else main.post {
+                synchronized(lock) {
+                    if (active !== turn || turn.finished) return@post
+                    turn.finished = true
+                    turn.timeout?.let(main::removeCallbacks)
+                    active = null
+                    releaseTrack()
+                }
+                turn.onComplete()
+            }
+        }
+    }
+
+    private fun failActive(reason: String) {
+        synchronized(lock) { active?.let { finishFallbackLocked(it, reason) } }
+    }
+
+    private fun finishFallbackLocked(turn: Turn, reason: String) {
+        if (active !== turn || turn.finished) return
+        turn.finished = true
+        turn.timeout?.let(main::removeCallbacks)
+        connectTimeout?.let(main::removeCallbacks); connectTimeout = null
+        pending = null
+        active = null
+        ready = false
+        socket?.close(1011, "Gemini fallback")
+        socket = null
+        audioExecutor.execute {
+            releaseTrack()
+            main.post { turn.onFallback(reason) }
+        }
+    }
+
+    private fun isCurrent(turn: Turn): Boolean =
+        synchronized(lock) { !closed && active === turn && !turn.finished && generation.get() == turn.epoch }
+
+    @Synchronized
+    private fun releaseTrack() {
+        track?.let { runCatching { it.pause() }; runCatching { it.flush() }; runCatching { it.stop() }; runCatching { it.release() } }
+        track = null
+    }
+
+    /** Cancels the current provider turn (for barge-in/watchdog) without delivering fallback. */
+    fun cancelTurn() {
+        synchronized(lock) {
+            if (closed) return
+            generation.incrementAndGet()
+            active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
+            active = null; pending = null; ready = false
+            socket?.close(1000, "turn cancelled"); socket = null
+            connectTimeout?.let(main::removeCallbacks); connectTimeout = null
+        }
+        audioExecutor.execute { releaseTrack() }
+    }
+
+    /** Ends the current Live session but leaves this client reusable for a later START. */
+    fun stopSession() {
+        synchronized(lock) {
+            if (closed) return
+            generation.incrementAndGet()
+            connectTimeout?.let(main::removeCallbacks); connectTimeout = null
+            active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
+            active = null; pending = null; ready = false
+            socket?.close(1000, "Live session ended"); socket = null
+        }
+        audioExecutor.execute { releaseTrack() }
+    }
+
+    /** Final disposal when the owning UI is destroyed. */
+    fun close() {
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            generation.incrementAndGet()
+            connectTimeout?.let(main::removeCallbacks); connectTimeout = null
+            active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
+            active = null; pending = null; ready = false
+            socket?.close(1000, "voice client disposed"); socket = null
+        }
+        audioExecutor.execute { releaseTrack() }
+        audioExecutor.shutdown()
+        http.dispatcher.executorService.shutdown()
+        http.connectionPool.evictAll()
+    }
+}
