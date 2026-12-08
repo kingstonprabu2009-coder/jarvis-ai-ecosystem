@@ -1,5 +1,5 @@
 export interface Env {
-  DB: D1Database; AI: Ai; PROJECTS?: R2Bucket; JARVIS_R2_ENABLED?: string; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string;
+  DB: D1Database; AI: Ai; PROJECTS?: R2Bucket; JARVIS_R2_ENABLED?: string; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string; JARVIS_BRAIN_FAST_FALLBACK?: string; JARVIS_FAST_FALLBACK_MODEL?: string;
   JARVIS_BOOTSTRAP_INVITE?: string; JARVIS_OWNER_EMAIL?: string; JARVIS_ALLOWED_ORIGIN?: string; JARVIS_INGEST_TOKEN?: string; JARVIS_DAILY_NEURON_LIMIT?: string;
   GEMINI_API_KEY?: string; JARVIS_GEMINI_LIVE_MODEL?: string; JARVIS_GEMINI_VOICE_NAME?: string;
 }
@@ -330,8 +330,32 @@ async function probeGeminiSetup(env:Env,variant:number):Promise<{ok:boolean;diag
  });
 }
 
-async function measureBrainFirstToken(env:Env,prompt:string):Promise<{first_token_ms:number;request_received_ms:number;context_assembly_ms:number;workers_ai_request_start_ms:number;first_token_after_ai_start_ms:number}>{
- const requestReceivedAt=Date.now(),contextAssemblyStartedAt=Date.now(),model=env.JARVIS_MODEL||MODEL_DEFAULT;
+
+async function runWorkersAiStreamWithFirstTokenFallback(env:Env,model:string,inputs:Record<string,unknown>):Promise<ReadableStream<Uint8Array>>{
+ const started=Date.now(),primaryPromise=runWorkersAiStream(env,model,inputs);
+ if(env.JARVIS_BRAIN_FAST_FALLBACK!=="true"||model!==MODEL_DEFAULT)return await primaryPromise;
+ let primary:ReadableStream<Uint8Array>|null=null,creationTimer:any=null;
+ await Promise.race([primaryPromise.then(stream=>{primary=stream;}),new Promise<void>(resolve=>{creationTimer=setTimeout(resolve,Math.max(1,1500-(Date.now()-started)));})]).finally(()=>{if(creationTimer!==null)clearTimeout(creationTimer);});
+ const fallback=async()=>{const fallbackModel=(env.JARVIS_FAST_FALLBACK_MODEL||"@cf/meta/llama-3.1-8b-instruct-fast").trim();if(!fallbackModel||fallbackModel===model)throw new Error("BRAIN_FAST_FALLBACK_MODEL_INVALID");console.warn("JARVIS_BRAIN_FAST_FALLBACK",JSON.stringify({primary_model:model,fallback_model:fallbackModel,threshold_ms:1500}));const fallbackInputs={...inputs};delete fallbackInputs.reasoning_effort;delete fallbackInputs.chat_template_kwargs;return await runWorkersAiStream(env,fallbackModel,fallbackInputs);};
+ const activePrimary=primary as ReadableStream<Uint8Array>|null;
+ if(!activePrimary){void primaryPromise.then(async stream=>{const lateReader=stream.getReader();try{await lateReader.cancel("primary model creation exceeded 1500ms");}finally{try{lateReader.releaseLock();}catch{}}}).catch(()=>{});return await fallback();}
+ const reader=activePrimary.getReader(),chunks:Uint8Array[]=[],decoder=new TextDecoder();let buffer="",timedOut=false;
+ const deadline=started+1500;
+ try{
+  while(Date.now()<deadline){
+   let timer:any=null;const part=await Promise.race([reader.read(),new Promise<never>(resolve=>{timer=setTimeout(()=>resolve({done:true,value:undefined} as any),Math.max(1,deadline-Date.now()));})]).finally(()=>{if(timer!==null)clearTimeout(timer);});
+   if(part.done){timedOut=true;break;}
+   chunks.push(part.value);buffer+=decoder.decode(part.value,{stream:true});const records=buffer.split(/\r?\n\r?\n/);buffer=records.pop()||"";let found=false;
+   for(const record of records){const data=record.split(/\r?\n/).filter(line=>line.startsWith("data:")).map(line=>line.slice(5).trim()).join("\n");if(!data||data==="[DONE]")continue;try{const item=JSON.parse(data),delta=item?.choices?.[0]?.delta?.content??item?.response??item?.result?.response??"";if(typeof delta==="string"&&delta.trim())found=true;}catch{}}
+   if(found)return new ReadableStream<Uint8Array>({start(controller){for(const chunk of chunks)controller.enqueue(chunk);void (async()=>{try{while(true){const next=await reader.read();if(next.done)break;controller.enqueue(next.value);}controller.close();}catch(e){controller.error(e);}finally{try{reader.releaseLock();}catch{}}})();}});
+  }
+  timedOut=true;
+ }finally{if(timedOut){try{await reader.cancel("primary model exceeded 1500ms first-token threshold");}catch{}try{reader.releaseLock();}catch{}}}
+ return timedOut?await fallback():activePrimary;
+}
+
+async function measureBrainFirstToken(env:Env,prompt:string,modelOverride?:string):Promise<{first_token_ms:number;request_received_ms:number;context_assembly_ms:number;workers_ai_request_start_ms:number;first_token_after_ai_start_ms:number}>{
+ const requestReceivedAt=Date.now(),contextAssemblyStartedAt=Date.now(),model=modelOverride||env.JARVIS_MODEL||MODEL_DEFAULT;
  const system="You are JARVIS. Answer accurately in the user's language and script. For Tamil, use natural friendly Tamil. Reply in one short sentence.";
  const userMessage=prompt;
  const contextAssemblyMs=Date.now()-contextAssemblyStartedAt;
@@ -360,6 +384,27 @@ async function measureBrainFirstToken(env:Env,prompt:string):Promise<{first_toke
   }
   throw new Error("BRAIN_FIRST_TOKEN_EMPTY");
  }finally{try{await reader.cancel("first token measured");}catch{}try{reader.releaseLock();}catch{}}
+}
+
+const BRAIN_BENCH_MODELS=["@cf/meta/llama-3.1-8b-instruct-fast","@cf/google/gemma-4-26b-a4b-it"] as const;
+const BRAIN_QUALITY_PROMPTS=[
+ {kind:"Tamil",prompt:"தமிழில் சொல்லுங்கள்: 2 + 3 எவ்வளவு? ஒரு குறுகிய வாக்கியம் மட்டும்.",checks:["5"]},
+ {kind:"Tanglish",prompt:"Naan school-ku late aagiten; teacher-kitta polite-aa enna sollalaam? Oru sentence Tanglish-la sollu.",checks:["sorry","teacher"]},
+ {kind:"Tamil",prompt:"தண்ணீர் ஏன் முக்கியம்? ஒரு சுருக்கமான தமிழ் வாக்கியம் எழுதுங்கள்.",checks:["நீர்","தண்ணீர்"]},
+ {kind:"Tanglish",prompt:"Phone battery save panna rendu simple tips sollu. Tanglish-la short-aa.",checks:["battery","pannu"]},
+ {kind:"Tamil",prompt:"இன்று மழை பெய்தால் குடை எடுத்துச் செல்ல வேண்டும் என்று தமிழில் சொல்லுங்கள்.",checks:["குடை"]}
+];
+function modelAnswer(v:any):string{return String(v?.response??v?.result?.response??v?.choices?.[0]?.message?.content??"").trim();}
+function qualityCheck(kind:string,answer:string,checks:string[]){const ta=/[\u0B80-\u0BFF]/.test(answer),tanglish=/\b(naan|neenga|sollu|sollunga|pannu|pannunga|irukku|venum|konjam|aagum)\b/i.test(answer),lang=kind==="Tamil"?ta:(!ta&&tanglish),relevant=checks.some(x=>answer.toLowerCase().includes(x.toLowerCase()));return {status:lang&&relevant&&answer.length>=3?"sari":"sariyilla",reason:!lang?"language/script mismatch":!relevant?"expected keyword missing":"language and relevance heuristic passed"};}
+async function handleBrainModelBench(req:Request,env:Env):Promise<Response>{
+ await userId(req,env);const x=await body<{prompt?:string}>(req),prompt=String(x.prompt||"வணக்கம், இன்று எப்படி இருக்கிறீர்கள்?").slice(0,500),results:any[]=[];
+ for(const model of BRAIN_BENCH_MODELS){let warmup:any;try{warmup=await measureBrainFirstToken(env,prompt,model);}catch(e:any){results.push({model,status:"unavailable",error:safeError(e,160)});continue;}const times:number[]=[],samples:any[]=[];
+  for(let i=0;i<10;i++){try{const v=await measureBrainFirstToken(env,prompt,model);times.push(v.first_token_ms);samples.push({run:i+1,...v});}catch(e:any){samples.push({run:i+1,error:safeError(e,160)});}}
+  const sorted=[...times].sort((a,b)=>a-b),pct=(p:number)=>sorted.length?sorted[Math.min(sorted.length-1,Math.ceil(p*sorted.length)-1)]:null,quality:any[]=[];
+  for(const q of BRAIN_QUALITY_PROMPTS){try{const aiRun=env.AI.run as unknown as (this:Env["AI"],model:string,inputs:Record<string,unknown>)=>Promise<unknown>;const raw=await aiRun.call(env.AI,model,{messages:[{role:"system",content:"You are JARVIS. Answer accurately and follow requested language and script. Keep it short."},{role:"user",content:q.prompt}],max_tokens:128,temperature:0.2});const answer=modelAnswer(raw);quality.push({kind:q.kind,prompt:q.prompt,answer,...qualityCheck(q.kind,answer,q.checks)});}catch(e:any){quality.push({kind:q.kind,status:"sariyilla",reason:safeError(e,160)});}}
+  results.push({model,status:times.length===10?"ok":"partial",warmup_ms:warmup.first_token_ms,samples,summary_ms:{average:times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length):null,median:pct(.5),p90:pct(.9),worst:sorted.at(-1)??null},quality,quality_method:"heuristic; inspect generated answers before approval"});
+ }
+ return json({status:"ok",target_first_token_ms:1500,models:results,production_d1_writes:0,groq:{available:false,reason:"GROQ_API_KEY secret is not configured; no Groq request made"}});
 }
 
 async function runGeminiLiveBenchOnce(env:Env,prompt:string):Promise<{connect_ms:number;setup_ms:number;text_turn_ms:number;first_audio_ms:number;total_ms:number;audio_bytes:number;close_code:number|null;close_reason:string}>{
@@ -452,9 +497,9 @@ async function handleGeminiLiveBench(req:Request,env:Env):Promise<Response>{
    return json({status:"failed",run:i+1,error:safeError(error,180),warmup,failed_worker_timing:brainTiming,diagnostics:{model_preflight:modelPreflight,setup_probes:setupProbes,...(error?.diagnostics||{failed_stage:brainTiming?"gemini_live":"brain_first_token",detail:safeError(error,180)})},completed_samples:samples,production_d1_writes:0},503);
   }
  }
- const average=(key:string)=>Math.round(samples.reduce((sum,row)=>sum+Number(row[key]||0),0)/samples.length);
- const worst=(key:string)=>Math.max(...samples.map(row=>Number(row[key]||0)));
- const summary=diagnosticsOnly?{}:{average_ms:{asr_final:average("asr_final_ms"),brain_first_token:average("brain_first_token_ms"),gemini_first_audio:average("gemini_first_audio_ms"),total:average("total_post_speech_to_audio_ms")},worst_ms:{asr_final:worst("asr_final_ms"),brain_first_token:worst("brain_first_token_ms"),gemini_first_audio:worst("gemini_first_audio_ms"),total:worst("total_post_speech_to_audio_ms")},target_total_ms:2000,gate_passed:samples.every(row=>row.total_post_speech_to_audio_ms<=2000)};
+ const distribution=(values:number[])=>{const sorted=[...values].sort((a,b)=>a-b),pct=(p:number)=>sorted[Math.min(sorted.length-1,Math.max(0,Math.ceil(p*sorted.length)-1))];return {average:Math.round(sorted.reduce((a,b)=>a+b,0)/sorted.length),median:pct(.5),p90:pct(.9),worst:sorted[sorted.length-1]};};
+ const brainValues=samples.map(row=>Number(row.brain_first_token_ms)),totalValues=samples.map(row=>Number(row.total_post_speech_to_audio_ms)),withoutBrainSpikes=samples.filter(row=>Number(row.brain_first_token_ms)<=1500),withoutTotalSpikes=samples.filter(row=>Number(row.brain_first_token_ms)<=1500);
+ const summary=diagnosticsOnly?{}:{average_ms:{asr_final:Math.round(samples.reduce((sum,row)=>sum+Number(row.asr_final_ms||0),0)/samples.length),brain_first_token:distribution(brainValues).average,gemini_first_audio:Math.round(samples.reduce((sum,row)=>sum+Number(row.gemini_first_audio_ms||0),0)/samples.length),total:distribution(totalValues).average},worst_ms:{asr_final:Math.max(...samples.map(row=>Number(row.asr_final_ms||0))),brain_first_token:distribution(brainValues).worst,gemini_first_audio:Math.max(...samples.map(row=>Number(row.gemini_first_audio_ms||0))),total:distribution(totalValues).worst},brain_first_token_distribution_ms:{all:distribution(brainValues),without_spikes_over_1500ms:withoutBrainSpikes.length?distribution(withoutBrainSpikes.map(row=>Number(row.brain_first_token_ms))):null,spike_count_over_1500ms:brainValues.filter(v=>v>1500).length},total_distribution_ms:{all:distribution(totalValues),without_brain_spikes_over_1500ms:withoutTotalSpikes.length?distribution(withoutTotalSpikes.map(row=>Number(row.total_post_speech_to_audio_ms))):null},target_total_ms:2000,gate_passed:samples.every(row=>row.total_post_speech_to_audio_ms<=2000)};
  return json({status:"ok",diagnostics_only:diagnosticsOnly,provider:"Cloudflare Workers AI + Gemini Live",language:"ta-IN",model:(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim(),voice:(env.JARVIS_GEMINI_VOICE_NAME||"Kore").trim(),endpoint_version:"v1beta",runs:samples.length,warmup,model_preflight:modelPreflight,setup_probes:setupProbes,samples,...summary,production_d1_writes:0,note:"Warm-up is excluded from five measured runs. Worker timings report request receipt, prompt/context assembly, Workers AI request start, and first token. In this isolated prompt-only benchmark context_assembly_ms covers prompt assembly; the authenticated /v1/brain/ask/stream route logs full D1 context assembly separately."});
 }
 
@@ -561,6 +606,7 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   return new Response(null,{status:204,headers:{"access-control-allow-origin":origin,"access-control-allow-methods":"GET,POST,PUT,DELETE,OPTIONS","access-control-allow-headers":"authorization,content-type,x-jarvis-ingest-token","vary":"Origin"}});
  }
  if(path==="/internal/gemini-live-bench"&&method==="POST")return await handleGeminiLiveBench(req,env);
+ if(path==="/internal/brain-model-bench"&&method==="POST")return await handleBrainModelBench(req,env);
  if(path==="/v1/voice/gemini/live"&&method==="GET")return await handleGeminiLiveProxy(req,env);
  if((path==="/health"||path==="/")&&method==="GET")return json({status:"ok",service:"jarvis-cloud-brain-v2-20261129",provider:"cloudflare_workers_ai",model:env.JARVIS_MODEL||MODEL_DEFAULT,mode:"cloud"});
  if(path==="/v1/app/update"&&method==="GET"){
@@ -838,7 +884,7 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   try{
    // Cloudflare Workers AI documents stream:true as a ReadableStream of SSE deltas.
    // The pinned Workers types currently model the synchronous result, so validate the runtime shape explicitly.
-   upstream=await runWorkersAiStream(env,model,{messages:[{role:"system",content:systemPrompt},{role:"user",content:userMessage}],max_tokens:outputBudget,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},stream:true});
+   upstream=await runWorkersAiStreamWithFirstTokenFallback(env,model,{messages:[{role:"system",content:systemPrompt},{role:"user",content:userMessage}],max_tokens:outputBudget,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},stream:true});
   }catch(e:any){
    await releaseSharedDailyNeurons(env,uid,usageDay,reservedNeurons);
    return json({status:"cloud_error",error:"Cloud streaming could not start. No reply was generated.",detail:safeError(e,160)},503);
@@ -1168,4 +1214,4 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
  if(path==="/v1/actions"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT action,outcome,created_at FROM actions WHERE user_id=? ORDER BY created_at DESC LIMIT 100").bind(uid).all();return json({items:rows.results||[]});}
  return json({error:"Not found"},404);
 }
-export default {async fetch(req:Request,env:Env){try{const path=new URL(req.url).pathname;if(path!=="/internal/gemini-live-bench")await init(env);const response=await route(req,env);if(response.status===101)return response;const headers=new Headers(response.headers);const origin=allowedCorsOrigin(req,env);if(origin){headers.set("access-control-allow-origin",origin);headers.set("vary","Origin");}else if(req.headers.has("Origin")){headers.set("vary","Origin");}return new Response(response.body,{status:response.status,headers});}catch(e:any){const msg=String(e?.message||e),path=new URL(req.url).pathname;console.error("[worker.request] failed",{path,code:String(e?.code||""),message:safeError(msg,220)});if(msg==="AUTH_REQUIRED")return json({error:"Login required"},401);if(msg==="SESSION_EXPIRED")return json({error:"Session expired"},401);if(msg==="ADMIN_REQUIRED")return json({error:"Admin authorization required"},403);if(/no such table|no such column/i.test(msg))return json({error:"Cloud database schema is not ready. Apply the JARVIS D1 migrations and retry."},503);if(path==="/v1/auth/register")return json({error:"Registration service temporarily unavailable. Please retry shortly."},503);return json({error:"Cloud brain temporarily unavailable. Please retry."},503);}}};
+export default {async fetch(req:Request,env:Env){try{const path=new URL(req.url).pathname;if(path!=="/internal/gemini-live-bench"&&path!=="/internal/brain-model-bench")await init(env);const response=await route(req,env);if(response.status===101)return response;const headers=new Headers(response.headers);const origin=allowedCorsOrigin(req,env);if(origin){headers.set("access-control-allow-origin",origin);headers.set("vary","Origin");}else if(req.headers.has("Origin")){headers.set("vary","Origin");}return new Response(response.body,{status:response.status,headers});}catch(e:any){const msg=String(e?.message||e),path=new URL(req.url).pathname;console.error("[worker.request] failed",{path,code:String(e?.code||""),message:safeError(msg,220)});if(msg==="AUTH_REQUIRED")return json({error:"Login required"},401);if(msg==="SESSION_EXPIRED")return json({error:"Session expired"},401);if(msg==="ADMIN_REQUIRED")return json({error:"Admin authorization required"},403);if(/no such table|no such column/i.test(msg))return json({error:"Cloud database schema is not ready. Apply the JARVIS D1 migrations and retry."},503);if(path==="/v1/auth/register")return json({error:"Registration service temporarily unavailable. Please retry shortly."},503);return json({error:"Cloud brain temporarily unavailable. Please retry."},503);}}};
