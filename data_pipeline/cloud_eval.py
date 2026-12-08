@@ -11,6 +11,19 @@ CASES=[
  {'name':'tanglish','prompt':'Jarvis, naan daily konjam coding learn panna start panren. Enakku simple ah oru plan sollu.','model':'@cf/google/gemma-4-26b-a4b-it','check':'latin'},
  {'name':'edit_plan_json','prompt':'Return one valid JSON object only, with no Markdown. Use exactly these keys: version, canvas, clips, captions, audio, effects. Set version to 1; canvas to {width:1080,height:1920,fps:30}; clips to [{start:0,end:10}]; captions to true; audio to []; effects to []. Do not add any other keys.','model':'@cf/google/gemma-4-26b-a4b-it','check':'json'},
 ]
+def post_quality_probe(payload,timeout,retry_empty_model=False):
+ response=None
+ for attempt in range(3 if retry_empty_model else 1):
+  response=requests.post(BASE+'/internal/quality-probe',headers={'content-type':'application/json','x-jarvis-ingest-token':TOKEN},json=payload,timeout=timeout)
+  if not retry_empty_model or response.status_code!=503:
+   return response
+  try:body=response.json()
+  except Exception:return response
+  if body.get('error_code')!='QUALITY_PROBE_FAILED' or body.get('upstream_error')!='empty_model_response' or attempt>=2:
+   return response
+  time.sleep(1+attempt)
+ return response
+
 results=[]
 def has_tamil(value):
  return any('\u0B80' <= ch <= '\u0BFF' for ch in value)
@@ -35,18 +48,6 @@ asr_report_path=next(Path('.').rglob('asr-benchmark.txt'),None)
 tts_report_path=next(Path('.').rglob('piper-rasa-benchmark.txt'),None)
 if asr_report_path is None or tts_report_path is None:
  raise SystemExit('Missing emulator ASR or Piper TTS benchmark artifact')
-def post_quality_probe(payload,timeout,retry_empty_model=False):
- response=None
- for attempt in range(3 if retry_empty_model else 1):
-  response=requests.post(BASE+'/internal/quality-probe',headers={'content-type':'application/json','x-jarvis-ingest-token':TOKEN},json=payload,timeout=timeout)
-  if not retry_empty_model or response.status_code!=503:
-   return response
-  try:body=response.json()
-  except Exception:return response
-  if body.get('error_code')!='QUALITY_PROBE_FAILED' or body.get('upstream_error')!='empty_model_response' or attempt>=2:
-   return response
-  time.sleep(1+attempt)
- return response
 
 def read_metrics(path):
  values={}
