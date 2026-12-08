@@ -1339,7 +1339,8 @@ class MainActivity:ComponentActivity(){
                             }
                         }
                     }
-                    val onGeminiFallback:(String)->Unit = {reason->
+                    lateinit var onGeminiFallback:(String)->Unit
+                    onGeminiFallback = {reason->
                         main.post{
                             if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
                                 val attempt=geminiRetryCount.incrementAndGet()

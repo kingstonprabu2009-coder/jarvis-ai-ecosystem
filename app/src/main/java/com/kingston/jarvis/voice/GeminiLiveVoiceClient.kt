@@ -204,7 +204,7 @@ class GeminiLiveVoiceClient(
                     offset += written
                 }
                 if (offset == pcm.size && isCurrent(turn)) {
-                    android.util.Log.i("JarvisGeminiAudio", "audio_chunk_written bytes=$offset state=${output.state} playState=${output.playState} volume=${output.getVolume()}")
+                    android.util.Log.i("JarvisGeminiAudio", "audio_chunk_written bytes=$offset state=${output.state} playState=${output.playState} configured_volume=${AudioTrack.getMaxVolume()}")
                     val first = synchronized(lock) {
                         if (active !== turn || turn.finished || turn.gotAudio) false
                         else { turn.gotAudio = true; true }
@@ -235,7 +235,7 @@ class GeminiLiveVoiceClient(
                 it.play()
                 track = it
                 val audioManager=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                android.util.Log.i("JarvisGeminiAudio", "AudioTrack started state=${it.state} playState=${it.playState} sampleRate=24000 buffer=${maxOf(minimum, 4_800)} trackVolume=${it.getVolume()} mediaVolume=${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)} mode=${audioManager.mode} outputs=${audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString { device -> "${device.type}:${device.productName}" }}")
+                android.util.Log.i("JarvisGeminiAudio", "AudioTrack started state=${it.state} playState=${it.playState} sampleRate=24000 buffer=${maxOf(minimum, 4_800)} trackVolume=${AudioTrack.getMaxVolume()} mediaVolume=${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)} mode=${audioManager.mode} outputs=${audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString { device -> "${device.type}:${device.productName}" }}")
             }
     }
 
