@@ -637,7 +637,6 @@ class MainActivity:ComponentActivity(){
     val liveCommandScope=rememberCoroutineScope()
     val audioManager=remember{context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager}
     val ttsCaptureState=remember{java.util.concurrent.atomic.AtomicReference(com.kingston.jarvis.voice.TtsCaptureSnapshot())}
-    val activeLiveSpeechStream=remember{java.util.concurrent.atomic.AtomicReference<com.kingston.jarvis.voice.MultilingualSpeechTts.StreamingSession?>(null)}
     fun logLiveAudioRoute(stage:String) {
         val route=if(Build.VERSION.SDK_INT>=31) audioManager.communicationDevice?.let { "${it.type}:${it.productName}" } ?: "none" else "legacy_sco=${audioManager.isBluetoothScoOn}; speaker=${audioManager.isSpeakerphoneOn}"
         val mediaVolume=audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -683,7 +682,7 @@ class MainActivity:ComponentActivity(){
                         if(liveSessionActive){
                             audioInterrupted=true
                             interruptedStage=voiceSessionGate.currentStage()
-                            if(interruptedStage==VoiceStage.SPEAKING)multilingualTts.stopSpeaking()
+                            if(interruptedStage==VoiceStage.SPEAKING)geminiLive.cancelTurn()
                             ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
                             logVoiceEvent("audio_focus", "focus_lost change=$change media_volume=${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}")
                             logLiveAudioRoute("audio focus lost")
@@ -707,24 +706,6 @@ class MainActivity:ComponentActivity(){
             sherpaAsrReady=result.isSuccess
             sherpaAsrStatus=if(result.isSuccess)"Ready · sherpa-onnx Tamil/Tanglish streaming · 320 ms chunks" else "Unavailable · ${result.exceptionOrNull()?.message?:"model load failed"} · Cloud Whisper fallback"
         }}
-    }
-    LaunchedEffect(multilingualTts, authenticated, sherpaAsrReady, sherpaAsrStatus){
-        val asrLoadComplete=sherpaAsrReady || sherpaAsrStatus.startsWith("Unavailable")
-        if(authenticated && asrLoadComplete && !ttsController.isReady()){
-            ttsWarmStatus="Preloading the single offline Piper Rasa voice…"
-            ttsEngineStatus=ttsWarmStatus
-            val started=SystemClock.elapsedRealtime()
-            multilingualTts.prepare{ready,error->
-                val elapsed=SystemClock.elapsedRealtime()-started
-                ttsWarmReady=ready
-                ttsPrewarmMs=elapsed
-                ttsWarmStatus=if(ready)"Ready · Piper Rasa loaded in ${elapsed} ms" else "Preload failed · ${error.ifBlank{"voice model unavailable"}}"
-                ttsEngineStatus=ttsWarmStatus
-            }
-        } else if(ttsController.isReady()){
-            ttsWarmReady=true
-            ttsWarmStatus="Ready · warm Piper Rasa single voice"
-        }
     }
     DisposableEffect(ttsController,micCapture,sherpaAsr,audioManager,audioFocusRequest){onDispose{
         setupWizardActive=false
@@ -752,9 +733,7 @@ class MainActivity:ComponentActivity(){
         cloud.cancelVoiceRequests()
         geminiLive.stopSession()
         pendingYouTubeSongQuery=null
-        multilingualTts.stopSpeaking()
         ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
-        activeLiveSpeechStream.getAndSet(null)?.cancel()
         activeSpeechText=null
         releaseLiveAudioRoute()
         audioInterrupted=false
@@ -817,42 +796,66 @@ class MainActivity:ComponentActivity(){
         main.postDelayed({ if (liveSessionActive && liveSessionId == sessionId && voiceSessionGate.isActive(sessionId) && !audioInterrupted) startVoiceCapture() }, delayMs)
     }
     fun speakLive(sessionId:Int,speechText:String, replyEpoch:Long?=null){
-        activeSpeechText=speechText
-        if(audioInterrupted){ttsStepStatus="TTS PAUSED · waiting for audio focus";return}
-        voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
-        logVoiceEvent("state", "SPEAKING")
-        logVoiceEvent("tts_start", "single voice reply epoch=${replyEpoch ?: -1L}")
-        logLiveAudioRoute("single TTS requested")
-        ttsStepStatus="TTS: Preparing speech"
-        multilingualTts.setSpeechSpeed(speechSpeed)
-        multilingualTts.setSpeechGain(speechGain)
+        val cleanSpeech=speechText.trim()
+        if(cleanSpeech.isBlank())return
+        activeSpeechText=cleanSpeech
+        if(audioInterrupted){ttsStepStatus="GEMINI LIVE PAUSED · waiting for audio focus";return}
         val replyStartedAtMs=SystemClock.elapsedRealtime()
-        multilingualTts.speak(speechText,onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{
-            ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,SystemClock.elapsedRealtime(),speechText))
-            logLiveAudioRoute("single TTS active")
-            if(replyEpoch==null || replyEpoch==liveReplyGeneration.get()) {
-                ttsFirstAudioMs=latency
-                val total=if(liveTurnStartedMs>0L)SystemClock.elapsedRealtime()-liveTurnStartedMs else -1L
-                liveStageTimings=(liveStageTimings+" · TTS first audio ${latency}ms"+(if(total>=0L)" · total-to-audio ${total}ms" else "" )).take(700)
-            }
-        }}){status->main.post{
-            ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
-            logLiveAudioRoute("single TTS ended")
-            if(liveSessionActive && liveSessionId==sessionId && !audioInterrupted && (replyEpoch==null || replyEpoch==liveReplyGeneration.get())){
-                activeSpeechText=null
-                responseInFlight=false
-                liveUtteranceJoiner.finishReply()
-                logVoiceEvent("tts_end", status)
-                logVoiceEvent("reply_latency", "total_ms=${SystemClock.elapsedRealtime()-replyStartedAtMs}")
-                ttsStepStatus=status
-                val speechComplete=status==com.kingston.jarvis.voice.SpeechStatusPolicy.COMPLETE
-                val speechCancelled=status==com.kingston.jarvis.voice.SpeechStatusPolicy.CANCELLED
-                audioOutputStatus=if(speechComplete)"AUDIO OUTPUT: Complete" else if(speechCancelled)"AUDIO OUTPUT: Cancelled" else "AUDIO OUTPUT: Unavailable"
-                if(!speechComplete && !speechCancelled) showLiveReplyFailure(liveTranscript.lastOrNull()?.first.orEmpty(),status)
-                mode=if(speechComplete||speechCancelled)0 else 5
-                retryListening(sessionId,if(speechComplete||speechCancelled)350L else 1200L)
-            }
-        }}
+        var retryCount=0
+        fun sendGeminiTurn(){
+            if(!liveSessionActive || liveSessionId!=sessionId || (replyEpoch!=null && replyEpoch!=liveReplyGeneration.get()))return
+            voiceSessionGate.transition(sessionId,VoiceStage.THINKING)
+            ttsStepStatus="GEMINI LIVE: Connecting · audio pending"
+            audioOutputStatus="AUDIO OUTPUT: Waiting for Gemini Live PCM"
+            logVoiceEvent("gemini_text_send","chars=${cleanSpeech.length} · retry=$retryCount")
+            geminiLive.speak(cleanSpeech,onFirstAudio={latency->main.post{
+                if(liveSessionActive && liveSessionId==sessionId && !audioInterrupted && (replyEpoch==null || replyEpoch==liveReplyGeneration.get())){
+                    ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,SystemClock.elapsedRealtime(),cleanSpeech))
+                    logLiveAudioRoute("Gemini Live first PCM chunk")
+                    voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                    logVoiceEvent("state","SPEAKING · Gemini PCM written")
+                    ttsFirstAudioMs=latency
+                    val total=if(liveTurnStartedMs>0L)SystemClock.elapsedRealtime()-liveTurnStartedMs else -1L
+                    liveStageTimings=(liveStageTimings+" · Gemini first PCM ${latency}ms"+(if(total>=0L)" · total-to-audio ${total}ms" else "")).take(700)
+                    ttsStepStatus="GEMINI LIVE: Speaking · first PCM written"
+                    audioOutputStatus="AUDIO OUTPUT: Gemini Live PCM playing"
+                    mode=3
+                }
+            }},onComplete={main.post{
+                if(liveSessionActive && liveSessionId==sessionId && !audioInterrupted && (replyEpoch==null || replyEpoch==liveReplyGeneration.get())){
+                    ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
+                    activeSpeechText=null
+                    responseInFlight=false
+                    liveUtteranceJoiner.finishReply()
+                    logVoiceEvent("gemini_complete","elapsed_ms=${SystemClock.elapsedRealtime()-replyStartedAtMs}")
+                    ttsStepStatus="GEMINI LIVE: Reply complete"
+                    audioOutputStatus="AUDIO OUTPUT: Complete"
+                    mode=0
+                    retryListening(sessionId,350L)
+                }
+            }},onFallback={reason->main.post{
+                if(liveSessionActive && liveSessionId==sessionId && (replyEpoch==null || replyEpoch==liveReplyGeneration.get())){
+                    logVoiceEvent("gemini_error","reason=$reason · retry=${retryCount+1}/1")
+                    if(retryCount<1){
+                        retryCount++
+                        ttsStepStatus="GEMINI LIVE ERROR: $reason · retrying"
+                        audioOutputStatus="AUDIO OUTPUT: Retry pending"
+                        main.postDelayed({sendGeminiTurn()},700L)
+                    }else{
+                        ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
+                        ttsStepStatus="GEMINI LIVE ERROR: $reason · retry failed"
+                        audioOutputStatus="AUDIO OUTPUT: Gemini Live unavailable"
+                        showLiveReplyFailure(liveTranscript.lastOrNull()?.first.orEmpty(),"Gemini Live audio failed: $reason")
+                        activeSpeechText=null
+                        responseInFlight=false
+                        liveUtteranceJoiner.finishReply()
+                        mode=5
+                        retryListening(sessionId,1200L)
+                    }
+                }
+            }})
+        }
+        sendGeminiTurn()
     }
     resumeAfterAudioFocus={
         if(liveSessionActive){
@@ -1298,81 +1301,8 @@ class MainActivity:ComponentActivity(){
                     val streamedReply=StringBuilder()
                     // No spoken filler acknowledgement: the first model sentence is the reply.
                     logVoiceEvent("tts_start", "stream queued")
-                    val speechStreamRef=java.util.concurrent.atomic.AtomicReference<com.kingston.jarvis.voice.MultilingualSpeechTts.StreamingSession?>(null)
                     val thinkingWatchdogRef=java.util.concurrent.atomic.AtomicReference<Runnable?>(null)
-                    val speechStream=multilingualTts.beginStreaming(
-                        onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},
-                        onSpeechText={spoken->
-                            val previous=ttsCaptureState.get()
-                            if(spoken.isBlank()) ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
-                            else ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,previous.startedAtMs,spoken))
-                        },
-                        onFirstAudio={latency->
-                            val firstAudioAtMs=SystemClock.elapsedRealtime()
-                            thinkingWatchdogRef.get()?.let { main.removeCallbacks(it) }
-                            turnTiming.markFirstAudio(firstAudioAtMs)
-                            val measuredTurn=turnTiming.snapshot()
-                            logVoiceEvent("turn_timing", "send_to_first_delta_ms=${measuredTurn.sendToFirstDeltaMs ?: "n/a"} · first_delta_to_first_audio_ms=${measuredTurn.firstDeltaToFirstAudioMs ?: "n/a"} · end_speech_to_first_audio_ms=${measuredTurn.endSpeechToFirstAudioMs ?: "n/a"}")
-                            main.post{
-                                logVoiceEvent("tts_start", "first audio ${latency}ms")
-                                val currentTts=ttsCaptureState.get()
-                                ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,SystemClock.elapsedRealtime(),currentTts.spokenText))
-                                logLiveAudioRoute("streamed TTS active")
-                                if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
-                                    voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
-                                    logVoiceEvent("state", "SPEAKING")
-                                    ttsFirstAudioMs=latency
-                                    val total=if(liveTurnStartedMs>0L)SystemClock.elapsedRealtime()-liveTurnStartedMs else -1L
-                                    val turnSummary=listOfNotNull(
-                                        measuredTurn.endSpeechToSendMs?.let{"end speech→send ${it}ms"},
-                                        measuredTurn.sendToFirstDeltaMs?.let{"send→first SSE ${it}ms"},
-                                        measuredTurn.firstDeltaToFirstAudioMs?.let{"first SSE→audio ${it}ms"},
-                                        measuredTurn.endSpeechToFirstAudioMs?.let{"end speech→first audio ${it}ms"}
-                                    ).joinToString(" · ")
-                                    liveStageTimings=(liveStageTimings+" · first streamed sentence audio ${latency}ms"+(if(total>=0L)" · total-to-audio ${total}ms" else "")+(if(turnSummary.isNotBlank())" · $turnSummary" else "")).take(700)
-                                    ttsStepStatus="TTS: Speaking first sentence"
-                                    mode=3
-                                }
-                            }
-                        },
-                        onComplete={main.post{
-
-                            thinkingWatchdogRef.get()?.let { main.removeCallbacks(it) }
-                            logVoiceEvent("tts_end", "stream complete")
-                            ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
-                            speechStreamRef.get()?.let{activeLiveSpeechStream.compareAndSet(it,null)}
-                            logLiveAudioRoute("streamed TTS ended")
-                            if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
-                                activeSpeechText=null
-                                responseInFlight=false
-                                liveUtteranceJoiner.finishReply()
-                                logVoiceEvent("reply_latency", "total_ms=${SystemClock.elapsedRealtime()-cloudStarted}")
-                                ttsStepStatus="TTS: Reply complete"
-                                audioOutputStatus="AUDIO OUTPUT: Complete"
-                                mode=0
-                                logVoiceEvent("state", "LISTENING")
-                                micStepStatus="MIC: Listening · persistent Live session"
-                                retryListening(sessionId,350L)
-                            }
-                        }},
-                        onError={failure->main.post{
-                            thinkingWatchdogRef.get()?.let { main.removeCallbacks(it) }
-                            logVoiceEvent("tts_end", "failed: $failure")
-                            ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
-                            speechStreamRef.get()?.let{activeLiveSpeechStream.compareAndSet(it,null)}
-                            if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
-                                activeSpeechText=null
-                                responseInFlight=false
-                                liveUtteranceJoiner.finishReply()
-                                ttsStepStatus="TTS FAILED: $failure"
-                                audioOutputStatus="AUDIO OUTPUT: Failed"
-                                showLiveReplyFailure(transcript,"TTS $failure")
-                                logVoiceEvent("reply_latency", "total_ms=${SystemClock.elapsedRealtime()-cloudStarted}")
-                                retryListening(sessionId,900L)
-                            }
-                        }},
-                        isCurrent={liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()}
-                    )
+                    val geminiRetryCount=java.util.concurrent.atomic.AtomicInteger(0)
                     val onGeminiFirstAudio:(Long)->Unit = {latency->
                         main.post{
                             if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
@@ -1394,8 +1324,6 @@ class MainActivity:ComponentActivity(){
                         main.post{
                             if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
                                 thinkingWatchdogRef.get()?.let{main.removeCallbacks(it)}
-                                speechStream.cancel()
-                                activeLiveSpeechStream.compareAndSet(speechStream,null)
                                 ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
                                 logVoiceEvent("tts_end","Gemini Live turn complete")
                                 logLiveAudioRoute("Gemini Live ended")
@@ -1414,21 +1342,25 @@ class MainActivity:ComponentActivity(){
                     val onGeminiFallback:(String)->Unit = {reason->
                         main.post{
                             if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
-                                logVoiceEvent("gemini_fallback","reason=$reason · switching this reply to Piper Rasa")
-                                ttsStepStatus="TTS: Gemini unavailable · Piper fallback"
-                                audioOutputStatus="AUDIO OUTPUT: Piper fallback"
-                                if(!speechStream.isCancelled){speechStream.append(streamedReply.toString());speechStream.finishIfCurrent{liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()}}
-                                else{
+                                val attempt=geminiRetryCount.incrementAndGet()
+                                logVoiceEvent("gemini_error","reason=$reason · retry=$attempt/1")
+                                ttsStepStatus="GEMINI LIVE ERROR: $reason · ${if(attempt<=1)"retrying" else "retry failed"}"
+                                audioOutputStatus="AUDIO OUTPUT: Gemini Live unavailable"
+                                if(attempt<=1 && streamedReply.isNotBlank()) {
+                                    main.postDelayed({
+                                        if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get())
+                                            geminiLive.speak(streamedReply.toString(),onGeminiFirstAudio,onGeminiComplete,onGeminiFallback)
+                                    },700L)
+                                } else {
+                                    showLiveReplyFailure(transcript,"Gemini Live audio failed: $reason")
                                     activeSpeechText=null
                                     responseInFlight=false
                                     liveUtteranceJoiner.finishReply()
-                                    retryListening(sessionId,350L)
+                                    retryListening(sessionId,1200L)
                                 }
                             }
                         }
                     }
-                    speechStreamRef.set(speechStream)
-                    activeLiveSpeechStream.set(speechStream)
                     val previousCloudRequestMs=lastCloudRequestMs.getAndSet(cloudStarted)
                     val firstDeltaTimeoutMs=com.kingston.jarvis.voice.VoiceActivityGate.firstDeltaDeadlineMs(cloudStarted,previousCloudRequestMs)
                     logVoiceEvent("reply_deadline", "first_delta_ms=$firstDeltaTimeoutMs · one automatic retry")
@@ -1441,8 +1373,6 @@ class MainActivity:ComponentActivity(){
                             logVoiceEvent("reply_watchdog", "20s THINKING deadline reached; cancel request and recover to speech/listening")
                             cloud.cancelVoiceRequests()
                             geminiLive.cancelTurn()
-                            speechStream.cancel()
-                            activeLiveSpeechStream.compareAndSet(speechStream,null)
                             activeSpeechText=null
                             responseInFlight=false
                             liveUtteranceJoiner.finishReply()
@@ -1501,8 +1431,6 @@ class MainActivity:ComponentActivity(){
                                     logVoiceEvent("reply_latency", "total_ms=$roundTrip")
                                     main.removeCallbacks(thinkingWatchdog)
                                     logVoiceEvent("error", answer)
-                                    speechStream.cancel()
-                                    activeLiveSpeechStream.compareAndSet(speechStream,null)
                                     logVoiceEvent("tts_end", "cancelled by cloud error")
                                     activeSpeechText=null
                                     showLiveReplyFailure(transcript,answer)
@@ -1524,6 +1452,8 @@ class MainActivity:ComponentActivity(){
                                     saveLiveHistory(context,liveTranscript)
                                     modelLabel="STREAMING MODEL RESPONSE · $model"
                                     if(replyEpoch==liveReplyGeneration.get()) activeSpeechText=answer
+                                    streamedReply.setLength(0)
+                                    streamedReply.append(answer)
                                     if(streamedReply.isBlank()) {
                                         streamedReply.append(answer)
                                         val items=liveTranscript.toMutableList()
@@ -1533,12 +1463,10 @@ class MainActivity:ComponentActivity(){
                                     }
                                     if(replyEpoch==liveReplyGeneration.get()) {
                                         mode=3
-                                        if(!speechStream.isCancelled){
-                                            geminiLive.speak(answer,onGeminiFirstAudio,onGeminiComplete,onGeminiFallback)
-                                        }else { responseInFlight=false; liveUtteranceJoiner.finishReply(); retryListening(sessionId,350L) }
+                                        geminiLive.speak(answer,onGeminiFirstAudio,onGeminiComplete,onGeminiFallback)
                                     }
                                 }
-                            }else if(!liveSessionActive || liveSessionId!=sessionId) speechStream.cancel()
+                            }
                         }
                     })
                 }
@@ -1588,8 +1516,6 @@ class MainActivity:ComponentActivity(){
                                 micStepStatus="MIC: Listening · 16 kHz persistent session"
                                 if(responseInFlight){
                                     geminiLive.cancelTurn()
-                                    activeLiveSpeechStream.getAndSet(null)?.cancel()
-                                    multilingualTts.stopSpeaking()
                                     ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
                                     logVoiceEvent("tts_end", "audio interrupted by sustained user speech; reply text stream continues")
                                     activeSpeechText=null
