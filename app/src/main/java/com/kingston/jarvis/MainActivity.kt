@@ -314,6 +314,7 @@ class MainActivity:ComponentActivity(){
         /** Instrumentation-only dependency seam; production defaults to Gemini Live. */
         @Volatile var voiceEngineFactoryForTests: (() -> VoiceEngine)? = null
         @Volatile var directAsrInjectionForTests: Boolean = false
+        fun isDirectAsrInjectionEnabled(): Boolean = BuildConfig.DEBUG && directAsrInjectionForTests
     }
     @Volatile var debugVoiceEngine: VoiceEngine? = null
     @Volatile var debugAsrTextInjector: ((String) -> Unit)? = null
@@ -790,7 +791,7 @@ class MainActivity:ComponentActivity(){
     }
     lateinit var startVoiceCapture: () -> Unit
     fun retryListening(sessionId: Int, delayMs: Long = 900L) {
-        if (MainActivity.directAsrInjectionForTests) {
+        if (MainActivity.isDirectAsrInjectionEnabled()) {
             voiceSessionGate.transition(sessionId, VoiceStage.LISTENING)
             logVoiceEvent("state", "LISTENING · CI direct ASR text injection")
             mode=1
@@ -1484,8 +1485,8 @@ class MainActivity:ComponentActivity(){
             }
         }
     }
-    DisposableEffect(hostActivity, liveSessionActive, liveSessionId, MainActivity.directAsrInjectionForTests) {
-        if (hostActivity != null && MainActivity.directAsrInjectionForTests && liveSessionActive) {
+    DisposableEffect(hostActivity, liveSessionActive, liveSessionId, MainActivity.isDirectAsrInjectionEnabled()) {
+        if (hostActivity != null && MainActivity.isDirectAsrInjectionEnabled() && liveSessionActive) {
             val injectionSessionId=liveSessionId
             hostActivity.debugAsrTextInjector = { rawText ->
                 main.post {
@@ -1639,7 +1640,7 @@ class MainActivity:ComponentActivity(){
         }
     }
     fun beginListeningAfterStart() {
-        if (MainActivity.directAsrInjectionForTests) {
+        if (MainActivity.isDirectAsrInjectionEnabled()) {
             voiceSessionGate.transition(liveSessionId,VoiceStage.LISTENING)
             logVoiceEvent("state","LISTENING · CI direct ASR text injection")
             mode=1
@@ -1838,7 +1839,7 @@ class MainActivity:ComponentActivity(){
                                         stop={stopVoiceSession()},
                                         releaseWhenDisposed={geminiLive.close();multilingualTts.release();micCapture.shutdown();sherpaAsr.release()}
                                     )
-                                    if(MainActivity.directAsrInjectionForTests || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) requestNotificationPermissionThenStart()
+                                    if(MainActivity.isDirectAsrInjectionEnabled() || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) requestNotificationPermissionThenStart()
                                     else if(micPermissionAsked) { stopVoiceSession();micStepStatus="MIC BLOCKED: Open App info → Permissions → Microphone to allow access." }
                                     else showMicExplanation=true
                                 }
