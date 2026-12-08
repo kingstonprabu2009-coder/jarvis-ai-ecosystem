@@ -126,15 +126,11 @@ import com.kingston.jarvis.ui.AdminInvitePanel
 import com.kingston.jarvis.ui.AdminCrashReportsPanel
 import com.kingston.jarvis.voice.VoiceAvailability
 import com.kingston.jarvis.voice.VoiceEngine
-import com.kingston.jarvis.voice.PiperRasaTamilTts
 import com.kingston.jarvis.voice.LiveVoiceForegroundService
 import com.kingston.jarvis.voice.LiveSessionRuntime
-import com.kingston.jarvis.voice.MultilingualSpeechTts
-import com.kingston.jarvis.voice.SpeechSpeed
 import com.kingston.jarvis.voice.MicrophoneCapture
 import com.kingston.jarvis.voice.TranscriptCapture
 import com.kingston.jarvis.voice.SherpaTamilAsr
-import com.kingston.jarvis.voice.TamilSpeechText
 import com.kingston.jarvis.voice.LocalCommandRouter
 import com.kingston.jarvis.voice.VoiceSessionGate
 import com.kingston.jarvis.voice.VoiceStage
@@ -322,7 +318,6 @@ class MainActivity:ComponentActivity(){
     @Volatile var debugOrbFrameMs: Float = 0f
     @Volatile var debugOrbFps: Int = 0
     @Volatile var debugSherpaAsr: SherpaTamilAsr? = null
-    @Volatile var debugPiperTts: PiperRasaTamilTts? = null
     private var renderStatus by mutableStateOf("No render started")
     private var selectedVideoUris by mutableStateOf(emptyList<Uri>())
     private var selectedOverlayVideoUris by mutableStateOf(emptyList<Uri>())
@@ -355,10 +350,10 @@ class MainActivity:ComponentActivity(){
         getSharedPreferences("jarvis_daily_commands_v1",MODE_PRIVATE).edit().remove("pending_action").remove("pending_number").remove("pending_text").remove("contact_candidates").apply()
         getSharedPreferences("jarvis_reference_style_library_v1",MODE_PRIVATE).edit().remove("pending_delete").apply()
         getSharedPreferences("jarvis_watch_learn_v1",MODE_PRIVATE).edit().putBoolean("discard_pending",false).putBoolean("learn_active",false).apply()
-        setContent{JarvisApp(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFolder={pickWorkspaceFolder.launch(null)},workspaceFolderRevision=workspaceFolderRevision,selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it},onTtsCreated={debugPiperTts=it})}}
+        setContent{JarvisApp(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFolder={pickWorkspaceFolder.launch(null)},workspaceFolderRevision=workspaceFolderRevision,selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it})}}
 }
 
-@Composable private fun JarvisApp(onPickVideo:()->Unit,onPickOverlayVideo:()->Unit,onPickSfx:()->Unit,onPickWorkspaceFolder:()->Unit,workspaceFolderRevision:Int,selectedVideoUris:List<Uri>,selectedOverlayVideoUris:List<Uri>,onOverlayVideoConsumed:()->Unit,selectedSfxUris:List<Uri>,onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit,onTtsCreated:(PiperRasaTamilTts)->Unit){
+@Composable private fun JarvisApp(onPickVideo:()->Unit,onPickOverlayVideo:()->Unit,onPickSfx:()->Unit,onPickWorkspaceFolder:()->Unit,workspaceFolderRevision:Int,selectedVideoUris:List<Uri>,selectedOverlayVideoUris:List<Uri>,onOverlayVideoConsumed:()->Unit,selectedSfxUris:List<Uri>,onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     var backupStatus by remember{mutableStateOf("No local backup yet")}
     var pendingRestoreJson by remember{mutableStateOf<String?>(null)}
@@ -381,8 +376,6 @@ class MainActivity:ComponentActivity(){
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
     remember(context){com.kingston.jarvis.control.TamilCorrectionMemory.initialize(context)}
     val voicePrefs=remember{context.getSharedPreferences("jarvis_voice_prefs_v1",android.content.Context.MODE_PRIVATE)}
-    var speechSpeed by remember{mutableStateOf(SpeechSpeed.clamp(voicePrefs.getFloat("speech_speed",SpeechSpeed.DEFAULT)))}
-    var speechGain by remember{mutableFloatStateOf(voicePrefs.getFloat("speech_gain",com.kingston.jarvis.voice.PcmGainLimiter.DEFAULT_GAIN).coerceIn(0.5f,2.5f))}
     val initialLivePauseSeconds=remember(voicePrefs){
         val alreadyMigrated=voicePrefs.getBoolean("live_pause_default_migrated_2_0",false)
         val stored=if(voicePrefs.contains("live_pause_seconds"))voicePrefs.getFloat("live_pause_seconds",2.0f) else null
@@ -397,13 +390,14 @@ class MainActivity:ComponentActivity(){
     var modelChoice by remember{mutableStateOf(settingsPrefs.getString("model","Cloud")?:"Cloud")}
     var themeChoice by remember{mutableStateOf(settingsPrefs.getString("theme","Dark")?.let{if(it=="System")"Dark" else it}?:"Dark")}
     var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
-    var ttsEngineStatus by remember{mutableStateOf("Piper Rasa Male · preparing offline Tamil voice.")}
+    var voiceEngineStatus by remember{mutableStateOf("Gemini Live voice · waiting for an authenticated session.")}
     val cloud=remember{CloudBrainClient(context)}
     val hostActivity=context as? MainActivity
     val geminiLive: VoiceEngine = remember(context,cloud){
         (MainActivity.voiceEngineFactoryForTests?.invoke() ?: com.kingston.jarvis.voice.GeminiLiveVoiceClient(context,{cloud.endpoint()},{cloud.token()}))
             .also { hostActivity?.debugVoiceEngine=it }
     }
+    fun updateVoiceStatusOnMain(block:()->Unit){android.os.Handler(android.os.Looper.getMainLooper()).post(block)}
     val searchStore=remember{SearchStore(context)}
     var searchItems by remember{mutableStateOf(searchStore.latest())}
     var searchSummary by remember{mutableStateOf("Voice command: search <topic> · night search on/off") }
@@ -429,8 +423,6 @@ class MainActivity:ComponentActivity(){
     var auditStatus by remember{mutableStateOf("Not run")}
     val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
-    val ttsController=remember{PiperRasaTamilTts(context).also(onTtsCreated)}
-    val multilingualTts=remember(ttsController){MultilingualSpeechTts(ttsController)}
     val setupPrefs=remember{context.getSharedPreferences("jarvis_setup_wizard_v1",android.content.Context.MODE_PRIVATE)}
     var setupWizardActive by remember{mutableStateOf(false)}
     var setupWizardStep by remember{mutableIntStateOf(-1)}
@@ -441,25 +433,35 @@ class MainActivity:ComponentActivity(){
         if(next==null){
             setupWizardActive=false;setupWizardStep=steps.size
             setupPrefs.edit().putBoolean("completed",true).apply()
-            multilingualTts.speak("Setup complete. JARVIS permissions status check mudinjiduchu.",callback={})
+            geminiLive.speak("Setup complete. JARVIS permissions status check mudinjiduchu.",
+                onFirstAudio={updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live speaking"}},
+                onComplete={updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live ready"}},
+                onFallback={reason->updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live error · $reason"}})
             return
         }
         setupWizardStep=next
         val step=steps[next]
         val prompt="Setup step ${next+1} of ${steps.size}. ${step.prompt}. Settings open aagum; neenga permission allow pannitu JARVIS-ku thirumbi vaanga. Skip panna setup skip sollunga."
-        multilingualTts.speak(prompt,callback={
-            if(setupWizardActive && setupWizardStep==next && !step.granted){runCatching{com.kingston.jarvis.control.VoiceSetupWizard.openSettings(context,step)}}
-        })
+        geminiLive.speak(prompt,
+            onFirstAudio={updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live speaking"}},
+            onComplete={updateVoiceStatusOnMain{
+                voiceEngineStatus="Gemini Live ready"
+                if(setupWizardActive && setupWizardStep==next && !step.granted){runCatching{com.kingston.jarvis.control.VoiceSetupWizard.openSettings(context,step)}}
+            }},
+            onFallback={reason->updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live error · $reason"}})
     }
     fun startSetupWizard(restart:Boolean=false){
         setupWizardActive=true
         setupWizardStep=if(restart)0 else setupWizardStep.coerceAtLeast(0)
         setupPrefs.edit().putBoolean("started",true).apply()
-        if(ttsController.isReady())speakSetupStep() else multilingualTts.prepare{ready,_->if(setupWizardActive){if(ready)speakSetupStep()else multilingualTts.speak("Offline voice ready illa; setup later retry pannunga.",callback={})}}
+        speakSetupStep()
     }
     LaunchedEffect(Unit){
         val pending=com.kingston.jarvis.safety.BackgroundResourceGuard.consumePendingSpeech(context)
-        if(!pending.isNullOrBlank())multilingualTts.speak(pending,callback={})
+        if(!pending.isNullOrBlank())geminiLive.speak(pending,
+            {updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live speaking"}},
+            {updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live ready"}},
+            {reason->updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live error · $reason"}})
         if(!setupPrefs.getBoolean("completed",false) && !setupPrefs.getBoolean("skipped",false) && !setupPrefs.getBoolean("started",false))startSetupWizard()
     }
     var orbView by remember{mutableStateOf<OrbView?>(null)}
@@ -579,7 +581,7 @@ class MainActivity:ComponentActivity(){
     var micStepStatus by remember{mutableStateOf(if(micPermissionGranted)"MIC: Permission granted · waiting for capture" else "MIC: Permission not granted")}
     var sttStepStatus by remember{mutableStateOf("STT: On-device sherpa-onnx Tamil streaming")}
     var brainStepStatus by remember{mutableStateOf("CLOUD BRAIN: Waiting for transcript")}
-    var ttsStepStatus by remember{mutableStateOf("TTS: Piper Rasa single voice · offline") }
+    var voiceOutputStatus by remember{mutableStateOf("GEMINI LIVE: Voice output idle") }
     var audioOutputStatus by remember{mutableStateOf("AUDIO OUTPUT: Idle")}
     var neuronUsageSummary by remember{mutableStateOf("Daily budget not loaded")}
     var liveSessionActive by remember{mutableStateOf(LiveSessionRuntime.isActive)}
@@ -610,9 +612,6 @@ class MainActivity:ComponentActivity(){
     var frameMs by remember{mutableFloatStateOf(0f)}
     var fps by remember{mutableIntStateOf(0)}
     var ttsFirstAudioMs by remember{mutableStateOf<Long?>(null)}
-    var ttsWarmReady by remember{mutableStateOf(ttsController.isReady())}
-    var ttsWarmStatus by remember{mutableStateOf("Waiting for authenticated session")}
-    var ttsPrewarmMs by remember{mutableStateOf<Long?>(null)}
     var cloudRoundTripMs by remember{mutableStateOf<Long?>(null)}
     var cloudWorkerMs by remember{mutableStateOf<Long?>(null)}
     var liveStageTimings by remember{mutableStateOf("not measured")}
@@ -716,10 +715,10 @@ class MainActivity:ComponentActivity(){
             sherpaAsrStatus=if(result.isSuccess)"Ready · sherpa-onnx Tamil/Tanglish streaming · 320 ms chunks" else "Unavailable · ${result.exceptionOrNull()?.message?:"model load failed"} · Cloud Whisper fallback"
         }}
     }
-    DisposableEffect(ttsController,micCapture,sherpaAsr,audioManager,audioFocusRequest,geminiLive){onDispose{
+    DisposableEffect(micCapture,sherpaAsr,audioManager,audioFocusRequest,geminiLive){onDispose{
         setupWizardActive=false
         if(LiveSessionRuntime.isActive && ownsLiveSessionState) LiveSessionRuntime.markActivityDisposed()
-        else { geminiLive.close();audioManager.abandonAudioFocusRequest(audioFocusRequest);multilingualTts.release();micCapture.shutdown();sherpaAsr.release() }
+        else { geminiLive.close();audioManager.abandonAudioFocusRequest(audioFocusRequest);micCapture.shutdown();sherpaAsr.release() }
     }}
     val keyboard=LocalSoftwareKeyboardController.current
     val stopVoiceSession:()->Unit = {
@@ -755,7 +754,7 @@ class MainActivity:ComponentActivity(){
         micStepStatus="MIC: Session stopped"
         sttStepStatus="STT: Stopped"
         brainStepStatus="CLOUD BRAIN: Stopped"
-        ttsStepStatus="TTS: Stopped"
+        voiceOutputStatus="GEMINI LIVE: Stopped"
         audioOutputStatus="AUDIO OUTPUT: Stopped"
         backgroundServiceStatus="BACKGROUND LIVE: stopped"
     }
@@ -782,7 +781,10 @@ class MainActivity:ComponentActivity(){
                     if(current?.granted==true){setupWizardStep++;speakSetupStep()}
                 }
                 val queued=com.kingston.jarvis.safety.BackgroundResourceGuard.consumePendingSpeech(context)
-                if(!queued.isNullOrBlank())multilingualTts.speak(queued,callback={})
+                if(!queued.isNullOrBlank())geminiLive.speak(queued,
+                    {updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live speaking"}},
+                    {updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live ready"}},
+                    {reason->updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live error · $reason"}})
             }
             if (event == Lifecycle.Event.ON_STOP && liveSessionActive && !LiveSessionRuntime.foregroundServiceActive) { if(!LiveSessionRuntime.requestStop()) stopVoiceSession() }
         }
@@ -815,13 +817,13 @@ class MainActivity:ComponentActivity(){
         val cleanSpeech=speechText.trim()
         if(cleanSpeech.isBlank())return
         activeSpeechText=cleanSpeech
-        if(audioInterrupted){ttsStepStatus="GEMINI LIVE PAUSED · waiting for audio focus";return}
+        if(audioInterrupted){voiceOutputStatus="GEMINI LIVE PAUSED · waiting for audio focus";return}
         val replyStartedAtMs=SystemClock.elapsedRealtime()
         var retryCount=0
         fun sendGeminiTurn(){
             if(!liveSessionActive || liveSessionId!=sessionId || (replyEpoch!=null && replyEpoch!=liveReplyGeneration.get()))return
             voiceSessionGate.transition(sessionId,VoiceStage.THINKING)
-            ttsStepStatus="GEMINI LIVE: Connecting · audio pending"
+            voiceOutputStatus="GEMINI LIVE: Connecting · audio pending"
             audioOutputStatus="AUDIO OUTPUT: Waiting for Gemini Live PCM"
             logVoiceEvent("gemini_text_send","chars=${cleanSpeech.length} · retry=$retryCount")
             geminiLive.speak(cleanSpeech,onFirstAudio={latency->main.post{
@@ -833,7 +835,7 @@ class MainActivity:ComponentActivity(){
                     ttsFirstAudioMs=latency
                     val total=if(liveTurnStartedMs>0L)SystemClock.elapsedRealtime()-liveTurnStartedMs else -1L
                     liveStageTimings=(liveStageTimings+" · Gemini first PCM ${latency}ms"+(if(total>=0L)" · total-to-audio ${total}ms" else "")).take(700)
-                    ttsStepStatus="GEMINI LIVE: Speaking · first PCM written"
+                    voiceOutputStatus="GEMINI LIVE: Speaking · first PCM written"
                     audioOutputStatus="AUDIO OUTPUT: Gemini Live PCM playing"
                     mode=3
                 }
@@ -844,7 +846,7 @@ class MainActivity:ComponentActivity(){
                     responseInFlight=false
                     liveUtteranceJoiner.finishReply()
                     logVoiceEvent("gemini_complete","elapsed_ms=${SystemClock.elapsedRealtime()-replyStartedAtMs}")
-                    ttsStepStatus="GEMINI LIVE: Reply complete"
+                    voiceOutputStatus="GEMINI LIVE: Reply complete"
                     audioOutputStatus="AUDIO OUTPUT: Complete"
                     mode=0
                     retryListening(sessionId,350L)
@@ -855,7 +857,7 @@ class MainActivity:ComponentActivity(){
                     retryCount++
                     val retryDelay=(700L shl (retryCount-1).coerceAtMost(4)).coerceAtMost(11_200L)
                     logVoiceEvent("gemini_error","reason=$reason · auto_retry=$retryCount · delay_ms=$retryDelay")
-                    ttsStepStatus="GEMINI LIVE ERROR: $reason · auto-retry #$retryCount"
+                    voiceOutputStatus="GEMINI LIVE ERROR: $reason · auto-retry #$retryCount"
                     audioOutputStatus="AUDIO OUTPUT: Reconnecting in ${retryDelay}ms · Live retained"
                     mode=2
                     main.postDelayed({sendGeminiTurn()},retryDelay)
@@ -1299,7 +1301,7 @@ class MainActivity:ComponentActivity(){
                     speakLive(sessionId,localAnswer,replyEpoch)
                 }else{
                     brainStepStatus="CLOUD BRAIN: JARVIS thinking…"
-                    ttsStepStatus="TTS: Waiting for the first complete streamed sentence"
+                    voiceOutputStatus="GEMINI LIVE: Waiting for the first complete streamed sentence"
                     audioOutputStatus="AUDIO OUTPUT: Streaming reply audio"
                     val cloudStarted=SystemClock.elapsedRealtime()
                     turnTiming.markSend(cloudStarted)
@@ -1324,7 +1326,7 @@ class MainActivity:ComponentActivity(){
                                 voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
                                 logVoiceEvent("state","SPEAKING")
                                 ttsFirstAudioMs=latency
-                                ttsStepStatus="TTS: Gemini Live · Tamil audio"
+                                voiceOutputStatus="GEMINI LIVE: Gemini Live · Tamil audio"
                                 audioOutputStatus="AUDIO OUTPUT: Gemini Live 24 kHz PCM"
                                 mode=3
                             }
@@ -1341,7 +1343,7 @@ class MainActivity:ComponentActivity(){
                                 responseInFlight=false
                                 liveUtteranceJoiner.finishReply()
                                 logVoiceEvent("reply_latency","total_ms=${SystemClock.elapsedRealtime()-cloudStarted}")
-                                ttsStepStatus="TTS: Gemini Live reply complete"
+                                voiceOutputStatus="GEMINI LIVE: Gemini Live reply complete"
                                 audioOutputStatus="AUDIO OUTPUT: Complete"
                                 mode=0
                                 micStepStatus="MIC: Listening · persistent Live session"
@@ -1355,7 +1357,7 @@ class MainActivity:ComponentActivity(){
                             if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
                                 val attempt=geminiRetryCount.incrementAndGet()
                                 logVoiceEvent("gemini_error","reason=$reason · retry=$attempt/1")
-                                ttsStepStatus="GEMINI LIVE ERROR: $reason · ${if(attempt<=1)"retrying" else "retry failed"}"
+                                voiceOutputStatus="GEMINI LIVE ERROR: $reason · ${if(attempt<=1)"retrying" else "retry failed"}"
                                 audioOutputStatus="AUDIO OUTPUT: Gemini Live unavailable"
                                 if(attempt<=1 && streamedReply.isNotBlank()) {
                                     main.postDelayed({
@@ -1449,7 +1451,7 @@ class MainActivity:ComponentActivity(){
                                     mode=0
                                     responseInFlight=false
                                     liveUtteranceJoiner.finishReply()
-                                    ttsStepStatus="TTS: No reply audio queued"
+                                    voiceOutputStatus="GEMINI LIVE: No reply audio queued"
                                     retryListening(sessionId,900L)
                                 }else{
                                     com.kingston.jarvis.brain.CommonAnswerCache.put(transcript, answer)
@@ -1530,7 +1532,7 @@ class MainActivity:ComponentActivity(){
                 micStepStatus="MIC: Listening · 16 kHz mono"
                 sttStepStatus=if(sherpaAsrReady)"STT: Local sherpa-onnx streaming" else "STT: Preparing · Cloud Whisper fallback available"
                 brainStepStatus="CLOUD BRAIN: Waiting for transcript"
-                ttsStepStatus="TTS: Waiting for cloud answer"
+                voiceOutputStatus="GEMINI LIVE: Waiting for cloud answer"
                 audioOutputStatus="AUDIO OUTPUT: Idle"
                 liveTranscript=liveTranscript+("Listening…" to "Listening…")
                 if(sherpaAsrReady) {
@@ -1551,7 +1553,7 @@ class MainActivity:ComponentActivity(){
                                     logVoiceEvent("tts_end", "audio interrupted by sustained user speech; reply text stream continues")
                                     activeSpeechText=null
                                     micStepStatus="MIC: Sustained user speech · TTS audio interrupted; reply text continues"
-                                    ttsStepStatus="TTS: Audio interrupted by user; text reply remains active"
+                                    voiceOutputStatus="GEMINI LIVE: Audio interrupted by user; text reply remains active"
                                     audioOutputStatus="AUDIO OUTPUT: Listening; reply text continues"
                                     mode=1
                                 }
@@ -1586,7 +1588,7 @@ class MainActivity:ComponentActivity(){
                                 micStepStatus="MIC/ASR FAILED: ${error.message?:error.javaClass.simpleName}"
                                 sttStepStatus="STT FAILED: local recognizer stopped"
                                 brainStepStatus="CLOUD BRAIN: Not started"
-                                ttsStepStatus="TTS: Not started"
+                                voiceOutputStatus="GEMINI LIVE: Not started"
                                 audioOutputStatus="AUDIO OUTPUT: Not started"
                                 if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
                                 mode=5
@@ -1614,7 +1616,7 @@ class MainActivity:ComponentActivity(){
                                         } else {
                                             sttStepStatus="STT FAILED: $detail"
                                             brainStepStatus="CLOUD BRAIN: Not started"
-                                            ttsStepStatus="TTS: Not started"
+                                            voiceOutputStatus="GEMINI LIVE: Not started"
                                             audioOutputStatus="AUDIO OUTPUT: Not started"
                                             if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
                                             mode=5
@@ -1627,7 +1629,7 @@ class MainActivity:ComponentActivity(){
                                 micStepStatus="MIC CAPTURE FAILED: ${error.message?:error.javaClass.simpleName}"
                                 sttStepStatus="STT: Not started"
                                 brainStepStatus="CLOUD BRAIN: Not started"
-                                ttsStepStatus="TTS: Not started"
+                                voiceOutputStatus="GEMINI LIVE: Not started"
                                 audioOutputStatus="AUDIO OUTPUT: Not started"
                                 if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
                                 mode=5
@@ -1837,7 +1839,7 @@ class MainActivity:ComponentActivity(){
                                     ownsLiveSession=true
                                     LiveSessionRuntime.activate(
                                         stop={stopVoiceSession()},
-                                        releaseWhenDisposed={geminiLive.close();multilingualTts.release();micCapture.shutdown();sherpaAsr.release()}
+                                        releaseWhenDisposed={geminiLive.close();micCapture.shutdown();sherpaAsr.release()}
                                     )
                                     if(MainActivity.isDirectAsrInjectionEnabled() || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) requestNotificationPermissionThenStart()
                                     else if(micPermissionAsked) { stopVoiceSession();micStepStatus="MIC BLOCKED: Open App info → Permissions → Microphone to allow access." }
@@ -2142,44 +2144,20 @@ class MainActivity:ComponentActivity(){
                             }
                         }
                     }
-                    "VOICE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                        Text("ONE MULTILINGUAL VOICE",color=cyan,fontSize=18.sp)
-                        Text("SELECTED · PIPER RASA MALE (MEDIUM)",color=green,fontSize=12.sp)
-                        Text("Offline neural TTS · sherpa-onnx 2.0.3 · 22,050 Hz · CPU",color=muted,fontSize=11.sp)
-                        Text("Status: $ttsEngineStatus",color=muted,fontSize=10.sp)
-                        Text("Speech speed · ${"%.2f".format(speechSpeed)}×",color=cyan,fontSize=12.sp)
-                        Slider(
-                            value=speechSpeed,
-                            onValueChange={speed->
-                                speechSpeed=SpeechSpeed.clamp(speed)
-                                voicePrefs.edit().putFloat("speech_speed",speechSpeed).apply()
-                                multilingualTts.setSpeechSpeed(speechSpeed)
-                            },
-                            valueRange=SpeechSpeed.MIN..SpeechSpeed.MAX,
-                            modifier=Modifier.fillMaxWidth().testTag("speech-speed-slider")
-                        )
-                        Text("Applies to the selected voice for every language · saved on this device",color=muted,fontSize=9.sp)
-                        Text("Jarvis voice volume · ${"%.1f".format(20.0 * kotlin.math.log10(speechGain.toDouble()))} dB",color=cyan,fontSize=12.sp)
-                        Slider(
-                            value=speechGain,
-                            onValueChange={gain->speechGain=gain.coerceIn(0.5f,2.5f);voicePrefs.edit().putFloat("speech_gain",speechGain).apply();multilingualTts.setSpeechGain(speechGain)},
-                            valueRange=0.5f..2.5f,
-                            modifier=Modifier.fillMaxWidth().testTag("speech-gain-slider")
-                        )
-                        Text("App voice gain only · soft limiter prevents digital clipping · Android system volume is unchanged",color=muted,fontSize=9.sp)
-                        Text("Warm engine: ${if(ttsWarmReady) "READY" else "LOADING"} · $ttsWarmStatus",color=muted,fontSize=10.sp)
+                    "VOICE"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        Text("GEMINI LIVE VOICE",color=cyan,fontSize=18.sp)
+                        Text("SELECTED · GEMINI LIVE · ta-IN",color=green,fontSize=12.sp)
+                        Text("Tamil, Tanglish and English use the same authenticated Gemini Live voice session.",color=muted,fontSize=11.sp)
+                        Text("Status: $voiceEngineStatus",color=muted,fontSize=10.sp)
                         OutlinedButton(onClick={
-                            ttsEngineStatus="Generating selected-voice Tamil + English sample…"
-                            multilingualTts.setSpeechSpeed(speechSpeed)
-                            multilingualTts.setSpeechGain(speechGain)
-                            multilingualTts.speak("வணக்கம். Hello. Naan JARVIS. Your app is ready.",onAmplitude={amp->orbView?.setVoiceAmplitude(amp)},onFirstAudio={latency->main.post{ttsFirstAudioMs=latency}} ){status->main.post{ttsEngineStatus=com.kingston.jarvis.voice.SpeechStatusPolicy.userFacing(status)}}
-                        },modifier=Modifier.fillMaxWidth()){Text("TEST SELECTED VOICE · TAMIL + ENGLISH")}
-                        Text("Voice model: tinisoft · Piper Tamil Rasa Male medium · CC-BY-4.0. One voice handles every language.",color=muted,fontSize=10.sp)
-                        Text("English words use a reviewed Tamil-script pronunciation lexicon. Unreviewed names may need a lexicon update; human listening verification is still pending.",color=muted,fontSize=9.sp)
-                        Text("Attribution: AI4Bharat Rasa expressive speech dataset; Varadhan et al., INTERSPEECH 2024. Full credit is recorded in SOURCES.md.",color=muted,fontSize=9.sp)
-                        Text("Phonemizer: piper-phonemize v1.6.1 (GPL-3.0-or-later). JARVIS source and corresponding notices are included in this repository.",color=muted,fontSize=9.sp)
+                            geminiLive.speak("வணக்கம். Hello. Naan JARVIS. Your app is ready.",
+                                onFirstAudio={updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live speaking"}},
+                                onComplete={updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live ready"}},
+                                onFallback={reason->updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live error · $reason"}})
+                        },modifier=Modifier.fillMaxWidth()){Text("TEST GEMINI LIVE VOICE · TAMIL + ENGLISH")}
+                        Text("English words stay in English; Tamil and Tanglish are sent as written. No local voice fallback or second English-only voice is selected.",color=muted,fontSize=10.sp)
                         Text("Tamil STT: ${voice.tamilStt().message}",color=muted,fontSize=10.sp)
-                        Text("One engine speaks Tamil, Tanglish and English. No second English-only engine. No additional voice has passed the bilingual pronunciation gate yet.",color=green,fontSize=10.sp)
+                        Text("Gemini Live needs an authenticated cloud session. Errors are shown; no local TTS fallback is used.",color=green,fontSize=10.sp)
                     }
                     "TASKS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         TextButton(onClick={tab="WORKSPACE"}){Text("← WORKSPACE",color=cyan)}
@@ -2280,7 +2258,7 @@ class MainActivity:ComponentActivity(){
                         Text("Test connection: $testConnectionStatus",color=muted,fontSize=10.sp)
                         TextButton(onClick={val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS voice diagnostics",LiveDiagnosticsLog.snapshot()))}){Text("COPY LAST 200 EVENTS",color=cyan,fontSize=10.sp)}
                         Text(diagnosticsText.takeLast(6000).ifBlank{"No voice events recorded yet."},color=muted,fontSize=8.sp)
-                        Text("Connection: $connectionStatus\nLocal ASR: $sherpaAsrStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker model: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nRender: $renderStatus",color=muted,fontSize=9.sp)
+                        Text("Connection: $connectionStatus\nLocal ASR: $sherpaAsrStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $voiceOutputStatus\nAudio: $audioOutputStatus\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker model: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nRender: $renderStatus",color=muted,fontSize=9.sp)
                         Text("LIVE device performance · NEEDS-USER-TEST",color=cyan,fontSize=11.sp)
                         Text("Orb FPS: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "waiting for live render"}\nGemini first audio: ${ttsFirstAudioMs?.let{"$it ms"}?:"not measured on this device"}\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLIVE stages: $liveStageTimings",color=muted,fontSize=9.sp)
                         TextButton(onClick={orbView?.resetFrameSamples()}){Text("RESET FPS SAMPLE RECORDING",color=cyan,fontSize=9.sp)}
@@ -2288,11 +2266,8 @@ class MainActivity:ComponentActivity(){
                     "SET"->{
                         if(!advancedSettingsOpen) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
                             Text("SETTINGS",color=cyan,fontSize=22.sp)
-                            Text("VOICE",color=cyan,fontSize=13.sp)
-                            Text("Speech speed · ${"%.2f".format(speechSpeed)}×",color=Color.White,fontSize=12.sp)
-                            Slider(value=speechSpeed,onValueChange={value->speechSpeed=SpeechSpeed.clamp(value);voicePrefs.edit().putFloat("speech_speed",speechSpeed).apply();multilingualTts.setSpeechSpeed(speechSpeed)},valueRange=SpeechSpeed.MIN..SpeechSpeed.MAX,modifier=Modifier.fillMaxWidth())
-                            Text("Voice volume · ${"%.1f".format(20.0*kotlin.math.log10(speechGain.toDouble()))} dB",color=Color.White,fontSize=12.sp)
-                            Slider(value=speechGain,onValueChange={gain->speechGain=gain.coerceIn(0.5f,2.5f);voicePrefs.edit().putFloat("speech_gain",speechGain).apply();multilingualTts.setSpeechGain(speechGain)},valueRange=0.5f..2.5f,modifier=Modifier.fillMaxWidth())
+                            Text("VOICE · GEMINI LIVE · ta-IN",color=cyan,fontSize=13.sp)
+                            Text("Status: $voiceEngineStatus",color=muted,fontSize=10.sp)
                             Text("THEME",color=cyan,fontSize=13.sp)
                             SettingChoice("Appearance",themeChoice){themeChoice=if(themeChoice=="Dark")"Deep Space" else "Dark";settingsPrefs.edit().putString("theme",themeChoice).apply()}
                             Text("ANIMATION",color=cyan,fontSize=13.sp)
@@ -2310,18 +2285,8 @@ class MainActivity:ComponentActivity(){
                         OutlinedButton(onClick={tab="PERMISSIONS"},modifier=Modifier.fillMaxWidth()){Text("MANAGE ALL APP PERMISSIONS") }
                         Text("Account",color=cyan,fontSize=14.sp)
                         Text(if(authenticated)"Signed in · cloud account active" else "Signed out",color=Color.White,fontSize=11.sp)
-                        Text("Voice",color=cyan,fontSize=14.sp)
-                        Text("Default voice: Piper Rasa Male · sherpa-onnx offline TTS",color=muted,fontSize=9.sp)
-                        Text("Voice model credit: tinisoft · CC-BY-4.0 · AI4Bharat Rasa",color=muted,fontSize=9.sp)
-                        Text("Voice status: $ttsEngineStatus",color=muted,fontSize=9.sp)
-                        Text("Jarvis voice volume · ${"%.1f".format(20.0 * kotlin.math.log10(speechGain.toDouble()))} dB",color=cyan,fontSize=12.sp)
-                        Slider(
-                            value=speechGain,
-                            onValueChange={gain->speechGain=gain.coerceIn(0.5f,2.5f);voicePrefs.edit().putFloat("speech_gain",speechGain).apply();multilingualTts.setSpeechGain(speechGain)},
-                            valueRange=0.5f..2.5f,
-                            modifier=Modifier.fillMaxWidth().testTag("settings-speech-gain-slider")
-                        )
-                        Text("App-only gain with soft limiter · Android system volume is unchanged",color=muted,fontSize=9.sp)
+                        Text("Voice · Gemini Live · ta-IN",color=cyan,fontSize=14.sp)
+                        Text("Voice status: $voiceEngineStatus",color=muted,fontSize=9.sp)
                         Text("Live end-of-speech pause · ${"%.1f".format(livePauseSeconds)} s",color=cyan,fontSize=12.sp)
                         Slider(
                             value=livePauseSeconds,
@@ -2335,7 +2300,6 @@ class MainActivity:ComponentActivity(){
                             modifier=Modifier.fillMaxWidth().testTag("live-pause-slider")
                         )
                         Text("Default 2.0 s · 0.25 s slider steps · short commands still finish quickly; incomplete phrases wait 2.5 s",color=muted,fontSize=9.sp)
-                        Text("Warm engine: ${if(ttsWarmReady) "READY" else "LOADING"} · $ttsWarmStatus",color=muted,fontSize=9.sp)
                         Text("Language",color=cyan,fontSize=14.sp)
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
                         Text("Tamil/Tanglish auto-correction · ON DEVICE · automatic backend active",color=green,fontSize=11.sp)

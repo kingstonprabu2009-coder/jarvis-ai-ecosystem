@@ -5,6 +5,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 BASE = os.environ.get("JARVIS_WORKER_URL", "https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev").rstrip("/")
 TOKEN = os.environ.get("JARVIS_BENCH_BEARER", "")
@@ -31,6 +32,8 @@ request = urllib.request.Request(
 try:
     with urllib.request.urlopen(request, timeout=360) as response:
         result = json.loads(response.read().decode())
+        if not DIAGNOSTICS_ONLY:
+            Path("gemini-live-bench.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(result, ensure_ascii=False, indent=2))
         passed = result.get("status") == "ok" and (DIAGNOSTICS_ONLY or result.get("gate_passed"))
         sys.exit(0 if passed else 1)

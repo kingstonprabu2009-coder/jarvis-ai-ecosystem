@@ -1,6 +1,0 @@
-# Direct benchmark imports plus Sherpa's lazy CJK text2token imports.
-numpy==1.26.4
-piper-tts==1.8.0
-sherpa-onnx==2.0.3
-sentencepiece==0.2.0
-pypinyin==0.55.0

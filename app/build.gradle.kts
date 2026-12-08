@@ -30,7 +30,6 @@ android {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
         jniLibs.pickFirsts += "**/libc++_shared.so"
     }
-    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/piperRasaAssets"))
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/dailySearchAssets"))
     sourceSets.getByName("test").resources.srcDir("src/main/assets")
 }
@@ -46,7 +45,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.work:work-runtime:2.10.0")
     implementation(files("libs/sherpa-onnx-2.0.3.aar"))
-    implementation("com.github.csukuangfj.piper-phonemize:piper-phonemize:v1.6.1")
     implementation("androidx.media3:media3-common:1.5.1")
     implementation("androidx.media3:media3-transformer:1.5.1")
     implementation("androidx.media3:media3-effect:1.5.1")

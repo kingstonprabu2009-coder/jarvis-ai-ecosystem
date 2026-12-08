@@ -1,11 +1,4 @@
-Third-party model attributions bundled with JARVIS
-
-Piper Rasa Male Medium Tamil voice
-Source: https://huggingface.co/tinisoft/piper-ta_IN-rasa_male-medium
-Attribution: tinisoft / Rasa Tamil (see the model card)
-License: Creative Commons Attribution 4.0 International (CC BY 4.0)
-License text: https://creativecommons.org/licenses/by/4.0/
-Changes: packaged for offline sherpa-onnx Android synthesis; model weights are unmodified.
+Third-party model attributions bundled with the JARVIS Android app
 
 Tiny Malaysian STT Transducer — streaming/320ms
 Source: https://huggingface.co/Scicom-intl/Tiny-Malaysian-STT-Transducer/tree/932ac5e/streaming/320ms

@@ -67,12 +67,11 @@ The daily collector now targets `community-datasets/offenseval_dravidian` / `tam
 
 | Component | Pinned source | License / obligations | Integration |
 |---|---|---|---|
-| Piper Tamil Rasa Male medium | [tinisoft/piper-ta_IN-rasa_male-medium](https://huggingface.co/tinisoft/piper-ta_IN-rasa_male-medium/tree/0b041f8e882b1e6f41f427169be25bcb0e94f352) at revision `0b041f8e882b1e6f41f427169be25bcb0e94f352` | CC-BY-4.0; attribution required; commercial use allowed | Bundled as a CI-generated Android asset, converted to sherpa-onnx VITS metadata and `tokens.txt`; 22,050 Hz male Tamil voice. Model weights are not committed to Git. |
+| Piper Tamil Rasa Male medium | [tinisoft/piper-ta_IN-rasa_male-medium](https://huggingface.co/tinisoft/piper-ta_IN-rasa_male-medium/tree/0b041f8e882b1e6f41f427169be25bcb0e94f352) at revision `0b041f8e882b1e6f41f427169be25bcb0e94f352` | CC-BY-4.0; attribution required; commercial use allowed | Legacy ASR test input fixtures only; no Piper model or runtime is bundled in the Android app. Fixture attribution is retained under `app/src/androidTest/assets/asr-reference/`. |
 | sherpa-onnx Android runtime | [k2-fsa/sherpa-onnx v2.0.3](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3) | Apache-2.0 | Official Android AAR; pinned SHA-256 `4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50`; CPU inference. |
-| Piper phonemizer | [csukuangfj/piper-phonemize v1.6.1](https://github.com/csukuangfj/piper-phonemize/tree/v1.6.1) | GPL-3.0-or-later; commercial use is permitted, but distribution of the linked app/runtime must satisfy GPL source and notice obligations | Android JitPack dependency; converts the Tamil-script speech-normalization output into phoneme codepoints for the single sherpa-onnx Piper Rasa voice. Corresponding source and license are publicly available at the pinned upstream revision. |
 | Voice provenance | [AI4Bharat Rasa dataset](https://huggingface.co/datasets/ai4bharat/Rasa), [INTERSPEECH 2024 paper](https://arxiv.org/abs/2407.14056) | Dataset/model card attribution terms apply; raw dataset is not bundled | Credit: tinisoft, “Piper Tamil — Rasa Male (medium),” trained on the male speaker of AI4Bharat Rasa. Citation: Praveen Srinivasa Varadhan, Ashwin Sankar, Giri Raju, and Mitesh M. Khapra, “Rasa: Building Expressive Speech Synthesis Systems for Indian Languages in Low-resource Settings,” Proc. INTERSPEECH 2024. |
 
-The Android VOICE screen identifies the model and its license. No Android system TTS, Google TTS, or other voice fallback is selected. The CI emulator test synthesizes a WAV using the same bundled model and sherpa-onnx runtime; a sample WAV and synthesis metrics are uploaded as CI proof. Device playback latency and POCO M3 performance still require device measurement.
+The Android app no longer packages or invokes the legacy Piper model or phonemizer. A small set of prerecorded CC-BY-4.0 reference WAVs remains under `app/src/androidTest/assets/asr-reference/` solely as ASR test input; those files are not included in the app APK. Production speech output is provided by Gemini Live.
 
 
 ## Cloudflare Workers AI Neuron accounting rates (2026-11-29)
@@ -123,13 +122,12 @@ The library rejects unapproved hosts and incompatible/unknown licences, and appl
 | [Media3 SpeedChangeEffect](https://developer.android.com/reference/androidx/media3/effect/SpeedChangeEffect) and [Effects](https://developer.android.com/reference/androidx/media3/transformer/Effects) | AndroidX Media3 1.5.1 compatibility APIs | The editor uses the version-compatible speed effect / paired audio-video processor path; the newer `EditedMediaItem.Builder.setSpeed` API is not assumed available in the pinned 1.5.1 dependency. |
 
 
-## 2026-11-30 — Single selected multilingual voice
+## 2026-12-08 — Gemini Live-only speech output
 
-- Selected voice: Piper Rasa Male Medium (CC-BY-4.0) is the only active TTS engine for Tamil, Tanglish and English. The English-only Kitten model/engine and language-based engine router were removed from app runtime and CI packaging.
-- English words, acronyms, numbers and reviewed product/proper names are normalized to Tamil-script pronunciation text before the same Piper model synthesizes them. Original visible transcript/subtitles remain unchanged.
-- Automated CI synthesizes Tamil, English and Tanglish WAV sample sets with the same model; a gate rejects unconverted Latin text in the current English/Tanglish sample corpus. WAV existence is not a human intelligibility assessment. Unknown names need lexicon review.
-- No additional voice currently passes the required Tamil + English same-voice test, so no alternative voice is offered; only the verified default is selectable.
-- Real POCO M3 listening/pronunciation verification remains `NEEDS-USER-TEST`; no native-English accent claim is made.
+- Production speech output now uses the authenticated Gemini Live `VoiceEngine`; the bundled Piper engine, phonemizer dependency, local TTS settings and CI-generated TTS sample jobs have been removed.
+- Tamil, Tanglish and English input text is passed to Gemini Live without a TTS-side Tamil-script conversion. ASR transcript correction and the reviewed contextual lexicon remain available to the recognizer.
+- Instrumentation injects `FakeVoiceEngine` for deterministic tests; prerecorded ASR reference WAVs remain test-only and retain their CC-BY-4.0 attribution. They are not copied into the app APK.
+- Physical-device microphone, speaker, long-session and end-to-end latency verification remains separate from emulator and Worker benchmark results.
 
 ## 2026-11-30 — editing, motion, phone control and multilingual recognition research
 

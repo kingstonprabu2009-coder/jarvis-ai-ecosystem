@@ -45,9 +45,9 @@ for case in CASES:
   item={'name':case['name'],'ok':False,'error':str(exc)[:180]}
  results.append(item);print('QUALITY_TEST',json.dumps(item),flush=True)
 asr_report_path=next(Path('.').rglob('asr-benchmark.txt'),None)
-tts_report_path=next(Path('.').rglob('piper-rasa-benchmark.txt'),None)
-if asr_report_path is None or tts_report_path is None:
- raise SystemExit('Missing emulator ASR or Piper TTS benchmark artifact')
+gemini_report_path=next(Path('.').rglob('gemini-live-bench.json'),None)
+if asr_report_path is None or gemini_report_path is None:
+ raise SystemExit('Missing emulator ASR or five-run Gemini Live benchmark artifact')
 
 def read_metrics(path):
  values={}
@@ -57,10 +57,11 @@ def read_metrics(path):
    try:values[key]=float(value) if '.' in value else int(value)
    except ValueError:values[key]=value
  return values
-asr_metrics=read_metrics(asr_report_path);tts_metrics=read_metrics(tts_report_path)
+asr_metrics=read_metrics(asr_report_path);gemini_metrics=json.loads(gemini_report_path.read_text(encoding='utf-8'))
 for required in ('runs','first_partial_p95_ms','finalization_p95_ms','sample_audio_seconds','endpoint_silence_ms'):
  if required not in asr_metrics:raise SystemExit(f'ASR benchmark missing {required}')
-if 'first_audio_warm_p95_ms' not in tts_metrics:raise SystemExit('TTS first-audio p95 missing')
+gemini_audio_worst=int(gemini_metrics.get('worst_ms',{}).get('gemini_first_audio',0))
+if gemini_metrics.get('status')!='ok' or gemini_audio_worst<=0:raise SystemExit('Gemini Live first-audio measurement missing')
 voice_prompts=[('tamil','வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை. இதற்கு ஒரு சுருக்கமான தமிழ்ப் பதில் சொல்லுங்கள்.'),('tanglish',"Jarvis, start your answer with 'Naan'. Naan coding learn panna start panren. Enakku oru simple plan sollu. Rendu short sentence-la natural Tanglish-la mattum reply pannu; Tamil script or English-only reply use panna koodathu.")]
 voice_results=[]
 for index in range(20):
@@ -95,10 +96,9 @@ if not endpoint_match:raise SystemExit('Live VoiceActivityGate endpoint silence 
 endpoint_ms=int(endpoint_match.group(1))
 synthetic_pause_ms=int(asr_metrics.get('pause_silence_ms',0))
 asr_finalize_p95=int(asr_metrics['finalization_p95_ms'])
-tts_first_p95=int(tts_metrics['first_audio_warm_p95_ms'])
-tts_prewarm_ms=int(tts_metrics.get('prewarm_ms',0))
-approx_first_audio_p95=endpoint_ms+asr_finalize_p95+(stream_first_sentence['p95_ms'] or 0)+tts_first_p95
-voice_latency={'runs':len(voice_results),'passed':voice_passed,'target_ms':2000,'asr_model':asr_metrics.get('model'),'asr_first_partial_p95_ms':asr_metrics['first_partial_p95_ms'],'asr_finalization_p95_ms':asr_finalize_p95,'endpoint_silence_ms':endpoint_ms,'synthetic_asr_pause_silence_ms':synthetic_pause_ms,'llm_http_total':llm_http,'llm_worker_stream_total':llm_worker,'stream_first_token':stream_first_token,'stream_first_sentence':stream_first_sentence,'stream_total':stream_total,'by_language':{language:{'http_total':stats([x for x in voice_results if x.get('language')==language],'http_latency_ms'),'first_token':stats([x for x in voice_results if x.get('language')==language],'first_token_ms'),'first_sentence':stats([x for x in voice_results if x.get('language')==language],'first_sentence_ms')} for language in ('tamil','tanglish')},'tts_first_audio_warm_p95_ms':tts_first_p95,'tts_prewarm_ms':tts_prewarm_ms,'approx_first_audio_p95_ms':approx_first_audio_p95,'target_met':approx_first_audio_p95<2000,'sample_audio_seconds':asr_metrics['sample_audio_seconds'],'estimate_note':'Conservative component sum from end-of-speech: actual app endpoint silence + ASR finalization + actual Workers AI SSE first-sentence p95 + warm TTS first-chunk p95; not a physical-device end-to-end measurement.'}
+gemini_first_audio_worst_ms=gemini_audio_worst
+approx_first_audio_p95=endpoint_ms+asr_finalize_p95+(stream_first_sentence['p95_ms'] or 0)+gemini_first_audio_worst_ms
+voice_latency={'runs':len(voice_results),'passed':voice_passed,'target_ms':2000,'asr_model':asr_metrics.get('model'),'asr_first_partial_p95_ms':asr_metrics['first_partial_p95_ms'],'asr_finalization_p95_ms':asr_finalize_p95,'endpoint_silence_ms':endpoint_ms,'synthetic_asr_pause_silence_ms':synthetic_pause_ms,'llm_http_total':llm_http,'llm_worker_stream_total':llm_worker,'stream_first_token':stream_first_token,'stream_first_sentence':stream_first_sentence,'stream_total':stream_total,'by_language':{language:{'http_total':stats([x for x in voice_results if x.get('language')==language],'http_latency_ms'),'first_token':stats([x for x in voice_results if x.get('language')==language],'first_token_ms'),'first_sentence':stats([x for x in voice_results if x.get('language')==language],'first_sentence_ms')} for language in ('tamil','tanglish')},'gemini_live_first_audio_worst_ms':gemini_first_audio_worst_ms,'approx_first_audio_p95_ms':approx_first_audio_p95,'target_met':approx_first_audio_p95<2000,'sample_audio_seconds':asr_metrics['sample_audio_seconds'],'estimate_note':'Conservative component sum from end-of-speech: actual app endpoint silence + ASR finalization + actual Workers AI SSE first-sentence p95 + measured Gemini Live first-audio worst; not a physical-device end-to-end measurement.'}
 report={'tests':results,'voice_latency':voice_latency,'passed':sum(1 for x in results if x.get('ok') and x.get('format_check'))+voice_passed,'total':len(results)+len(voice_results)}
 out=Path('data_pipeline/output');out.mkdir(parents=True,exist_ok=True)
 (out/'cloud_eval.json').write_text(json.dumps(report,indent=2),encoding='utf-8')

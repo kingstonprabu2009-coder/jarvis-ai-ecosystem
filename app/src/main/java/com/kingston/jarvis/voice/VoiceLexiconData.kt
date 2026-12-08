@@ -1,6 +1,6 @@
 package com.kingston.jarvis.voice
 
-/** Loads the single reviewed JSON lexicon shared by speech correction and Tamil-script TTS. */
+/** Loads the single reviewed JSON lexicon shared by speech correction and ASR contextual biasing. */
 object VoiceLexiconData {
     data class Correction(val wrong: String, val correct: String, val caseInsensitive: Boolean, val wakeWordOnly: Boolean)
     data class WakeWordAlias(val word: String, val script: String)
