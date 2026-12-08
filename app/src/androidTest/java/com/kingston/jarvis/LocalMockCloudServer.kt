@@ -71,6 +71,7 @@ internal object LocalMockCloudServer {
             val body = JSONObject(String(bodyBytes, 0, offset, StandardCharsets.UTF_8).ifBlank { "{}" })
             val authorized = users.isNotEmpty() && authorization == "Bearer jarvis-local-ci-token"
             fun json(status: Int, value: JSONObject) {
+                android.util.Log.i("JarvisLocalMock", "request=$method path=$path status=$status")
                 val bytes = value.toString().toByteArray(StandardCharsets.UTF_8)
                 val reason = if (status == 200) "OK" else "Unauthorized"
                 output.write("HTTP/1.1 $status $reason\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())

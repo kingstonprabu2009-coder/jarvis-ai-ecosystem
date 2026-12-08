@@ -40,7 +40,10 @@ import org.junit.AfterClass
 import org.junit.FixMethodOrder
 import org.junit.runners.MethodSorters
 import org.junit.Rule
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
 import org.junit.rules.Timeout
+import androidx.test.rule.GrantPermissionRule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.nio.ByteBuffer
@@ -114,23 +117,22 @@ class JarvisUiSmokeTest {
         return MotionEvent.obtain(downTime,eventTime,action,2,properties,coordinates,0,0,1f,1f,0,0,0,0)
     }
 
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    private val composeRule = createAndroidComposeRule<MainActivity>()
+    @get:Rule val permissionAndActivityRule: TestRule = RuleChain
+        .outerRule(GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
+        .around(composeRule)
+    private val compose get() = composeRule
     @get:Rule val perTestTimeout = Timeout(5, TimeUnit.MINUTES)
 
     @Before fun enableIsolatedSmokeSession() {
-        // Grant only inside the GitHub emulator; this does not touch the physical phone.
-        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
-            InstrumentationRegistry.getInstrumentation().targetContext.packageName,
-            Manifest.permission.RECORD_AUDIO
-        )
-        if(android.os.Build.VERSION.SDK_INT>=33){
-            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
-                InstrumentationRegistry.getInstrumentation().targetContext.packageName,
-                Manifest.permission.POST_NOTIFICATIONS
-            )
+        // Permissions are granted by the outer rule BEFORE MainActivity launches.
+        // Wait for lifecycle resume and an attached Compose semantics root.
+        compose.waitUntil(30_000) {
+            runCatching {
+                compose.activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+                    compose.onRoot().fetchSemanticsNode().children.isNotEmpty()
+            }.getOrDefault(false)
         }
-        // The Compose rule already launches a fresh activity for each test. The suite-level
-        // @BeforeClass reset runs before that launch; do not recreate it and load Sherpa twice.
         compose.waitForIdle()
     }
 
@@ -148,7 +150,15 @@ class JarvisUiSmokeTest {
         check(endpoint.startsWith("http://127.0.0.1:")) { "CI backend must be the in-process loopback mock" }
         check(compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
             .getString("endpoint", "") == endpoint) { "Loopback endpoint must be seeded before Activity launch" }
-
+        // The cold first Activity can be created before its first Compose semantics tree is attached.
+        // Wait for the real registration field; do not attempt input against an absent hierarchy.
+        compose.waitUntil(30_000) {
+            runCatching {
+                compose.activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+                    compose.onAllNodesWithText("Email").fetchSemanticsNodes().isNotEmpty()
+            }.getOrDefault(false)
+        }
+        compose.onNodeWithText("Email").assertIsDisplayed()
         compose.onNodeWithText("Email").performTextInput(email)
         compose.onNodeWithText("Password · 10+ characters").performTextInput(password)
         compose.onNodeWithText("Name · invite registration").performTextInput("JARVIS CI Temporary")
@@ -905,7 +915,12 @@ class JarvisUiSmokeTest {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val outputDir=requireNotNull(context.getExternalFilesDir("ci-proof"));outputDir.mkdirs()
         val cloud=CloudBrainClient(context)
-        check(context.getSharedPreferences("jarvis_cloud_v1",android.content.Context.MODE_PRIVATE).getString("token","").orEmpty().isNotBlank()) { "Authenticated CI cloud session is unavailable for Live streaming benchmark" }
+        val authPrefs=context.getSharedPreferences("jarvis_cloud_v1",android.content.Context.MODE_PRIVATE)
+        val tokenPresent=authPrefs.getString("token","").orEmpty().isNotBlank()
+        val endpointPresent=authPrefs.getString("endpoint","").orEmpty().isNotBlank()
+        val loggedIn=cloud.isLoggedIn()
+        android.util.Log.i("JarvisAuthTest","Live benchmark auth diagnostics: token_present=$tokenPresent endpoint_configured=$endpointPresent cloud_logged_in=$loggedIn")
+        check(tokenPresent) { "Authenticated CI cloud session unavailable: token_present=$tokenPresent endpoint_configured=$endpointPresent cloud_logged_in=$loggedIn; inspect test01 registration and local mock response" }
         val started=System.nanoTime()
         fun elapsedMs()=(System.nanoTime()-started)/1_000_000L
         val firstTokenMs=AtomicLong(-1L)
