@@ -125,6 +125,7 @@ import com.kingston.jarvis.ui.OrbView
 import com.kingston.jarvis.ui.AdminInvitePanel
 import com.kingston.jarvis.ui.AdminCrashReportsPanel
 import com.kingston.jarvis.voice.VoiceAvailability
+import com.kingston.jarvis.voice.VoiceEngine
 import com.kingston.jarvis.voice.PiperRasaTamilTts
 import com.kingston.jarvis.voice.LiveVoiceForegroundService
 import com.kingston.jarvis.voice.LiveSessionRuntime
@@ -390,7 +391,7 @@ class MainActivity:ComponentActivity(){
     var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
     var ttsEngineStatus by remember{mutableStateOf("Piper Rasa Male · preparing offline Tamil voice.")}
     val cloud=remember{CloudBrainClient(context)}
-    val geminiLive=remember(context,cloud){com.kingston.jarvis.voice.GeminiLiveVoiceClient(context,{cloud.endpoint()},{cloud.token()})}
+    val geminiLive: VoiceEngine = remember(context,cloud){com.kingston.jarvis.voice.GeminiLiveVoiceClient(context,{cloud.endpoint()},{cloud.token()})}
     val searchStore=remember{SearchStore(context)}
     var searchItems by remember{mutableStateOf(searchStore.latest())}
     var searchSummary by remember{mutableStateOf("Voice command: search <topic> · night search on/off") }

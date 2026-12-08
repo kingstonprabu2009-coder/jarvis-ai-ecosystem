@@ -27,7 +27,7 @@ class GeminiLiveVoiceClient(
     private val context: Context,
     private val endpoint: () -> String,
     private val token: () -> String,
-) {
+) : VoiceEngine {
     private val main = Handler(Looper.getMainLooper())
     private val audioExecutor = Executors.newSingleThreadExecutor()
     private val http = OkHttpClient.Builder()
@@ -56,7 +56,7 @@ class GeminiLiveVoiceClient(
         var timeout: Runnable? = null,
     )
 
-    fun speak(
+    override fun speak(
         text: String,
         onFirstAudio: (Long) -> Unit,
         onComplete: () -> Unit,
@@ -290,7 +290,7 @@ class GeminiLiveVoiceClient(
     }
 
     /** Cancels the current provider turn (for barge-in/watchdog) without delivering fallback. */
-    fun cancelTurn() {
+    override fun cancelTurn() {
         synchronized(lock) {
             if (closed) return
             generation.incrementAndGet()
@@ -303,7 +303,7 @@ class GeminiLiveVoiceClient(
     }
 
     /** Ends the current Live session but leaves this client reusable for a later START. */
-    fun stopSession() {
+    override fun stopSession() {
         synchronized(lock) {
             if (closed) return
             generation.incrementAndGet()
@@ -316,7 +316,7 @@ class GeminiLiveVoiceClient(
     }
 
     /** Final disposal when the owning UI is destroyed. */
-    fun close() {
+    override fun close() {
         synchronized(lock) {
             if (closed) return
             closed = true
