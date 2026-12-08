@@ -74,9 +74,14 @@ class JarvisUiSmokeTest {
             MainActivity.voiceEngineFactoryForTests = { FakeVoiceEngine() }
             MainActivity.directAsrInjectionForTests = false
             val context = InstrumentationRegistry.getInstrumentation().targetContext
+            // Start and seed the in-memory backend before the Compose rule launches MainActivity.
+            // Changing the endpoint after launch and recreating MainActivity leaves ActivityScenario
+            // STOPPED on the emulator; the unauthenticated screen then cascades into later test failures.
+            val endpoint = LocalMockCloudServer.start()
+            check(endpoint.startsWith("http://127.0.0.1:")) { "CI backend must be the in-process loopback mock" }
+            context.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
+                .edit().remove("token").remove("email").putString("endpoint", endpoint).commit()
             // Clear persisted chat before the Compose rule launches MainActivity.
-            // Recreating that already-fresh activity in every @Before caused a second
-            // Sherpa model load per test and consumed the fixed 15-minute suite budget.
             context.getSharedPreferences("jarvis_chat_history_v1", android.content.Context.MODE_PRIVATE)
                 .edit().clear().commit()
         }
@@ -141,15 +146,8 @@ class JarvisUiSmokeTest {
         val invite = "local-mock-one-use-invite"
         val endpoint = LocalMockCloudServer.start()
         check(endpoint.startsWith("http://127.0.0.1:")) { "CI backend must be the in-process loopback mock" }
-        compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
-            .edit().remove("token").remove("email").putString("endpoint", endpoint).commit()
-        // Wait until the first Activity's native recognizer is ready before recreation.
-        // This prevents the old Sherpa JNI load from overlapping the replacement Activity.
-        awaitAppTamilAsr()
-        compose.activityRule.scenario.recreate()
-        compose.waitForIdle()
         check(compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
-            .getString("endpoint", "") == endpoint) { "Loopback endpoint was not retained after Activity recreation" }
+            .getString("endpoint", "") == endpoint) { "Loopback endpoint must be seeded before Activity launch" }
 
         compose.onNodeWithText("Email").performTextInput(email)
         compose.onNodeWithText("Password · 10+ characters").performTextInput(password)
@@ -201,9 +199,10 @@ class JarvisUiSmokeTest {
         val historyPrefs=compose.activity.getSharedPreferences("jarvis_chat_history_v1",android.content.Context.MODE_PRIVATE)
         val persistedHistory=historyPrefs.getString("messages","").orEmpty()
         check(persistedHistory.contains(prompt)&&persistedHistory.contains(actualMockReply)){"Chat history did not persist the user prompt and actual assistant response"}
-        awaitAppTamilAsr()
-        compose.activityRule.scenario.recreate()
-        compose.waitForIdle()
+        val restoredHistory = loadChatHistory(compose.activity)
+        check(restoredHistory.any { it.first == prompt && it.second == actualMockReply }) {
+            "Chat history loader did not restore the exact user prompt and assistant response"
+        }
         compose.onNodeWithText("CHAT").performClick()
         compose.onNodeWithText(prompt).assertIsDisplayed()
         compose.waitUntil(5_000){compose.onAllNodesWithTag("chat-assistant-message").fetchSemanticsNodes().any{node->node.config[SemanticsProperties.Text].any{it.text==actualMockReply}}}

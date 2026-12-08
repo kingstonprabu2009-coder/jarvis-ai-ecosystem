@@ -145,7 +145,7 @@ private val cyan=Color(0xFF00D9FF)
 private val muted=Color(0xFF7C9CB5)
 private val green=Color(0xFF59E6B5)
 
-private fun loadChatHistory(context:android.content.Context):List<Pair<String,String>> = try {
+internal fun loadChatHistory(context:android.content.Context):List<Pair<String,String>> = try {
     val raw=context.getSharedPreferences("jarvis_chat_history_v1",android.content.Context.MODE_PRIVATE).getString("messages","[]")?:"[]"
     val a=JSONArray(raw)
     buildList { for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue;val response=o.optString("jarvis");add(o.optString("user") to if(response=="Thinking…"||response=="thinking…")"Request interrupted before a cloud response. Please resend." else response)} }
