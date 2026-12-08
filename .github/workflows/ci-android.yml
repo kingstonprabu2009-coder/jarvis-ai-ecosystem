@@ -16,6 +16,11 @@ on:
         required: false
         type: boolean
         default: true
+      read_only_deploy:
+        description: "Deploy Worker code only; skip production D1 migrations and model probes"
+        required: false
+        type: boolean
+        default: false
       ingest_tamil_data:
         description: "Collect and ingest the public Tamil/Tanglish corpus (one-time/manual)"
         required: false
@@ -225,6 +230,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       JARVIS_BOOTSTRAP_INVITE: ${{ secrets.JARVIS_BOOTSTRAP_INVITE }}
       JARVIS_INGEST_TOKEN: ${{ secrets.JARVIS_INGEST_TOKEN }}
+      READ_ONLY_DEPLOY: ${{ inputs.read_only_deploy && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -238,7 +244,7 @@ jobs:
         run: bash ./deploy.sh
   voice-latency-bench:
     needs: [deploy-cloud-brain, android-emulator-tests]
-    if: ${{ always() && vars.CLOUDFLARE_DEPLOY == 'true' && needs.deploy-cloud-brain.result == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.android-emulator-tests.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud && (needs.android-emulator-tests.result == 'success' || (inputs.benchmark_only && inputs.benchmark_source_run_id != '' && needs.android-emulator-tests.result == 'skipped')))) }}
+    if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.read_only_deploy) && vars.CLOUDFLARE_DEPLOY == 'true' && needs.deploy-cloud-brain.result == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.android-emulator-tests.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud && (needs.android-emulator-tests.result == 'success' || (inputs.benchmark_only && inputs.benchmark_source_run_id != '' && needs.android-emulator-tests.result == 'skipped')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

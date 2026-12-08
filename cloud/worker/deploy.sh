@@ -2,7 +2,9 @@
 set -euo pipefail
 [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "Missing CLOUDFLARE_API_TOKEN"; exit 2; }
 [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "Missing CLOUDFLARE_ACCOUNT_ID"; exit 2; }
-[ -n "$JARVIS_BOOTSTRAP_INVITE" ] || { echo "Missing JARVIS_BOOTSTRAP_INVITE"; exit 2; }
+if [[ "${READ_ONLY_DEPLOY:-false}" != "true" ]]; then
+  [ -n "$JARVIS_BOOTSTRAP_INVITE" ] || { echo "Missing JARVIS_BOOTSTRAP_INVITE"; exit 2; }
+fi
 cd "$(dirname "$0")"
 D1_NAME="jarvis-brain-v2-20261129"
 WORKER_NAME="jarvis-cloud-brain-v2-20261129"
@@ -35,6 +37,32 @@ rollback_on_failure() {
   exit "$status"
 }
 trap rollback_on_failure EXIT
+if [[ "${READ_ONLY_DEPLOY:-false}" == "true" ]]; then
+  # Read-only deploy: inspect existing D1 binding and secret names, but never migrate/write D1.
+  D1_LIST="$(npx wrangler d1 list)"
+  DB_ID="$(printf '%s\n' "$D1_LIST" | grep -F "$D1_NAME" | grep -Eo '[0-9a-fA-F-]{36}' | head -1 || true)"
+  test -n "$DB_ID" || { echo "Existing JARVIS D1 database not found; read-only deploy will not create it."; exit 3; }
+  sed "s/CREATE_WITH_WRANGLER_AND_REPLACE/$DB_ID/" wrangler.toml > wrangler.ci.toml
+  SECRET_NAMES="$(npx wrangler secret list --config wrangler.ci.toml)"
+  for required in JARVIS_BOOTSTRAP_INVITE JARVIS_INGEST_TOKEN GEMINI_API_KEY; do
+    printf '%s' "$SECRET_NAMES" | grep -q "$required" || { echo "Missing required Worker secret name: $required"; exit 4; }
+    echo "Worker secret configured: $required (value hidden)"
+  done
+  DEPLOY_ATTEMPTED=1
+  npx wrangler deploy --config wrangler.ci.toml | tee /tmp/jarvis-deploy-output.txt
+  WORKER_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' /tmp/jarvis-deploy-output.txt | tail -1)"
+  [ -n "$WORKER_URL" ] || { echo "Worker deployed but Wrangler did not report a workers.dev URL"; exit 3; }
+  echo "JARVIS_CLOUD_BRAIN_URL=$WORKER_URL"
+  echo "JARVIS_CLOUD_BRAIN_URL=$WORKER_URL" >> "$GITHUB_STEP_SUMMARY"
+  sleep 5
+  curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$WORKER_URL/health"
+  echo
+  BENCH_STATUS="$(curl --silent --show-error --max-time 30 -o /tmp/jarvis-gemini-live-bench-unauth.json -w '%{http_code}' -X POST "$WORKER_URL/internal/gemini-live-bench" -H 'content-type: application/json' --data '{}')"
+  [ "$BENCH_STATUS" = "401" ] || { echo "Read-only Gemini Live benchmark route auth check expected HTTP 401, got $BENCH_STATUS"; exit 24; }
+  echo "Read-only Gemini Live benchmark route deployed; unauthenticated request correctly returned HTTP 401."
+  echo "Production D1 migrations/writes, /internal/smoke-test, and /internal/quality-probe were skipped."
+  exit 0
+fi
 D1_LIST="$(npx wrangler d1 list)"
 DB_ID="$(printf '%s\n' "$D1_LIST" | grep -F "$D1_NAME" | grep -Eo '[0-9a-fA-F-]{36}' | head -1 || true)"
 if [ -z "$DB_ID" ]; then
