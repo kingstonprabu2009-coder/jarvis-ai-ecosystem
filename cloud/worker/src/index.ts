@@ -4,6 +4,13 @@ export interface Env {
   GEMINI_API_KEY?: string; JARVIS_GEMINI_LIVE_MODEL?: string; JARVIS_GEMINI_VOICE_NAME?: string;
 }
 const MODEL_DEFAULT = "@cf/zai-org/glm-4.7-flash";
+const FALLBACK_MODEL_DEFAULT = "@cf/meta/llama-3.1-8b-instruct-fast";
+function jarvisSystemPrompt(prompt:string):string {
+ const tanglish=/\b(naan|nan|nee|neenga|enna|epdi|epadi|irukku|iruka|pannu|panna|sollu|venum|illai|seri|romba|konjam|tanglish)\b/i.test(prompt);
+ return tanglish
+  ? "You are JARVIS, a truthful assistant. Reply in natural Tanglish only: Latin-script spoken Tamil mixed with simple English; never use Tamil script or English-only wording, and do not append a translation. Example: 'Naan ungalukku coding explain panna help pannuren.' Include at least two natural Latin-script Tamil words. Use one or two short, direct sentences. Never use a generic opener such as 'ஆம்... என்ன செய்ய வேண்டும்?' or 'How can I help?'. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions."
+  : "You are JARVIS, a truthful assistant. Follow the user's language and script. For Tamil script, use natural friendly Tamil. Use one or two short, direct sentences. Never use a generic opener such as 'ஆம்... என்ன செய்ய வேண்டும்?' or 'How can I help?'. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions.";
+}
 const encoder = new TextEncoder();
 const now = () => Math.floor(Date.now()/1000);
 const utcDay = () => new Date().toISOString().slice(0,10);
@@ -331,14 +338,27 @@ async function probeGeminiSetup(env:Env,variant:number):Promise<{ok:boolean;diag
 }
 
 
-async function runWorkersAiStreamWithFirstTokenFallback(env:Env,model:string,inputs:Record<string,unknown>):Promise<ReadableStream<Uint8Array>>{
+type BrainStreamSelection = {stream:ReadableStream<Uint8Array>;model:string;fallback:boolean};
+async function runWorkersAiStreamWithFirstTokenFallback(env:Env,model:string,inputs:Record<string,unknown>):Promise<BrainStreamSelection>{
  const started=Date.now(),primaryPromise=runWorkersAiStream(env,model,inputs);
- if(env.JARVIS_BRAIN_FAST_FALLBACK!=="true"||model!==MODEL_DEFAULT)return await primaryPromise;
+ // Enabled by default; set JARVIS_BRAIN_FAST_FALLBACK="false" to kill-switch it.
+ if(env.JARVIS_BRAIN_FAST_FALLBACK==="false"||model!==MODEL_DEFAULT)return {stream:await primaryPromise,model,fallback:false};
  let primary:ReadableStream<Uint8Array>|null=null,creationTimer:any=null;
  await Promise.race([primaryPromise.then(stream=>{primary=stream;}),new Promise<void>(resolve=>{creationTimer=setTimeout(resolve,Math.max(1,1500-(Date.now()-started)));})]).finally(()=>{if(creationTimer!==null)clearTimeout(creationTimer);});
- const fallback=async()=>{const fallbackModel=(env.JARVIS_FAST_FALLBACK_MODEL||"@cf/meta/llama-3.1-8b-instruct-fast").trim();if(!fallbackModel||fallbackModel===model)throw new Error("BRAIN_FAST_FALLBACK_MODEL_INVALID");console.warn("JARVIS_BRAIN_FAST_FALLBACK",JSON.stringify({primary_model:model,fallback_model:fallbackModel,threshold_ms:1500}));const fallbackInputs={...inputs};delete fallbackInputs.reasoning_effort;delete fallbackInputs.chat_template_kwargs;return await runWorkersAiStream(env,fallbackModel,fallbackInputs);};
+ const fallback=async():Promise<BrainStreamSelection>=>{
+  const fallbackModel=(env.JARVIS_FAST_FALLBACK_MODEL||FALLBACK_MODEL_DEFAULT).trim();
+  if(!fallbackModel||fallbackModel===model)throw new Error("BRAIN_FAST_FALLBACK_MODEL_INVALID");
+  console.warn("JARVIS_BRAIN_FAST_FALLBACK",JSON.stringify({primary_model:model,fallback_model:fallbackModel,threshold_ms:1500}));
+  // Copy the exact same messages, including JARVIS system persona and user request.
+  // Only provider-specific generation knobs unsupported by the fallback are removed.
+  const fallbackInputs={...inputs};delete fallbackInputs.reasoning_effort;delete fallbackInputs.chat_template_kwargs;
+  return {stream:await runWorkersAiStream(env,fallbackModel,fallbackInputs),model:fallbackModel,fallback:true};
+ };
  const activePrimary=primary as ReadableStream<Uint8Array>|null;
- if(!activePrimary){void primaryPromise.then(async stream=>{const lateReader=stream.getReader();try{await lateReader.cancel("primary model creation exceeded 1500ms");}finally{try{lateReader.releaseLock();}catch{}}}).catch(()=>{});return await fallback();}
+ if(!activePrimary){
+  void primaryPromise.then(async stream=>{const lateReader=stream.getReader();try{await lateReader.cancel("primary model creation exceeded 1500ms");}finally{try{lateReader.releaseLock();}catch{}}}).catch(()=>{});
+  return await fallback();
+ }
  const reader=activePrimary.getReader(),chunks:Uint8Array[]=[],decoder=new TextDecoder();let buffer="",timedOut=false;
  const deadline=started+1500;
  try{
@@ -347,16 +367,16 @@ async function runWorkersAiStreamWithFirstTokenFallback(env:Env,model:string,inp
    if(part.done){timedOut=true;break;}
    chunks.push(part.value);buffer+=decoder.decode(part.value,{stream:true});const records=buffer.split(/\r?\n\r?\n/);buffer=records.pop()||"";let found=false;
    for(const record of records){const data=record.split(/\r?\n/).filter(line=>line.startsWith("data:")).map(line=>line.slice(5).trim()).join("\n");if(!data||data==="[DONE]")continue;try{const item=JSON.parse(data),delta=item?.choices?.[0]?.delta?.content??item?.response??item?.result?.response??"";if(typeof delta==="string"&&delta.trim())found=true;}catch{}}
-   if(found)return new ReadableStream<Uint8Array>({start(controller){for(const chunk of chunks)controller.enqueue(chunk);void (async()=>{try{while(true){const next=await reader.read();if(next.done)break;controller.enqueue(next.value);}controller.close();}catch(e){controller.error(e);}finally{try{reader.releaseLock();}catch{}}})();}});
+   if(found)return {stream:new ReadableStream<Uint8Array>({start(controller){for(const chunk of chunks)controller.enqueue(chunk);void (async()=>{try{while(true){const next=await reader.read();if(next.done)break;controller.enqueue(next.value);}controller.close();}catch(e){controller.error(e);}finally{try{reader.releaseLock();}catch{}}})();}}),model,fallback:false};
   }
   timedOut=true;
  }finally{if(timedOut){try{await reader.cancel("primary model exceeded 1500ms first-token threshold");}catch{}try{reader.releaseLock();}catch{}}}
- return timedOut?await fallback():activePrimary;
+ return timedOut?await fallback():{stream:activePrimary,model,fallback:false};
 }
 
 async function measureBrainFirstToken(env:Env,prompt:string,modelOverride?:string):Promise<{first_token_ms:number;request_received_ms:number;context_assembly_ms:number;workers_ai_request_start_ms:number;first_token_after_ai_start_ms:number}>{
  const requestReceivedAt=Date.now(),contextAssemblyStartedAt=Date.now(),model=modelOverride||env.JARVIS_MODEL||MODEL_DEFAULT;
- const system="You are JARVIS. Answer accurately in the user's language and script. For Tamil, use natural friendly Tamil. Reply in one short sentence.";
+ const system=jarvisSystemPrompt(prompt);
  const userMessage=prompt;
  const contextAssemblyMs=Date.now()-contextAssemblyStartedAt;
  const modelRequestStartedAt=Date.now();
@@ -386,7 +406,7 @@ async function measureBrainFirstToken(env:Env,prompt:string,modelOverride?:strin
  }finally{try{await reader.cancel("first token measured");}catch{}try{reader.releaseLock();}catch{}}
 }
 
-const BRAIN_BENCH_MODELS=["@cf/meta/llama-3.1-8b-instruct-fast","@cf/google/gemma-4-26b-a4b-it"] as const;
+const BRAIN_BENCH_MODELS=[MODEL_DEFAULT,FALLBACK_MODEL_DEFAULT] as const;
 const BRAIN_QUALITY_PROMPTS=[
  {kind:"Tamil",prompt:"தமிழில் சொல்லுங்கள்: 2 + 3 எவ்வளவு? ஒரு குறுகிய வாக்கியம் மட்டும்.",checks:["5"]},
  {kind:"Tanglish",prompt:"Naan school-ku late aagiten; teacher-kitta polite-aa enna sollalaam? Oru sentence Tanglish-la sollu.",checks:["sorry","teacher"]},
@@ -401,7 +421,7 @@ async function handleBrainModelBench(req:Request,env:Env):Promise<Response>{
  for(const model of BRAIN_BENCH_MODELS){let warmup:any;try{warmup=await measureBrainFirstToken(env,prompt,model);}catch(e:any){results.push({model,status:"unavailable",error:safeError(e,160)});continue;}const times:number[]=[],samples:any[]=[];
   for(let i=0;i<10;i++){try{const v=await measureBrainFirstToken(env,prompt,model);times.push(v.first_token_ms);samples.push({run:i+1,...v});}catch(e:any){samples.push({run:i+1,error:safeError(e,160)});}}
   const sorted=[...times].sort((a,b)=>a-b),pct=(p:number)=>sorted.length?sorted[Math.min(sorted.length-1,Math.ceil(p*sorted.length)-1)]:null,quality:any[]=[];
-  for(const q of BRAIN_QUALITY_PROMPTS){try{const aiRun=env.AI.run as unknown as (this:Env["AI"],model:string,inputs:Record<string,unknown>)=>Promise<unknown>;const raw=await aiRun.call(env.AI,model,{messages:[{role:"system",content:"You are JARVIS. Answer accurately and follow requested language and script. Keep it short."},{role:"user",content:q.prompt}],max_tokens:128,temperature:0.2});const answer=modelAnswer(raw);quality.push({kind:q.kind,prompt:q.prompt,answer,...qualityCheck(q.kind,answer,q.checks)});}catch(e:any){quality.push({kind:q.kind,status:"sariyilla",reason:safeError(e,160)});}}
+  for(const q of BRAIN_QUALITY_PROMPTS){try{const aiRun=env.AI.run as unknown as (this:Env["AI"],model:string,inputs:Record<string,unknown>)=>Promise<unknown>;const raw=await aiRun.call(env.AI,model,{messages:[{role:"system",content:jarvisSystemPrompt(q.prompt)},{role:"user",content:q.prompt}],max_tokens:128,temperature:0.2});const answer=modelAnswer(raw);quality.push({kind:q.kind,prompt:q.prompt,answer,...qualityCheck(q.kind,answer,q.checks)});}catch(e:any){quality.push({kind:q.kind,status:"sariyilla",reason:safeError(e,160)});}}
   results.push({model,status:times.length===10?"ok":"partial",warmup_ms:warmup.first_token_ms,samples,summary_ms:{average:times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length):null,median:pct(.5),p90:pct(.9),worst:sorted.at(-1)??null},quality,quality_method:"heuristic; inspect generated answers before approval"});
  }
  return json({status:"ok",target_first_token_ms:1500,models:results,production_d1_writes:0,groq:{available:false,reason:"GROQ_API_KEY secret is not configured; no Groq request made"}});
@@ -869,7 +889,7 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   if(terms){try{docs=await env.DB.prepare("SELECT title,content,source,license,url FROM knowledge_fts f JOIN knowledge k ON k.id=f.rowid WHERE knowledge_fts MATCH ? ORDER BY bm25(knowledge_fts) LIMIT 4").bind(terms).all();}catch{}}
   const context=[...(memories.results||[]).map((m:any)=>"Memory ("+m.kind+"): "+m.content),...(docs.results||[]).map((d:any)=>"Knowledge ("+d.source+"/"+d.title+"): "+String(d.content||"").slice(0,1200))].join("\n\n").slice(0,1400);
   const tanglish=/\b(naan|nan|nee|neenga|enna|epdi|epadi|irukku|iruka|pannu|panna|sollu|venum|illai|seri|romba|konjam|tanglish)\b/i.test(prompt);
-  const systemPrompt=tanglish?"You are JARVIS, a truthful assistant. Reply in natural Tanglish only: Latin-script spoken Tamil mixed with simple English; never use Tamil script or English-only wording, and do not append a translation. Example: 'Naan ungalukku coding explain panna help pannuren.' Include at least two natural Latin-script Tamil words. Use one or two short, direct sentences. Never use a generic opener such as 'ஆம்... என்ன செய்ய வேண்டும்?' or 'How can I help?'. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions.":"You are JARVIS, a truthful assistant. Follow the user's language and script. For Tamil script, use natural friendly Tamil. Use one or two short, direct sentences. Never use a generic opener such as 'ஆம்... என்ன செய்ய வேண்டும்?' or 'How can I help?'. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions.";
+  const systemPrompt=jarvisSystemPrompt(prompt);
   const userMessage="Context:\n"+(context||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt;
   const contextAssemblyMs=Date.now()-contextAssemblyStartedAt;
   const model=MODEL_DEFAULT,outputBudget=/\b(long|detailed|detail|step by step|explain|full|continue|more detail)\b|விரிவாக|முழுமையாக|தொடர்ந்து/i.test(prompt)?1024:128;
@@ -880,11 +900,11 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   if(reservation!=="ok")return await dailyNeuronLimitResponse(env,reservation==="account"?"__account__":uid,usageDay,limit,reservation);
   const modelRequestStartedAt=Date.now();
   let firstTokenAt:number|null=null;
-  let upstream:ReadableStream<Uint8Array>;
+  let upstream:ReadableStream<Uint8Array>,activeModel=model,fallbackUsed=false;
   try{
-   // Cloudflare Workers AI documents stream:true as a ReadableStream of SSE deltas.
-   // The pinned Workers types currently model the synchronous result, so validate the runtime shape explicitly.
-   upstream=await runWorkersAiStreamWithFirstTokenFallback(env,model,{messages:[{role:"system",content:systemPrompt},{role:"user",content:userMessage}],max_tokens:outputBudget,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},stream:true});
+   // Both providers receive the same JARVIS persona and user message; only the model changes.
+   const selection=await runWorkersAiStreamWithFirstTokenFallback(env,model,{messages:[{role:"system",content:systemPrompt},{role:"user",content:userMessage}],max_tokens:outputBudget,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},stream:true});
+   upstream=selection.stream;activeModel=selection.model;fallbackUsed=selection.fallback;
   }catch(e:any){
    await releaseSharedDailyNeurons(env,uid,usageDay,reservedNeurons);
    return json({status:"cloud_error",error:"Cloud streaming could not start. No reply was generated.",detail:safeError(e,160)},503);
@@ -932,17 +952,18 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
       const inputTokens=hasProviderTokens?Math.ceil(providerInput):estimatedInputTokens;
       const outputTokens=hasProviderTokens?Math.ceil(providerOutput):Math.min(outputBudget,Math.max(1,Math.ceil(answer.length/3)));
       const reportedNeurons=Number(providerUsage.neurons);
-      const actualNeurons=Number.isFinite(reportedNeurons)&&reportedNeurons>0?Math.ceil(reportedNeurons):Math.max(1,Math.ceil((inputTokens*rates.input+outputTokens*rates.output)/1000000));
+      const actualRates=tokenNeuronRates(activeModel);
+      const actualNeurons=Number.isFinite(reportedNeurons)&&reportedNeurons>0?Math.ceil(reportedNeurons):Math.max(1,Math.ceil((inputTokens*actualRates.input+outputTokens*actualRates.output)/1000000));
       await settleSharedDailyNeurons(env,uid,usageDay,reservedNeurons,actualNeurons,audioSeconds,inputTokens,outputTokens,hasProviderTokens?0:1);settled=true;
       const usage=await readDailyNeurons(env,uid,usageDay),accountUsage=await readDailyNeurons(env,"__account__",usageDay);
-      await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"cloud_stream_success:"+model,now()).run();
+      await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"cloud_stream_success:"+activeModel,now()).run();
       const sensitive=/\b(password|passcode|one.time.password|otp|api[ _-]?key|token|secret|credit[ _-]?card|debit[ _-]?card|cvv|upi|bank(?:ing| account)?|payment|account number|phone number|email address|home address)\b/i.test(prompt);
       if(!sensitive){
        const memory=("User: "+prompt+"\nJARVIS: "+answer).slice(0,3800);
        await env.DB.prepare("INSERT INTO memories(user_id,kind,content,created_at) VALUES(?,?,?,?)").bind(uid,"interaction",memory,now()).run();
        await env.DB.prepare("DELETE FROM memories WHERE user_id=? AND id NOT IN (SELECT id FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 200)").bind(uid,uid).run();
       }
-      emit("done",{status:"ok",answer,model,worker_model_time_ms:workerModelTimeMs,worker_timing:workerTiming,usage:{input_tokens:inputTokens,output_tokens:outputTokens,neurons:actualNeurons,daily_used_neurons:usage.used_neurons,account_used_neurons:accountUsage.used_neurons,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),reset_at:nextUtcReset()},memory_saved:!sensitive,plan:plan(prompt),tanglish});
+      emit("done",{status:"ok",answer,model:activeModel,primary_model:model,fallback_used:fallbackUsed,worker_model_time_ms:workerModelTimeMs,worker_timing:workerTiming,usage:{input_tokens:inputTokens,output_tokens:outputTokens,neurons:actualNeurons,daily_used_neurons:usage.used_neurons,account_used_neurons:accountUsage.used_neurons,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),reset_at:nextUtcReset()},memory_saved:!sensitive,plan:plan(prompt),tanglish});
      }catch(e:any){
       if(!settled)await releaseSharedDailyNeurons(env,uid,usageDay,reservedNeurons);
       const message=/limit|quota|neurons|429|rate/i.test(String(e?.message||e))?"Daily JARVIS AI budget reached. Usage resets at 00:00 UTC.":"Cloud streaming failed. No complete answer was generated.";

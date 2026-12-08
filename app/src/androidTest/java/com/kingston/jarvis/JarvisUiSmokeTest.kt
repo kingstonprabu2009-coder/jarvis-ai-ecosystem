@@ -139,15 +139,29 @@ class JarvisUiSmokeTest {
     @get:Rule val perTestTimeout = Timeout(5, TimeUnit.MINUTES)
 
     @Before fun enableIsolatedSmokeSession() {
-        // Permissions are granted by the outer rule BEFORE MainActivity launches.
-        // Wait for lifecycle resume and an attached Compose semantics root.
-        compose.waitUntil(30_000) {
-            runCatching {
-                compose.activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
-                    compose.onAllNodesWithTag("jarvis-app-ready", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-            }.getOrDefault(false)
+        // Wait for an actual visible app surface: the login form for test01, or
+        // the authenticated transcript for the independently authenticated tests.
+        val visibleSurface = runCatching {
+            compose.waitUntil(30_000) {
+                runCatching {
+                    val resumed = compose.activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+                    val loginVisible = compose.onAllNodesWithText("Email").fetchSemanticsNodes().isNotEmpty()
+                    val liveVisible = compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty()
+                    resumed && (loginVisible || liveVisible)
+                }.getOrDefault(false)
+            }
         }
-        compose.onNodeWithTag("jarvis-app-ready", useUnmergedTree = true).assertIsDisplayed()
+        if (visibleSurface.isFailure) {
+            // Preserve the failure and attach evidence; never turn a timeout into a pass.
+            runCatching { compose.onRoot(useUnmergedTree = true).printToLog("jarvis-login-timeout-semantics") }
+            runCatching { saveChatScreenshot("test01-login-timeout.png") }
+            val loginNodes = runCatching { compose.onAllNodesWithText("Email").fetchSemanticsNodes().size }.getOrDefault(-1)
+            val liveNodes = runCatching { compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().size }.getOrDefault(-1)
+            throw AssertionError("Timed out waiting for visible login/live UI; login_email_nodes=$loginNodes live_transcript_nodes=$liveNodes; semantics tree and screenshot captured.", visibleSurface.exceptionOrNull())
+        }
+        val loginVisible = compose.onAllNodesWithText("Email").fetchSemanticsNodes().isNotEmpty()
+        if (loginVisible) compose.onNodeWithText("Email").assertIsDisplayed()
+        else compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         compose.waitForIdle()
     }
 

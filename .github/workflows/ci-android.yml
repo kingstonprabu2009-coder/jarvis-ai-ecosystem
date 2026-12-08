@@ -418,6 +418,9 @@ jobs:
             fi
           done
           test "$(stat -c '%s' emulator-summary.md)" -lt 2097152
+          if [ -d emulator-chat-screenshots ]; then
+            test "$(du -sb emulator-chat-screenshots | cut -f1)" -lt 52428800
+          fi
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.bounded_summary.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.upload_artifacts) }}
         with:
@@ -429,6 +432,7 @@ jobs:
             emulator-crash-buffer.txt
             emulator-exit-info.txt
             emulator-app-meminfo.txt
+            emulator-chat-screenshots/
             ${{ runner.temp }}/jarvis-ci-cleanup.txt
           if-no-files-found: warn
           retention-days: 1
