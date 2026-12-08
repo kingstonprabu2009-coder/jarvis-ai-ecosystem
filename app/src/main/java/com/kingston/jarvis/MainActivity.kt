@@ -640,7 +640,9 @@ class MainActivity:ComponentActivity(){
     val activeLiveSpeechStream=remember{java.util.concurrent.atomic.AtomicReference<com.kingston.jarvis.voice.MultilingualSpeechTts.StreamingSession?>(null)}
     fun logLiveAudioRoute(stage:String) {
         val route=if(Build.VERSION.SDK_INT>=31) audioManager.communicationDevice?.let { "${it.type}:${it.productName}" } ?: "none" else "legacy_sco=${audioManager.isBluetoothScoOn}; speaker=${audioManager.isSpeakerphoneOn}"
-        logVoiceEvent("audio_route", "$stage mode=${audioManager.mode} route=$route")
+        val mediaVolume=audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val mediaMax=audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        logVoiceEvent("audio_route", "$stage mode=${audioManager.mode} route=$route media_volume=$mediaVolume/$mediaMax music_active=${audioManager.isMusicActive}")
     }
     fun requestLiveAudioRoute() {
         audioManager.mode=AudioManager.MODE_IN_COMMUNICATION
@@ -683,6 +685,7 @@ class MainActivity:ComponentActivity(){
                             interruptedStage=voiceSessionGate.currentStage()
                             if(interruptedStage==VoiceStage.SPEAKING)multilingualTts.stopSpeaking()
                             ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
+                            logVoiceEvent("audio_focus", "focus_lost change=$change media_volume=${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}")
                             logLiveAudioRoute("audio focus lost")
                             micStepStatus="MIC PAUSED · phone call or another audio interruption"
                         }
@@ -690,6 +693,7 @@ class MainActivity:ComponentActivity(){
                     AudioManager.AUDIOFOCUS_GAIN->{
                         if(audioInterrupted && liveSessionActive){
                             audioInterrupted=false
+                            logVoiceEvent("audio_focus", "focus_gained media_volume=${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}")
                             micStepStatus="MIC RESUMING · audio focus restored"
                             resumeAfterAudioFocus()
                         }
@@ -817,7 +821,8 @@ class MainActivity:ComponentActivity(){
         if(audioInterrupted){ttsStepStatus="TTS PAUSED · waiting for audio focus";return}
         voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
         logVoiceEvent("state", "SPEAKING")
-        logVoiceEvent("tts_start", "single voice reply")
+        logVoiceEvent("tts_start", "single voice reply epoch=${replyEpoch ?: -1L}")
+        logLiveAudioRoute("single TTS requested")
         ttsStepStatus="TTS: Preparing speech"
         multilingualTts.setSpeechSpeed(speechSpeed)
         multilingualTts.setSpeechGain(speechGain)
@@ -1365,7 +1370,8 @@ class MainActivity:ComponentActivity(){
                                 logVoiceEvent("reply_latency", "total_ms=${SystemClock.elapsedRealtime()-cloudStarted}")
                                 retryListening(sessionId,900L)
                             }
-                        }}
+                        }},
+                        isCurrent={liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()}
                     )
                     val onGeminiFirstAudio:(Long)->Unit = {latency->
                         main.post{
@@ -1411,7 +1417,7 @@ class MainActivity:ComponentActivity(){
                                 logVoiceEvent("gemini_fallback","reason=$reason · switching this reply to Piper Rasa")
                                 ttsStepStatus="TTS: Gemini unavailable · Piper fallback"
                                 audioOutputStatus="AUDIO OUTPUT: Piper fallback"
-                                if(!speechStream.isCancelled){speechStream.append(streamedReply.toString());speechStream.finish()}
+                                if(!speechStream.isCancelled){speechStream.append(streamedReply.toString());speechStream.finishIfCurrent{liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()}}
                                 else{
                                     activeSpeechText=null
                                     responseInFlight=false
@@ -1545,6 +1551,7 @@ class MainActivity:ComponentActivity(){
         if(liveSessionActive && voiceSessionGate.isActive(sessionId)) {
             liveTurnStartedMs=SystemClock.elapsedRealtime()
             val focus=audioManager.requestAudioFocus(audioFocusRequest)
+            logVoiceEvent("audio_focus", "request_result=$focus granted=${focus==AudioManager.AUDIOFOCUS_REQUEST_GRANTED} media_volume=${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}")
             if(focus!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){
                 audioInterrupted=true
                 micStepStatus="MIC PAUSED · waiting for phone-call/audio focus to return"

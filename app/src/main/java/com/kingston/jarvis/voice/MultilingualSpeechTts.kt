@@ -24,9 +24,9 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
         }
     }
 
-    fun beginStreaming(onAmplitude: (Float) -> Unit = {}, onFirstAudio: (Long) -> Unit = {}, onSpeechText: (String) -> Unit = {}, onComplete: () -> Unit, onError: (String) -> Unit): StreamingSession {
+    fun beginStreaming(onAmplitude: (Float) -> Unit = {}, onFirstAudio: (Long) -> Unit = {}, onSpeechText: (String) -> Unit = {}, onComplete: () -> Unit, onError: (String) -> Unit, isCurrent: () -> Boolean = { true }): StreamingSession {
         activeStreamingSession?.cancel()
-        return StreamingSession(onAmplitude, onFirstAudio, onSpeechText, onComplete, onError).also { activeStreamingSession = it }
+        return StreamingSession(onAmplitude, onFirstAudio, onSpeechText, onComplete, onError, isCurrent).also { activeStreamingSession = it }
     }
 
     inner class StreamingSession internal constructor(
@@ -35,6 +35,7 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
         private val onSpeechText: (String) -> Unit,
         private val onComplete: () -> Unit,
         private val onError: (String) -> Unit,
+        private val isCurrent: () -> Boolean,
     ) {
         private val lock = Any()
         private val sentenceBuffer = SpeechSentenceBuffer()
@@ -50,11 +51,17 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
         fun currentSpeechText(): String = currentSentence
 
         fun append(delta: String) {
+            if (!isCurrent()) { cancel(); return }
             synchronized(lock) { if (cancelled || finished || completed) return; sentenceBuffer.append(delta).forEach(queued::addLast) }
             pump()
         }
         fun finish() {
-            synchronized(lock) { if (cancelled || finished || completed) return; sentenceBuffer.finish().forEach(queued::addLast); finished = true }
+            finishIfCurrent(isCurrent)
+        }
+        /** Flushes the final buffered sentence only while its originating Live reply epoch is current. */
+        fun finishIfCurrent(epochIsCurrent: () -> Boolean) {
+            if (!epochIsCurrent() || !isCurrent()) { cancel(); return }
+            synchronized(lock) { if (cancelled || finished || completed || !epochIsCurrent()) return; sentenceBuffer.finish().forEach(queued::addLast); finished = true }
             pump()
         }
         fun cancel() {
@@ -63,6 +70,7 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
             voice.stopSpeaking()
         }
         private fun pump() {
+            if (!isCurrent()) { cancel(); return }
             var next: String? = null
             var notifyComplete = false
             synchronized(lock) {
@@ -70,7 +78,7 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
                 if (queued.isNotEmpty()) { next = queued.removeFirst(); speaking = true }
                 else if (finished) { completed = true; notifyComplete = true }
             }
-            if (notifyComplete) { currentSentence = ""; onSpeechText(""); if (activeStreamingSession === this) activeStreamingSession = null; if (readableSentenceCount == 0) onError("TTS produced no readable speech text.") else onComplete(); return }
+            if (notifyComplete) { if (!isCurrent()) { cancel(); return }; currentSentence = ""; onSpeechText(""); if (activeStreamingSession === this) activeStreamingSession = null; if (readableSentenceCount == 0) onError("TTS produced no readable speech text.") else onComplete(); return }
             val sentence = next ?: return
             currentSentence = sentence
             onSpeechText(sentence)
@@ -79,11 +87,12 @@ class MultilingualSpeechTts(private val voice: PiperRasaTamilTts) {
             synchronized(lock) { readableSentenceCount++ }
             voice.speakTamil(speechText, onAmplitude, { latency ->
                 val report = synchronized(lock) { if (firstAudioReported || cancelled) false else { firstAudioReported = true; true } }
-                if (report) onFirstAudio(latency)
+                if (report && isCurrent()) onFirstAudio(latency)
             }) { status ->
                 val failed = status.startsWith("Piper Rasa TTS failed", ignoreCase = true)
                 if (failed) android.util.Log.e("JarvisTTS", "Offline speech engine failed: $status")
-                synchronized(lock) { speaking = false; if (failed) cancelled = true }
+                synchronized(lock) { speaking = false; if (failed || !isCurrent()) cancelled = true }
+                if (!isCurrent()) { if (activeStreamingSession === this) activeStreamingSession = null; return@speakTamil }
                 if (failed) { if (activeStreamingSession === this) activeStreamingSession = null; onError("Speech output unavailable.") } else pump()
             }
         }

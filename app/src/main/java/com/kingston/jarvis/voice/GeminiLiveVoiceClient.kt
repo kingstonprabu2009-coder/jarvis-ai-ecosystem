@@ -195,7 +195,10 @@ class GeminiLiveVoiceClient(
                 var offset = 0
                 while (offset < pcm.size && isCurrent(turn)) {
                     val written = output.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
-                    if (written <= 0) throw IllegalStateException("AudioTrack write failed: $written")
+                    if (written <= 0) {
+                        android.util.Log.e("JarvisGeminiAudio", "AudioTrack write failed=$written state=${output.state} playState=${output.playState}")
+                        throw IllegalStateException("AudioTrack write failed: $written")
+                    }
                     offset += written
                 }
                 if (offset == pcm.size && isCurrent(turn)) {
@@ -206,7 +209,8 @@ class GeminiLiveVoiceClient(
                     synchronized(lock) { if (active === turn && !turn.finished) { turn.gotAudio = true; armTurnTimeout(turn) } }
                     if (first) main.post { if (isCurrent(turn)) turn.onFirstAudio(android.os.SystemClock.elapsedRealtime() - turn.startedAt) }
                 }
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                android.util.Log.e("JarvisGeminiAudio", "Gemini PCM AudioTrack playback failed", failure)
                 main.post { failActive("audio_track_error") }
             }
         }
@@ -222,7 +226,13 @@ class GeminiLiveVoiceClient(
             .setAudioFormat(AudioFormat.Builder().setSampleRate(24_000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
             .setBufferSizeInBytes(maxOf(minimum, 4_800))
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .build().also { it.play(); track = it }
+            .build().also {
+                check(it.state == AudioTrack.STATE_INITIALIZED) { "Gemini AudioTrack initialization failed (state=${it.state}, minBuffer=$minimum)" }
+                it.setVolume(AudioTrack.getMaxVolume())
+                it.play()
+                track = it
+                android.util.Log.i("JarvisGeminiAudio", "AudioTrack started state=${it.state} playState=${it.playState} sampleRate=24000 buffer=${maxOf(minimum, 4_800)} volume=${AudioTrack.getMaxVolume()}")
+            }
     }
 
     private fun completeAfterQueuedAudio() {

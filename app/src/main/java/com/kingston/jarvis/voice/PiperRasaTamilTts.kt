@@ -174,7 +174,14 @@ class PiperRasaTamilTts(context: Context) {
                         .setBufferSizeInBytes(max(minBuffer, 16384))
                         .setTransferMode(AudioTrack.MODE_STREAM)
                         .build()
-                        .also { created -> track = created; audioTrack = created; created.play() }
+                        .also { created ->
+                            check(created.state == AudioTrack.STATE_INITIALIZED) { "AudioTrack initialization failed (state=${created.state}, sampleRate=$sampleRate, minBuffer=$minBuffer)" }
+                            created.setVolume(AudioTrack.getMaxVolume())
+                            track = created
+                            audioTrack = created
+                            created.play()
+                            android.util.Log.i("JarvisTTS", "AudioTrack started state=${created.state} playState=${created.playState} sampleRate=$sampleRate buffer=${max(minBuffer, 16384)} volume=${AudioTrack.getMaxVolume()}")
+                        }
                 }
                 var offset = 0
                 val chunkSize = 2048
@@ -191,12 +198,19 @@ class PiperRasaTamilTts(context: Context) {
                     var writtenOffset = 0
                     while (writtenOffset < pcm.size && !cancelled.get()) {
                         val written = outputTrack.write(pcm, writtenOffset, pcm.size - writtenOffset, AudioTrack.WRITE_BLOCKING)
-                        if (written < 0 && !cancelled.get()) error("AudioTrack playback interrupted ($written)")
-                        if (written == 0 && !cancelled.get()) error("AudioTrack stopped accepting speech audio")
+                        if (written < 0 && !cancelled.get()) {
+                            android.util.Log.e("JarvisTTS", "AudioTrack write error=$written state=${outputTrack.state} playState=${outputTrack.playState} sampleRate=$sampleRate")
+                            error("AudioTrack playback interrupted ($written)")
+                        }
+                        if (written == 0 && !cancelled.get()) {
+                            android.util.Log.e("JarvisTTS", "AudioTrack write returned 0 state=${outputTrack.state} playState=${outputTrack.playState} sampleRate=$sampleRate")
+                            error("AudioTrack stopped accepting speech audio")
+                        }
                         if (cancelled.get()) break
                         if (lastFirstAudioLatencyMs == null) {
                             val latency = (System.nanoTime() - firstAudioStartedNs) / 1_000_000L
                             lastFirstAudioLatencyMs = latency
+                            android.util.Log.i("JarvisTTS", "first AudioTrack write accepted samples=$written latency_ms=$latency state=${outputTrack.state} playState=${outputTrack.playState}")
                             main.post { onFirstAudio(latency) }
                         }
                         writtenOffset += written
@@ -205,6 +219,9 @@ class PiperRasaTamilTts(context: Context) {
                     offset += count
                 }
             }
+        } catch (failure: Throwable) {
+            android.util.Log.e("JarvisTTS", "Piper AudioTrack playback failed", failure)
+            throw failure
         } finally {
             track?.let {
                 runCatching { it.stop() }
