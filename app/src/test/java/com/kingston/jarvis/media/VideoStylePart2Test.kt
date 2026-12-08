@@ -76,11 +76,11 @@ class VideoStylePart2Test {
         val slide=TimedCaptionPlanner.state(caption.copy(animation="SLIDE_UP"),50L)
         assertTrue(slide.anchorY<caption.positionY)
     }
-    @Test fun unknownTransitionMapsToSupportedCrossfadeAndIsClearlyFlagged(){
+    @Test fun unknownTransitionIsNotGuessedAndAsksForApproval(){
         val mapping=VideoStyleMapping.transition("UNKNOWN")
-        assertEquals("CROSSFADE",mapping.type)
-        assertEquals(360L,mapping.durationMs)
-        assertTrue(mapping.note!!.contains("Unknown transition"))
+        assertEquals("NONE",mapping.type)
+        assertEquals(0L,mapping.durationMs)
+        assertTrue(mapping.note!!.contains("Transition is unidentified. Do not substitute a guessed effect; ask Kingston to approve an alternative."))
     }
 
     @Test fun detectedTransitionTypesMapToClosestImplementedPresets(){

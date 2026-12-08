@@ -22,7 +22,7 @@ class SpeechCommandNormalizerTest {
 
     @Test fun thirtyWrongWordFormsAreCorrectedOnlyAtLexicalBoundaries() {
         val rules = com.kingston.jarvis.voice.VoiceLexiconData.correctionRules()
-        assertEquals(30, rules.size)
+        assertEquals(32, rules.size)
         rules.forEach { rule ->
             if (rule.wakeWordOnly) {
                 assertEquals("Wrong ASR correction for ${rule.wrong}", rule.correct, com.kingston.jarvis.voice.TamilSpeechText.normalizeAsrTranscript(rule.wrong))
@@ -128,7 +128,7 @@ class SpeechCommandNormalizerTest {
         assertEquals("CapCut open pannattuma?", DeviceCommandParser.parse("எடிட்டிங் பண்ணேன்")?.single()?.value)
         assertEquals(DeviceCommandType.OPEN_APP, DeviceCommandParser.parse("கேப்கட் ஓபன் பண்ணு")?.single()?.type)
         assertEquals(DeviceCommandType.CLARIFY, DeviceCommandParser.parse("பாட்டு போடு")?.single()?.type)
-        assertEquals(DeviceCommandType.READ_DASHBOARD, DeviceCommandParser.parse("இன்ஸ்டா டேஷ்போர்டு காட்டு")?.single()?.type)
+        assertEquals(DeviceCommandType.SHOW_APP_DASHBOARD, DeviceCommandParser.parse("இன்ஸ்டா டேஷ்போர்டு காட்டு")?.single()?.type)
         assertEquals("Gallery", DeviceCommandParser.parse("open Gallery")?.single()?.value)
         assertEquals("Phone", DeviceCommandParser.parse("open Phone")?.single()?.value)
         assertEquals("Messages", DeviceCommandParser.parse("open Messages")?.single()?.value)

@@ -54,20 +54,20 @@ class VoiceSessionGateTest {
         assertEquals(longReply, longReply) // TTS entry point now receives the complete response.
     }
 
-    @Test fun midSentencePauseResetsAndDefault1500msTrailingSilenceEndsTurn() {
-        val detector = VoiceActivityGate.EndOfSpeechDetector { 1_500L }
-        assertEquals(1_500L, VoiceActivityGate.END_OF_SPEECH_SILENCE_MS)
+    @Test fun midSentencePauseResetsAndDefault2000msTrailingSilenceEndsTurn() {
+        val detector = VoiceActivityGate.EndOfSpeechDetector { 2_000L }
+        assertEquals(2_000L, VoiceActivityGate.END_OF_SPEECH_SILENCE_MS)
         assertFalse(detector.observe(0.08f, 1_000L))
         assertFalse(detector.observe(0.0f, 1_100L))
         assertFalse(detector.observe(0.0f, 2_000L)) // 900ms pause is tolerated
         assertFalse(detector.observe(0.08f, 2_001L)) // resumed speech resets the timer
         assertFalse(detector.observe(0.0f, 2_100L))
-        assertFalse(detector.observe(0.0f, 3_599L)) // 1499ms is still tolerated
-        assertTrue(detector.observe(0.0f, 3_600L)) // 1500ms closes the utterance
+        assertFalse(detector.observe(0.0f, 4_099L)) // 1999ms is still tolerated
+        assertTrue(detector.observe(0.0f, 4_100L)) // 2000ms closes the utterance
     }
 
     @Test fun speechEndTimestampMarksFirstQuietFrameAndResetsOnResumedSpeech() {
-        val detector = VoiceActivityGate.EndOfSpeechDetector { 1_500L }
+        val detector = VoiceActivityGate.EndOfSpeechDetector { 2_000L }
         assertFalse(detector.observe(0.08f, 1_000L))
         assertNull(detector.speechEndAtMs)
         assertFalse(detector.observe(0.0f, 1_100L))
