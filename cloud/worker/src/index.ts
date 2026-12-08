@@ -65,7 +65,7 @@ function allowedCorsOrigin(req:Request,env:Env):string|null {
  const requested=(req.headers.get("Origin")||"").trim();
  return configured&&requested===configured?requested:null;
 }
-function safeError(value:any,max=180){return String(value?.message||value).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/(token|secret|password)\s*([=:])\s*[^\s,;]+/gi,"$1$2[redacted]").replace(/\b[A-Za-z0-9_-]{48,}\b/g,"[redacted]").slice(0,max);}
+function safeError(value:any,max=180){return String(value?.message||value).replace(/Bearer\s+\S+/gi,"Bearer [redacted]").replace(/([?&]key=)[^&\s]+/gi,"$1[redacted]").replace(/(token|secret|password|api[_-]?key)\s*([=:])\s*[^\s,;]+/gi,"$1$2[redacted]").replace(/\b[A-Za-z0-9_-]{48,}\b/g,"[redacted]").slice(0,max);}
 async function runWorkersAiStream(env:Env,model:string,inputs:Record<string,unknown>):Promise<ReadableStream<Uint8Array>>{
  const run=env.AI.run as unknown as (this:Env["AI"],model:string,inputs:Record<string,unknown>)=>Promise<unknown>;
  // Keep the AI binding as `this`; detaching AI.run can lose the Workers binding context.
@@ -289,14 +289,25 @@ function geminiLiveSetupVariant(env:Env,variant:number){
  return {setup};
 }
 async function openGeminiWebSocket(env:Env,diagnostics:any):Promise<WebSocket>{
- const url=new URL(GEMINI_LIVE_WS);url.searchParams.set("key",env.GEMINI_API_KEY!.trim());
- const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),10000);
- let response:Response;
- try{response=await fetch(url.toString(),{headers:{Upgrade:"websocket"},signal:controller.signal});}
- finally{clearTimeout(timeout);}
- const socket=(response as Response & {webSocket?:WebSocket}).webSocket;
- if(!socket){const detail=await response.text();diagnostics.handshake_http_status=response.status;diagnostics.handshake_error=safeError(detail,320);throw new Error(`GEMINI_WS_HANDSHAKE_HTTP_${response.status}`);}
- socket.accept();return socket;
+ const started=Date.now(),url=new URL(GEMINI_LIVE_WS);url.searchParams.set("key",env.GEMINI_API_KEY!.trim());
+ return await new Promise<WebSocket>((resolve,reject)=>{
+  let settled=false,timer:any=null,socket:WebSocket;
+  const finish=(error?:Error)=>{
+   if(settled)return;settled=true;if(timer!==null)clearTimeout(timer);
+   if(error){diagnostics.connect_error=safeError(error,320);reject(error);return;}
+   diagnostics.connect_ms=Date.now()-started;resolve(socket);
+  };
+  try{socket=new WebSocket(url.toString());}
+  catch(error:any){finish(new Error(safeError(error,320)));return;}
+  timer=setTimeout(()=>finish(new Error("GEMINI_WS_CONNECT_TIMEOUT")),40000);
+  socket.addEventListener("open",()=>finish());
+  socket.addEventListener("error",(event:any)=>{diagnostics.socket_error=safeError(event?.message||"WebSocket error event without detail",180);});
+  socket.addEventListener("close",(event:any)=>{
+   diagnostics.close_code=Number.isFinite(event?.code)?event.code:null;
+   diagnostics.close_reason=safeError(String(event?.reason||"<empty>"),180);
+   if(!settled)finish(new Error(`GEMINI_WS_CLOSED_BEFORE_OPEN close_code=${diagnostics.close_code}; reason=${diagnostics.close_reason}`));
+  });
+ });
 }
 async function probeGeminiSetup(env:Env,variant:number):Promise<{ok:boolean;diagnostics:any}>{
  const started=Date.now(),model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim();
@@ -306,8 +317,8 @@ async function probeGeminiSetup(env:Env,variant:number):Promise<{ok:boolean;diag
  catch(error:any){diagnostics.failed_stage="connect";diagnostics.detail=safeError(error,320);diagnostics.elapsed_ms=Date.now()-started;return {ok:false,diagnostics};}
  return await new Promise(resolve=>{
   let settled=false,messages=0,closeCode:number|null=null,closeReason="",timer:any=null;
-  const finish=(ok:boolean,code:string,detail?:string)=>{if(settled)return;settled=true;if(timer!==null)clearTimeout(timer);diagnostics.setup_ms=Date.now()-started-diagnostics.connect_ms;diagnostics.messages_received=messages;diagnostics.elapsed_ms=Date.now()-started;if(closeCode!==null){diagnostics.close_code=closeCode;diagnostics.close_reason=safeError(closeReason,180);}if(detail)diagnostics.detail=safeError(detail,320);if(!ok)diagnostics.failed_stage="setup";try{if(socket.readyState<WebSocket.CLOSING)socket.close(1000,"setup probe finished");}catch{}resolve({ok,diagnostics:{...diagnostics,error:ok?undefined:code}});};
-  timer=setTimeout(()=>finish(false,"GEMINI_SETUP_COMPLETE_TIMEOUT"),8000);
+  const finish=(ok:boolean,code:string,detail?:string)=>{if(settled)return;settled=true;if(timer!==null)clearTimeout(timer);diagnostics.setup_ms=Date.now()-started-diagnostics.connect_ms;diagnostics.messages_received=messages;diagnostics.elapsed_ms=Date.now()-started;if(closeCode!==null){diagnostics.close_code=closeCode;diagnostics.close_reason=safeError(closeReason,180);}else if(ok){diagnostics.close_code=1000;diagnostics.close_reason="setup probe finished (client initiated)";}if(detail)diagnostics.detail=safeError(detail,320);if(!ok)diagnostics.failed_stage="setup";try{if(socket.readyState<WebSocket.CLOSING)socket.close(1000,"setup probe finished");}catch{}resolve({ok,diagnostics:{...diagnostics,error:ok?undefined:code}});};
+  timer=setTimeout(()=>finish(false,"GEMINI_SETUP_COMPLETE_TIMEOUT"),40000);
   socket.addEventListener("message",(event:MessageEvent)=>{messages++;let message:any;try{message=JSON.parse(String(event.data));}catch(error:any){diagnostics.first_frame_parse_error=safeError(error,120);return;}if(message?.error||message?.serverError){const value=message.error||message.serverError;finish(false,"GEMINI_SERVER_ERROR",typeof value==="string"?value:JSON.stringify(value));return;}if(message?.setupComplete)finish(true,"OK");else if(messages===1)diagnostics.first_frame_keys=Object.keys(message||{}).slice(0,12);});
   socket.addEventListener("error",(event:any)=>{diagnostics.socket_error=safeError(event?.message||"WebSocket error event without detail",180);});
   socket.addEventListener("close",(event:any)=>{closeCode=Number.isFinite(event?.code)?event.code:null;closeReason=String(event?.reason||"");if(!settled)finish(false,"GEMINI_WS_CLOSED",`close_code=${closeCode}; reason=${closeReason||"<empty>"}`);});
@@ -320,7 +331,7 @@ async function measureBrainFirstToken(env:Env,prompt:string):Promise<number>{
  const system="You are JARVIS. Answer accurately in the user's language and script. For Tamil, use natural friendly Tamil. Reply in one short sentence.";
  const stream=await runWorkersAiStream(env,model,{messages:[{role:"system",content:system},{role:"user",content:prompt}],max_tokens:128,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},stream:true});
  const reader=stream.getReader(),decoder=new TextDecoder();let buffer="";
- const deadline=Date.now()+15000;
+ const deadline=Date.now()+40000;
  try{
   while(Date.now()<deadline){
    const remaining=Math.max(1,deadline-Date.now());
@@ -361,7 +372,7 @@ async function runGeminiLiveBenchOnce(env:Env,prompt:string):Promise<{connect_ms
    reject(error);
   };
   const arm=(ms:number,code:string)=>{clear();stageTimer=setTimeout(()=>fail(code),ms);};
-  stage="setup";setupSentAt=Date.now();diagnostics.messages_received=0;arm(12000,"GEMINI_SETUP_COMPLETE_TIMEOUT");
+  stage="setup";setupSentAt=Date.now();diagnostics.messages_received=0;arm(40000,"GEMINI_SETUP_COMPLETE_TIMEOUT");
   socket.addEventListener("message",(event:MessageEvent)=>{
    if(settled)return;
    diagnostics.messages_received++;
@@ -370,7 +381,7 @@ async function runGeminiLiveBenchOnce(env:Env,prompt:string):Promise<{connect_ms
    if(message?.error||message?.serverError){const serverError=message.error||message.serverError;fail("GEMINI_SERVER_ERROR",typeof serverError==="string"?serverError:JSON.stringify(serverError));return;}
    if(message?.setupComplete&&stage==="setup"){
     setupCompleteAt=Date.now();diagnostics.setup_ms=setupCompleteAt-setupSentAt;stage="text_turn";
-    try{socket.send(JSON.stringify({clientContent:{turns:[{role:"user",parts:[{text:prompt}]}],turnComplete:true}}));arm(18000,"GEMINI_FIRST_AUDIO_TIMEOUT");}
+    try{socket.send(JSON.stringify({clientContent:{turns:[{role:"user",parts:[{text:prompt}]}],turnComplete:true}}));arm(40000,"GEMINI_FIRST_AUDIO_TIMEOUT");}
     catch(error:any){fail("GEMINI_TEXT_TURN_SEND_FAILED",error?.message);}
    }
    const parts=message?.serverContent?.modelTurn?.parts;
@@ -379,8 +390,8 @@ async function runGeminiLiveBenchOnce(env:Env,prompt:string):Promise<{connect_ms
     if(typeof audio?.data==="string"&&audio.data){
      audioBytes+=Math.floor(audio.data.length*3/4);
      if(stage==="text_turn"){
-      const firstAudioAt=Date.now();diagnostics.text_turn_ms=firstAudioAt-setupCompleteAt;diagnostics.first_audio_ms=firstAudioAt-setupCompleteAt;diagnostics.total_ms=firstAudioAt-started;diagnostics.audio_bytes=audioBytes;
-      settled=true;clear();try{if(socket.readyState<WebSocket.CLOSING)socket.close(1000,"benchmark complete");}catch{}
+      const firstAudioAt=Date.now();diagnostics.text_turn_ms=firstAudioAt-setupCompleteAt;diagnostics.first_audio_ms=firstAudioAt-setupCompleteAt;diagnostics.total_ms=firstAudioAt-started;diagnostics.audio_bytes=audioBytes;closeCode=1000;closeReason="benchmark complete (client initiated)";diagnostics.close_code=closeCode;diagnostics.close_reason=closeReason;
+      settled=true;clear();try{if(socket.readyState<WebSocket.CLOSING)socket.close(closeCode,closeReason);}catch{}
       resolve({connect_ms:diagnostics.connect_ms,setup_ms:diagnostics.setup_ms,text_turn_ms:diagnostics.text_turn_ms,first_audio_ms:diagnostics.first_audio_ms,total_ms:diagnostics.total_ms,audio_bytes:audioBytes,close_code:closeCode,close_reason:closeReason});return;
      }
     }
@@ -421,7 +432,7 @@ async function handleGeminiLiveBench(req:Request,env:Env):Promise<Response>{
    const brain=await measureBrainFirstToken(env,prompt);
    const gemini=await runGeminiLiveBenchOnce(env,prompt);
    const total=asr+brain+gemini.first_audio_ms;
-   samples.push({run:i+1,asr_final_ms:asr,brain_first_token_ms:brain,gemini_first_audio_ms:gemini.first_audio_ms,total_post_speech_to_audio_ms:total,gemini_connect_ms:gemini.connect_ms,gemini_setup_ms:gemini.setup_ms,gemini_text_turn_ms:gemini.text_turn_ms,gemini_total_ms:gemini.total_ms,audio_bytes:gemini.audio_bytes});
+   samples.push({run:i+1,asr_final_ms:asr,brain_first_token_ms:brain,gemini_first_audio_ms:gemini.first_audio_ms,total_post_speech_to_audio_ms:total,gemini_connect_ms:gemini.connect_ms,gemini_setup_ms:gemini.setup_ms,gemini_text_turn_ms:gemini.text_turn_ms,gemini_total_ms:gemini.total_ms,gemini_close_code:gemini.close_code,gemini_close_reason:gemini.close_reason,audio_bytes:gemini.audio_bytes});
   }catch(error:any){
    return json({status:"failed",run:i+1,error:safeError(error,180),diagnostics:{model_preflight:modelPreflight,setup_probes:setupProbes,...(error?.diagnostics||{failed_stage:"brain_first_token",detail:safeError(error,180)})},completed_samples:samples,production_d1_writes:0},503);
   }
