@@ -221,7 +221,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("ADVANCED SETTINGS  →").performScrollTo().performClick()
         compose.onNodeWithText("OPEN DIAGNOSTICS  →").performScrollTo().performClick()
         compose.onNodeWithText("DIAGNOSTICS").assertIsDisplayed()
-        compose.onNodeWithText("LIVE device performance · NEEDS-USER-TEST").assertIsDisplayed()
+        compose.onNodeWithText("LIVE device performance · NEEDS-USER-TEST").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Orb FPS:", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Gemini first audio:", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("← ADVANCED SETTINGS").performClick()
