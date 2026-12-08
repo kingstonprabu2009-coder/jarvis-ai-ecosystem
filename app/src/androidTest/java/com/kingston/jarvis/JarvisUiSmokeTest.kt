@@ -40,9 +40,11 @@ import org.junit.AfterClass
 import org.junit.FixMethodOrder
 import org.junit.runners.MethodSorters
 import org.junit.Rule
+import org.junit.runner.Description
 import org.junit.rules.RuleChain
 import org.junit.rules.TestRule
 import org.junit.rules.Timeout
+import org.junit.runners.model.Statement
 import androidx.test.rule.GrantPermissionRule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -118,8 +120,20 @@ class JarvisUiSmokeTest {
     }
 
     private val composeRule = createAndroidComposeRule<MainActivity>()
+    private val independentAuthFixtureRule = object : TestRule {
+        override fun apply(base: Statement, description: Description): Statement = object : Statement() {
+            override fun evaluate() {
+                if (!description.methodName.startsWith("test01")) {
+                    val context=InstrumentationRegistry.getInstrumentation().targetContext
+                    authenticateLocalMockFixture(context,CloudBrainClient(context),description.methodName)
+                }
+                base.evaluate()
+            }
+        }
+    }
     @get:Rule val permissionAndActivityRule: TestRule = RuleChain
-        .outerRule(GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
+        .outerRule(independentAuthFixtureRule)
+        .around(GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
         .around(composeRule)
     private val compose get() = composeRule
     @get:Rule val perTestTimeout = Timeout(5, TimeUnit.MINUTES)
@@ -130,16 +144,52 @@ class JarvisUiSmokeTest {
         compose.waitUntil(30_000) {
             runCatching {
                 compose.activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
-                    compose.onRoot().fetchSemanticsNode().children.isNotEmpty()
+                    compose.onAllNodesWithTag("jarvis-app-ready").fetchSemanticsNodes().isNotEmpty()
             }.getOrDefault(false)
         }
+        compose.onNodeWithTag("jarvis-app-ready").assertIsDisplayed()
         compose.waitForIdle()
     }
 
     private fun awaitAppTamilAsr() {
-        val deadline = android.os.SystemClock.elapsedRealtime() + 90_000L
-        while (compose.activity.debugSherpaAsr?.isReady != true && android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)
-        check(compose.activity.debugSherpaAsr?.isReady == true) { "App's local sherpa-onnx Tamil ASR did not become ready" }
+        val asr = requireNotNull(compose.activity.debugSherpaAsr) { "App Sherpa ASR instance was not created" }
+        if (!asr.isReady) {
+            val done = CountDownLatch(1)
+            val result = AtomicReference<String>("ASR initialization callback did not complete")
+            asr.prepare { outcome -> result.set(outcome.exceptionOrNull()?.message ?: "ready"); done.countDown() }
+            check(done.await(90, TimeUnit.SECONDS)) { "Sherpa ASR initialization timed out in an ASR-specific test" }
+            check(asr.isReady) { "Sherpa ASR initialization failed: ${result.get()}" }
+        }
+        check(asr.isReady) { "App's local sherpa-onnx Tamil ASR did not become ready" }
+    }
+
+    private fun authenticateLocalMockFixture(context: android.content.Context, cloud: CloudBrainClient, label: String) {
+        val prefs=context.getSharedPreferences("jarvis_cloud_v1",android.content.Context.MODE_PRIVATE)
+        val endpointPresent=prefs.getString("endpoint","").orEmpty().isNotBlank()
+        check(endpointPresent) { "Local auth fixture $label failed: endpoint_configured=false response_status=not_attempted token_present=false" }
+        val unique=System.currentTimeMillis()
+        val email="ci-$label-$unique@example.invalid"
+        val testPass="fixture-only-$label-$unique-123456"
+        val invite="local-mock-one-use-invite-$label-$unique"
+        prefs.edit().remove("token").remove("email").commit()
+        val registerLatch=CountDownLatch(1);val registerResult=AtomicReference<Pair<Boolean,String>?>(null)
+        cloud.register(email,"JARVIS CI $label Fixture",testPass,invite){ok,message->registerResult.set(ok to message);registerLatch.countDown()}
+        check(registerLatch.await(30,TimeUnit.SECONDS)) { "Local auth fixture $label register timeout response_status=unknown token_present=${prefs.getString("token","").orEmpty().isNotBlank()}" }
+        val registered=requireNotNull(registerResult.get())
+        val registerStatus=LocalMockCloudServer.authResponseStatus("register")
+        val registerTokenPresent=prefs.getString("token","").orEmpty().isNotBlank()
+        android.util.Log.i("JarvisAuthTest","fixture=$label register_success=${registered.first} response_status=$registerStatus token_present=$registerTokenPresent")
+        check(registered.first && registerTokenPresent) { "Local auth fixture $label registration failed: ${registered.second}; response_status=$registerStatus token_present=$registerTokenPresent" }
+        prefs.edit().remove("token").commit()
+        val loginLatch=CountDownLatch(1);val loginResult=AtomicReference<Pair<Boolean,String>?>(null)
+        cloud.login(email,testPass){ok,message->loginResult.set(ok to message);loginLatch.countDown()}
+        check(loginLatch.await(30,TimeUnit.SECONDS)) { "Local auth fixture $label login timeout response_status=unknown token_present=${prefs.getString("token","").orEmpty().isNotBlank()}" }
+        val loggedIn=requireNotNull(loginResult.get())
+        val tokenPresent=prefs.getString("token","").orEmpty().isNotBlank()
+        val cloudLoggedIn=cloud.isLoggedIn()
+        val loginStatus=LocalMockCloudServer.authResponseStatus("login")
+        android.util.Log.i("JarvisAuthTest","fixture=$label login_success=${loggedIn.first} response_status=$loginStatus token_present=$tokenPresent cloud_logged_in=$cloudLoggedIn")
+        check(loggedIn.first && tokenPresent && cloudLoggedIn) { "Local auth fixture $label login failed: ${loggedIn.second}; response_status=$loginStatus token_present=$tokenPresent cloud_logged_in=$cloudLoggedIn" }
     }
 
     @Test fun test01LocalMockInviteAccountLogsInAndGetsLocalMockReply() {
@@ -915,12 +965,6 @@ class JarvisUiSmokeTest {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val outputDir=requireNotNull(context.getExternalFilesDir("ci-proof"));outputDir.mkdirs()
         val cloud=CloudBrainClient(context)
-        val authPrefs=context.getSharedPreferences("jarvis_cloud_v1",android.content.Context.MODE_PRIVATE)
-        val tokenPresent=authPrefs.getString("token","").orEmpty().isNotBlank()
-        val endpointPresent=authPrefs.getString("endpoint","").orEmpty().isNotBlank()
-        val loggedIn=cloud.isLoggedIn()
-        android.util.Log.i("JarvisAuthTest","Live benchmark auth diagnostics: token_present=$tokenPresent endpoint_configured=$endpointPresent cloud_logged_in=$loggedIn")
-        check(tokenPresent) { "Authenticated CI cloud session unavailable: token_present=$tokenPresent endpoint_configured=$endpointPresent cloud_logged_in=$loggedIn; inspect test01 registration and local mock response" }
         val started=System.nanoTime()
         fun elapsedMs()=(System.nanoTime()-started)/1_000_000L
         val firstTokenMs=AtomicLong(-1L)

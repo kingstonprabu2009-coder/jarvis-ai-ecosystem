@@ -310,6 +310,7 @@ class MainActivity:ComponentActivity(){
         /** Instrumentation-only dependency seam; production defaults to Gemini Live. */
         @Volatile var voiceEngineFactoryForTests: (() -> VoiceEngine)? = null
         @Volatile var directAsrInjectionForTests: Boolean = false
+        @Volatile var activityCreatedAtMs: Long = 0L
         fun isDirectAsrInjectionEnabled(): Boolean = BuildConfig.DEBUG && directAsrInjectionForTests
     }
     @Volatile var debugVoiceEngine: VoiceEngine? = null
@@ -347,6 +348,8 @@ class MainActivity:ComponentActivity(){
         renderStatus=if(uris.isEmpty())"No SFX selected" else "${uris.size} SFX audio clip(s) selected"
     }
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState)
+        activityCreatedAtMs=SystemClock.elapsedRealtime()
+        android.util.Log.i("JarvisStartup","activity_create at_elapsed_realtime_ms=$activityCreatedAtMs")
         getSharedPreferences("jarvis_daily_commands_v1",MODE_PRIVATE).edit().remove("pending_action").remove("pending_number").remove("pending_text").remove("contact_candidates").apply()
         getSharedPreferences("jarvis_reference_style_library_v1",MODE_PRIVATE).edit().remove("pending_delete").apply()
         getSharedPreferences("jarvis_watch_learn_v1",MODE_PRIVATE).edit().putBoolean("discard_pending",false).putBoolean("learn_active",false).apply()
@@ -588,6 +591,7 @@ class MainActivity:ComponentActivity(){
     var ownsLiveSession by remember{mutableStateOf(false)}
     val ownsLiveSessionState by rememberUpdatedState(ownsLiveSession)
     LaunchedEffect(Unit){
+        android.util.Log.i("JarvisStartup","first_compose_render elapsed_since_activity_ms=${SystemClock.elapsedRealtime()-MainActivity.activityCreatedAtMs}")
         withContext(Dispatchers.IO){DeviceActionExecutor.preloadInstalledAppLabels(context)}
     }
     LaunchedEffect(Unit){LiveSessionRuntime.activeState.collect{liveSessionActive=it}}
@@ -596,7 +600,9 @@ class MainActivity:ComponentActivity(){
     val voiceSessionGate=remember{VoiceSessionGate()}
     val sherpaAsr=remember{SherpaTamilAsr(context).also(onAsrCreated)}
     var sherpaAsrReady by remember{mutableStateOf(false)}
-    var sherpaAsrStatus by remember{mutableStateOf("Loading on-device Tamil ASR…")}
+    var sherpaPrepareStarted by remember{mutableStateOf(false)}
+    var sherpaPrepareComplete by remember{mutableStateOf(false)}
+    var sherpaAsrStatus by remember{mutableStateOf("Idle · initializes only when LIVE starts")}
     var taskSource by remember{mutableStateOf("None")}
     var taskStatus by remember{mutableStateOf("No task submitted")}
     var taskPlan by remember{mutableStateOf(emptyList<String>())}
@@ -708,12 +714,6 @@ class MainActivity:ComponentActivity(){
                 }
             }}
             .build()
-    }
-    LaunchedEffect(sherpaAsr){
-        sherpaAsr.prepare{result->main.post{
-            sherpaAsrReady=result.isSuccess
-            sherpaAsrStatus=if(result.isSuccess)"Ready · sherpa-onnx Tamil/Tanglish streaming · 320 ms chunks" else "Unavailable · ${result.exceptionOrNull()?.message?:"model load failed"} · Cloud Whisper fallback"
-        }}
     }
     DisposableEffect(micCapture,sherpaAsr,audioManager,audioFocusRequest,geminiLive){onDispose{
         setupWizardActive=false
@@ -1528,6 +1528,25 @@ class MainActivity:ComponentActivity(){
             if(!granted) {
                 micStepStatus="MIC BLOCKED: Android RECORD_AUDIO permission is not granted."
             } else {
+                if(!MainActivity.isDirectAsrInjectionEnabled() && !sherpaPrepareStarted){
+                    sherpaPrepareStarted=true
+                    val initStartedAt=SystemClock.elapsedRealtime()
+                    sherpaAsrStatus="Preparing · LIVE requested"
+                    android.util.Log.i("JarvisStartup","sherpa_init_start source=live_activation elapsed_since_activity_ms=${initStartedAt-MainActivity.activityCreatedAtMs}")
+                    sherpaAsr.prepare{result->main.post{
+                        val initElapsed=SystemClock.elapsedRealtime()-initStartedAt
+                        sherpaAsrReady=result.isSuccess
+                        sherpaPrepareComplete=true
+                        sherpaAsrStatus=if(result.isSuccess)"Ready · sherpa-onnx Tamil/Tanglish streaming · 320 ms chunks" else "Unavailable · ${result.exceptionOrNull()?.message?:"model load failed"} · Cloud Whisper fallback"
+                        android.util.Log.i("JarvisStartup","sherpa_init_complete success=${result.isSuccess} elapsed_ms=$initElapsed fallback=${!result.isSuccess}")
+                        if(liveSessionActive) startVoiceCapture()
+                    }}
+                    return@capture
+                }
+                if(!MainActivity.isDirectAsrInjectionEnabled() && sherpaPrepareStarted && !sherpaPrepareComplete){
+                    sherpaAsrStatus="Preparing · LIVE requested"
+                    return@capture
+                }
                 mode=1
                 micStepStatus="MIC: Listening · 16 kHz mono"
                 sttStepStatus=if(sherpaAsrReady)"STT: Local sherpa-onnx streaming" else "STT: Preparing · Cloud Whisper fallback available"
@@ -1742,7 +1761,7 @@ class MainActivity:ComponentActivity(){
     val activeBackground=if(themeChoice=="Deep Space")Color(0xFF061525) else bg
     val activeSurface=if(themeChoice=="Deep Space")Color(0xFF0B2035) else panel
     MaterialTheme(colorScheme=darkColorScheme(background=activeBackground,surface=activeSurface,primary=cyan,onBackground=Color.White,onSurface=Color.White)){
-        Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0xFF0C2940),activeBackground),radius=1500f)).imePadding().padding(horizontal=16.dp, vertical=10.dp).animateContentSize()){
+        Column(Modifier.fillMaxSize().testTag("jarvis-app-ready").background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0xFF0C2940),activeBackground),radius=1500f)).imePadding().padding(horizontal=16.dp, vertical=10.dp).animateContentSize()){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                 Column { Text("J A R V I S",color=cyan,fontSize=23.sp) }
                 if(authenticated) Row(verticalAlignment=Alignment.CenterVertically){

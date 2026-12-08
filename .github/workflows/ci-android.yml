@@ -164,8 +164,8 @@ jobs:
           compression-level: 9
 
   gemini-live-benchmark:
-    needs: [android-build, cloud-worker-check]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_gemini_live_bench && needs.android-build.result == 'success' && needs.cloud-worker-check.result == 'success' }}
+    needs: [android-build, cloud-worker-check, deploy-cloud-brain]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_gemini_live_bench && needs.android-build.result == 'success' && needs.cloud-worker-check.result == 'success' && (needs.deploy-cloud-brain.result == 'success' || needs.deploy-cloud-brain.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

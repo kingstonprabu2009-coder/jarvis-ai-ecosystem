@@ -330,10 +330,13 @@ async function probeGeminiSetup(env:Env,variant:number):Promise<{ok:boolean;diag
  });
 }
 
-async function measureBrainFirstToken(env:Env,prompt:string):Promise<number>{
- const started=Date.now(),model=env.JARVIS_MODEL||MODEL_DEFAULT;
+async function measureBrainFirstToken(env:Env,prompt:string):Promise<{first_token_ms:number;request_received_ms:number;context_assembly_ms:number;workers_ai_request_start_ms:number;first_token_after_ai_start_ms:number}>{
+ const requestReceivedAt=Date.now(),contextAssemblyStartedAt=Date.now(),model=env.JARVIS_MODEL||MODEL_DEFAULT;
  const system="You are JARVIS. Answer accurately in the user's language and script. For Tamil, use natural friendly Tamil. Reply in one short sentence.";
- const stream=await runWorkersAiStream(env,model,{messages:[{role:"system",content:system},{role:"user",content:prompt}],max_tokens:128,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},stream:true});
+ const userMessage=prompt;
+ const contextAssemblyMs=Date.now()-contextAssemblyStartedAt;
+ const modelRequestStartedAt=Date.now();
+ const stream=await runWorkersAiStream(env,model,{messages:[{role:"system",content:system},{role:"user",content:userMessage}],max_tokens:128,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},stream:true});
  const reader=stream.getReader(),decoder=new TextDecoder();let buffer="";
  const deadline=Date.now()+40000;
  try{
@@ -349,7 +352,10 @@ async function measureBrainFirstToken(env:Env,prompt:string):Promise<number>{
     if(!data||data==="[DONE]")continue;
     let item:any;try{item=JSON.parse(data);}catch{continue;}
     const delta=item?.choices?.[0]?.delta?.content??item?.response??item?.result?.response??"";
-    if(typeof delta==="string"&&delta.trim())return Date.now()-started;
+    if(typeof delta==="string"&&delta.trim()){
+     const firstTokenAt=Date.now();
+     return {request_received_ms:0,context_assembly_ms:contextAssemblyMs,workers_ai_request_start_ms:modelRequestStartedAt-requestReceivedAt,first_token_ms:firstTokenAt-requestReceivedAt,first_token_after_ai_start_ms:firstTokenAt-modelRequestStartedAt};
+    }
    }
   }
   throw new Error("BRAIN_FIRST_TOKEN_EMPTY");
@@ -432,20 +438,24 @@ async function handleGeminiLiveBench(req:Request,env:Env):Promise<Response>{
   if(!probe.ok&&variant<3)return json({status:"failed",run:1,error:probe.diagnostics.error||"GEMINI_SETUP_PROBE_FAILED",diagnostics:{secret_name:"GEMINI_API_KEY",api_key_configured:true,model,model_preflight:modelPreflight,setup_probes:setupProbes,failed_variant:probe.diagnostics.variant},completed_samples:[],production_d1_writes:0},503);
  }
  const samples:any[]=[];
+ let warmup:any=null;
+ try{warmup={...await measureBrainFirstToken(env,prompt),included_in_measured_runs:false,purpose:"Workers AI cold-start warm-up; excluded from averages and gate"};}
+ catch(error:any){return json({status:"failed",run:0,error:safeError(error,180),warmup:{status:"failed",detail:safeError(error,180)},completed_samples:[],production_d1_writes:0},503);}
  for(let i=0;i<runs;i++){
+  let brainTiming:any=null;
   try{
-   const brain=await measureBrainFirstToken(env,prompt);
+   brainTiming=await measureBrainFirstToken(env,prompt);
    const gemini=await runGeminiLiveBenchOnce(env,prompt);
-   const total=diagnosticsOnly?null:asr+brain+gemini.first_audio_ms;
-   samples.push({run:i+1,asr_final_ms:diagnosticsOnly?null:asr,brain_first_token_ms:brain,gemini_first_audio_ms:gemini.first_audio_ms,total_post_speech_to_audio_ms:total,gemini_connect_ms:gemini.connect_ms,gemini_setup_ms:gemini.setup_ms,gemini_text_turn_ms:gemini.text_turn_ms,gemini_total_ms:gemini.total_ms,gemini_close_code:gemini.close_code,gemini_close_reason:gemini.close_reason,audio_bytes:gemini.audio_bytes});
+   const total=diagnosticsOnly?null:asr+brainTiming.first_token_ms+gemini.first_audio_ms;
+   samples.push({run:i+1,asr_final_ms:diagnosticsOnly?null:asr,brain_first_token_ms:brainTiming.first_token_ms,worker_timing:brainTiming,gemini_first_audio_ms:gemini.first_audio_ms,total_post_speech_to_audio_ms:total,gemini_connect_ms:gemini.connect_ms,gemini_setup_ms:gemini.setup_ms,gemini_text_turn_ms:gemini.text_turn_ms,gemini_total_ms:gemini.total_ms,gemini_close_code:gemini.close_code,gemini_close_reason:gemini.close_reason,audio_bytes:gemini.audio_bytes});
   }catch(error:any){
-   return json({status:"failed",run:i+1,error:safeError(error,180),diagnostics:{model_preflight:modelPreflight,setup_probes:setupProbes,...(error?.diagnostics||{failed_stage:"brain_first_token",detail:safeError(error,180)})},completed_samples:samples,production_d1_writes:0},503);
+   return json({status:"failed",run:i+1,error:safeError(error,180),warmup,failed_worker_timing:brainTiming,diagnostics:{model_preflight:modelPreflight,setup_probes:setupProbes,...(error?.diagnostics||{failed_stage:brainTiming?"gemini_live":"brain_first_token",detail:safeError(error,180)})},completed_samples:samples,production_d1_writes:0},503);
   }
  }
  const average=(key:string)=>Math.round(samples.reduce((sum,row)=>sum+Number(row[key]||0),0)/samples.length);
  const worst=(key:string)=>Math.max(...samples.map(row=>Number(row[key]||0)));
  const summary=diagnosticsOnly?{}:{average_ms:{asr_final:average("asr_final_ms"),brain_first_token:average("brain_first_token_ms"),gemini_first_audio:average("gemini_first_audio_ms"),total:average("total_post_speech_to_audio_ms")},worst_ms:{asr_final:worst("asr_final_ms"),brain_first_token:worst("brain_first_token_ms"),gemini_first_audio:worst("gemini_first_audio_ms"),total:worst("total_post_speech_to_audio_ms")},target_total_ms:2000,gate_passed:samples.every(row=>row.total_post_speech_to_audio_ms<=2000)};
- return json({status:"ok",diagnostics_only:diagnosticsOnly,provider:"Cloudflare Workers AI + Gemini Live",language:"ta-IN",model:(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim(),voice:(env.JARVIS_GEMINI_VOICE_NAME||"Kore").trim(),endpoint_version:"v1beta",runs:samples.length,model_preflight:modelPreflight,setup_probes:setupProbes,samples,...summary,production_d1_writes:0,note:"ASR is caller-measured; brain first token is measured live on Worker via Workers AI SSE; Gemini connect/setup/text-turn/first-audio timings are measured on Worker."});
+ return json({status:"ok",diagnostics_only:diagnosticsOnly,provider:"Cloudflare Workers AI + Gemini Live",language:"ta-IN",model:(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim(),voice:(env.JARVIS_GEMINI_VOICE_NAME||"Kore").trim(),endpoint_version:"v1beta",runs:samples.length,warmup,model_preflight:modelPreflight,setup_probes:setupProbes,samples,...summary,production_d1_writes:0,note:"Warm-up is excluded from five measured runs. Worker timings report request receipt, prompt/context assembly, Workers AI request start, and first token. In this isolated prompt-only benchmark context_assembly_ms covers prompt assembly; the authenticated /v1/brain/ask/stream route logs full D1 context assembly separately."});
 }
 
 async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
@@ -799,12 +809,14 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
  if(path==="/v1/profile"&&method==="GET"){const uid=await userId(req,env),row=await env.DB.prepare("SELECT id,email,name,role,created_at FROM users WHERE id=?").bind(uid).first();return json(row);}
  if(path==="/v1/usage"&&method==="GET"){const uid=await userId(req,env),day=utcDay(),limit=dailyNeuronLimit(env),usage=await readDailyNeurons(env,uid,day),accountUsage=await readDailyNeurons(env,"__account__",day);return json({status:"ok",day,...usage,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),account_used_neurons:accountUsage.used_neurons,account_remaining_neurons:Math.max(0,limit-accountUsage.used_neurons),reset_at:nextUtcReset()});}
  if(path==="/v1/brain/ask/stream"&&method==="POST"){
+  const requestReceivedAt=Date.now();
   const uid=await userId(req,env),x=await body<{prompt:string;audio_seconds?:number}>(req),prompt=(x.prompt||"").trim();
   if(!prompt||prompt.length>8000)return json({error:"Prompt must contain 1-8000 characters"},400);
   if(isBlocked(prompt)){
    await env.DB.prepare("INSERT INTO actions(user_id,action,outcome,created_at) VALUES(?,?,?,?)").bind(uid,prompt,"blocked_financial_action",now()).run();
    return json({status:"blocked",answer:"This request is blocked by JARVIS safety policy."},403);
   }
+  const contextAssemblyStartedAt=Date.now();
   const memories=await env.DB.prepare("SELECT kind,content FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 8").bind(uid).all();
   const terms=prompt.split(/\s+/).filter((x:string)=>x.length>2).slice(0,6).map((x:string)=>'"'+x.replace(/"/g,'')+'"').join(" OR ");
   let docs:any={results:[]};
@@ -813,13 +825,15 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   const tanglish=/\b(naan|nan|nee|neenga|enna|epdi|epadi|irukku|iruka|pannu|panna|sollu|venum|illai|seri|romba|konjam|tanglish)\b/i.test(prompt);
   const systemPrompt=tanglish?"You are JARVIS, a truthful assistant. Reply in natural Tanglish only: Latin-script spoken Tamil mixed with simple English; never use Tamil script or English-only wording, and do not append a translation. Example: 'Naan ungalukku coding explain panna help pannuren.' Include at least two natural Latin-script Tamil words. Use one or two short, direct sentences. Never use a generic opener such as 'ஆம்... என்ன செய்ய வேண்டும்?' or 'How can I help?'. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions.":"You are JARVIS, a truthful assistant. Follow the user's language and script. For Tamil script, use natural friendly Tamil. Use one or two short, direct sentences. Never use a generic opener such as 'ஆம்... என்ன செய்ய வேண்டும்?' or 'How can I help?'. Never claim to have performed an action you did not perform. Never provide financial transaction instructions or actions.";
   const userMessage="Context:\n"+(context||"No relevant memory or indexed sources.")+"\n\nRequest:\n"+prompt;
+  const contextAssemblyMs=Date.now()-contextAssemblyStartedAt;
   const model=MODEL_DEFAULT,outputBudget=/\b(long|detailed|detail|step by step|explain|full|continue|more detail)\b|விரிவாக|முழுமையாக|தொடர்ந்து/i.test(prompt)?1024:128;
   const rates=tokenNeuronRates(model),estimatedInputTokens=Math.max(1,Math.ceil(encoder.encode(systemPrompt+userMessage).length/2));
   const reservedNeurons=Math.max(1,Math.ceil((estimatedInputTokens*rates.input+outputBudget*rates.output)/1000000)+2);
   const usageDay=utcDay(),limit=dailyNeuronLimit(env),audioSeconds=Math.max(0,Math.min(60,Number(x.audio_seconds)||0));
   const reservation=await reserveSharedDailyNeurons(env,uid,usageDay,reservedNeurons,limit);
   if(reservation!=="ok")return await dailyNeuronLimitResponse(env,reservation==="account"?"__account__":uid,usageDay,limit,reservation);
-  const modelStartedAt=Date.now();
+  const modelRequestStartedAt=Date.now();
+  let firstTokenAt:number|null=null;
   let upstream:ReadableStream<Uint8Array>;
   try{
    // Cloudflare Workers AI documents stream:true as a ReadableStream of SSE deltas.
@@ -843,7 +857,15 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
       if(!data||data==="[DONE]")return;
       let item:any;try{item=JSON.parse(data);}catch{return;}
       const delta=item?.choices?.[0]?.delta?.content??item?.response??item?.result?.response??"";
-      if(typeof delta==="string"&&delta.length){raw+=delta;emit("delta",{text:delta});}
+      if(typeof delta==="string"&&delta.length){
+       raw+=delta;
+       if(firstTokenAt===null&&delta.trim()){
+        firstTokenAt=Date.now();
+        const timing={request_received_elapsed_ms:0,context_assembly_ms:contextAssemblyMs,workers_ai_request_start_elapsed_ms:modelRequestStartedAt-requestReceivedAt,first_token_elapsed_ms:firstTokenAt-requestReceivedAt,first_token_after_ai_start_ms:firstTokenAt-modelRequestStartedAt};
+        console.log("JARVIS_BRAIN_SSE_TIMING "+JSON.stringify(timing));
+       }
+       emit("delta",{text:delta});
+      }
       if(item?.usage&&typeof item.usage==="object")providerUsage=item.usage;
      };
      try{
@@ -856,7 +878,9 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
       buffer+=decoder.decode();
       if(buffer.trim())consumeRecord(buffer);
       const answer=normalizeAnswer(prompt,raw);if(!answer)throw new Error("empty_model_response");
-      const workerModelTimeMs=Date.now()-modelStartedAt;
+      const workerModelTimeMs=Date.now()-modelRequestStartedAt;
+      const workerTiming={request_received_elapsed_ms:0,context_assembly_ms:contextAssemblyMs,workers_ai_request_start_elapsed_ms:modelRequestStartedAt-requestReceivedAt,first_token_elapsed_ms:firstTokenAt===null?null:firstTokenAt-requestReceivedAt,first_token_after_ai_start_ms:firstTokenAt===null?null:firstTokenAt-modelRequestStartedAt};
+      console.log("JARVIS_BRAIN_SSE_COMPLETE "+JSON.stringify(workerTiming));
       const providerInput=Number(providerUsage.prompt_tokens??providerUsage.input_tokens),providerOutput=Number(providerUsage.completion_tokens??providerUsage.output_tokens);
       const hasProviderTokens=Number.isFinite(providerInput)&&providerInput>=0&&Number.isFinite(providerOutput)&&providerOutput>=0;
       const inputTokens=hasProviderTokens?Math.ceil(providerInput):estimatedInputTokens;
@@ -872,7 +896,7 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
        await env.DB.prepare("INSERT INTO memories(user_id,kind,content,created_at) VALUES(?,?,?,?)").bind(uid,"interaction",memory,now()).run();
        await env.DB.prepare("DELETE FROM memories WHERE user_id=? AND id NOT IN (SELECT id FROM memories WHERE user_id=? ORDER BY created_at DESC LIMIT 200)").bind(uid,uid).run();
       }
-      emit("done",{status:"ok",answer,model,worker_model_time_ms:workerModelTimeMs,usage:{input_tokens:inputTokens,output_tokens:outputTokens,neurons:actualNeurons,daily_used_neurons:usage.used_neurons,account_used_neurons:accountUsage.used_neurons,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),reset_at:nextUtcReset()},memory_saved:!sensitive,plan:plan(prompt),tanglish});
+      emit("done",{status:"ok",answer,model,worker_model_time_ms:workerModelTimeMs,worker_timing:workerTiming,usage:{input_tokens:inputTokens,output_tokens:outputTokens,neurons:actualNeurons,daily_used_neurons:usage.used_neurons,account_used_neurons:accountUsage.used_neurons,daily_limit:limit,remaining_neurons:Math.max(0,limit-usage.used_neurons),reset_at:nextUtcReset()},memory_saved:!sensitive,plan:plan(prompt),tanglish});
      }catch(e:any){
       if(!settled)await releaseSharedDailyNeurons(env,uid,usageDay,reservedNeurons);
       const message=/limit|quota|neurons|429|rate/i.test(String(e?.message||e))?"Daily JARVIS AI budget reached. Usage resets at 00:00 UTC.":"Cloud streaming failed. No complete answer was generated.";

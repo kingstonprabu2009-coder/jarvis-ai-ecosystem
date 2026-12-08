@@ -46,7 +46,7 @@ class SherpaTamilAsr(context: Context) {
      * detection and records the exact in-flight operation without corrupting the stream. */
     private fun <T> nativeCall(operation: String, block: () -> T): T = nativeGate.call {
         val startedAt = android.os.SystemClock.elapsedRealtime()
-        android.util.Log.d("JarvisSherpaAsr", "native_call_begin op=$operation")
+        android.util.Log.d("JarvisSherpaAsr", "native_call_begin op=$operation thread=${Thread.currentThread().name}")
         val warning = nativeWatchdog.schedule({
             val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
             android.util.Log.e(
@@ -69,6 +69,7 @@ class SherpaTamilAsr(context: Context) {
         if (disposed) { callback(Result.failure(IllegalStateException("Tamil ASR has been released"))); return }
         if (isReady) { callback(Result.success(Unit)); return }
         loader.execute {
+            android.util.Log.i("JarvisSherpaAsr", "prepare_worker_start thread=${Thread.currentThread().name}")
             try {
                 val modelDir = "asr/tamil-streaming-320ms"
                 val config = OnlineRecognizerConfig(

@@ -11,19 +11,21 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Test-only loopback backend. All state lives in this instrumentation process; it has no D1/Worker client. */
 internal object LocalMockCloudServer {
     private val executor = Executors.newCachedThreadPool()
     private val nextId = AtomicInteger(1)
-    private val inviteConsumed = AtomicBoolean(false)
+    private val consumedInvites = ConcurrentHashMap.newKeySet<String>()
     private val users = ConcurrentHashMap<String, String>()
     private val memories = ConcurrentHashMap<String, MutableMap<Int, String>>()
     private val knowledge = ConcurrentHashMap<String, JSONObject>()
     val forcedImage503Requests = AtomicInteger(0)
     val forcedImage503AttachmentRequests = AtomicInteger(0)
     @Volatile private var server: ServerSocket? = null
+    @Volatile private var lastRegisterStatus: Int = 0
+    @Volatile private var lastLoginStatus: Int = 0
+    fun authResponseStatus(kind: String): Int = if (kind == "register") lastRegisterStatus else lastLoginStatus
 
     @Synchronized fun start(): String {
         server?.let { if (!it.isClosed) return "http://127.0.0.1:${it.localPort}" }
@@ -71,6 +73,8 @@ internal object LocalMockCloudServer {
             val body = JSONObject(String(bodyBytes, 0, offset, StandardCharsets.UTF_8).ifBlank { "{}" })
             val authorized = users.isNotEmpty() && authorization == "Bearer jarvis-local-ci-token"
             fun json(status: Int, value: JSONObject) {
+                if (method == "POST" && path == "/v1/auth/register") lastRegisterStatus = status
+                if (method == "POST" && path == "/v1/auth/login") lastLoginStatus = status
                 android.util.Log.i("JarvisLocalMock", "request=$method path=$path status=$status")
                 val bytes = value.toString().toByteArray(StandardCharsets.UTF_8)
                 val reason = if (status == 200) "OK" else "Unauthorized"
@@ -80,12 +84,19 @@ internal object LocalMockCloudServer {
             if (method == "GET" && path == "/health") return json(200, JSONObject().put("status", "ok").put("model", "Local in-memory CI mock"))
             if (method == "POST" && path == "/v1/auth/register") {
                 val email = body.optString("email")
-                if (email.isBlank() || body.optString("password").length < 16 || body.optString("invite_code") != "local-mock-one-use-invite" || !inviteConsumed.compareAndSet(false, true)) return json(403, JSONObject().put("error", "Invalid or already-used local test invite"))
-                users[email] = "jarvis-local-ci-token"
+                val password = body.optString("password")
+                val invite = body.optString("invite_code")
+                if (email.isBlank() || password.length < 16 || !(invite == "local-mock-one-use-invite" || invite.startsWith("local-mock-one-use-invite-")) || !consumedInvites.add(invite)) return json(403, JSONObject().put("error", "Invalid or already-used local test invite"))
+                users[email] = password
                 memories[email] = ConcurrentHashMap()
                 return json(200, JSONObject().put("access_token", "jarvis-local-ci-token").put("role", "user").put("user_id", "local-${nextId.getAndIncrement()}"))
             }
-            if (method == "POST" && path == "/v1/auth/login") return json(401, JSONObject().put("error", "Login not required in local registration test"))
+            if (method == "POST" && path == "/v1/auth/login") {
+                val email = body.optString("email")
+                val password = body.optString("password")
+                if (email.isBlank() || users[email] != password) return json(401, JSONObject().put("error", "Invalid local mock email or password"))
+                return json(200, JSONObject().put("access_token", "jarvis-local-ci-token").put("role", "user").put("user_id", "local-login"))
+            }
             if (path == "/v1/profile" && method == "GET") return json(if (authorized) 200 else 401, JSONObject().put("role", "user").put("name", "JARVIS Local CI"))
             if (path == "/v1/memory" && method == "GET") {
                 val rows = JSONArray(); memories.values.firstOrNull()?.forEach { (id, content) -> rows.put(JSONObject().put("id", id).put("content", content)) }
