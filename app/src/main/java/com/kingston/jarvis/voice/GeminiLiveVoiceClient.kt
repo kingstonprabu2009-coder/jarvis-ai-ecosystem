@@ -134,7 +134,7 @@ class GeminiLiveVoiceClient(
                             failActive("unsupported_audio_format"); return
                         }
                         val pcm = runCatching { Base64.decode(message.optString("data"), Base64.DEFAULT) }.getOrNull()
-                        if (pcm.isNullOrEmpty()) { failActive("empty_audio_chunk"); return }
+                        if (pcm == null || pcm.size == 0) { failActive("empty_audio_chunk"); return }
                         if (pcm.size % 2 != 0) { failActive("invalid_pcm_chunk"); return }
                         writeChunk(pcm)
                     }
