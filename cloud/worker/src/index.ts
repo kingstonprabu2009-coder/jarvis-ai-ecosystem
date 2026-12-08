@@ -278,6 +278,71 @@ function geminiLiveSetup(env:Env,handle:string|null){
   sessionResumption:handle?{handle}:{}
  }};
 }
+
+async function runGeminiLiveBenchOnce(env:Env,prompt:string):Promise<{setup_ms:number;first_audio_ms:number;audio_bytes:number}>{
+ if(!env.GEMINI_API_KEY?.trim())throw new Error("GEMINI_NOT_CONFIGURED");
+ const started=Date.now();
+ const url=new URL(GEMINI_LIVE_WS);url.searchParams.set("key",env.GEMINI_API_KEY.trim());
+ const socket=new WebSocket(url.toString());
+ return await new Promise((resolve,reject)=>{
+  let setupAt=0,settled=false,audioBytes=0;
+  const timer=setTimeout(()=>finish(new Error("GEMINI_BENCH_TIMEOUT")),25000);
+  const finish=(error?:Error,result?:{setup_ms:number;first_audio_ms:number;audio_bytes:number})=>{
+   if(settled)return;settled=true;clearTimeout(timer);
+   try{if(socket.readyState<WebSocket.CLOSING)socket.close(1000,"benchmark complete");}catch{}
+   if(error)reject(error);else resolve(result!);
+  };
+  socket.addEventListener("open",()=>{
+   try{socket.send(JSON.stringify(geminiLiveSetup(env,null)));}
+   catch{finish(new Error("GEMINI_BENCH_SETUP_SEND_FAILED"));}
+  });
+  socket.addEventListener("message",(event:MessageEvent)=>{
+   let message:any;try{message=JSON.parse(String(event.data));}catch{return;}
+   if(message?.setupComplete&&!setupAt){
+    setupAt=Date.now();
+    try{socket.send(JSON.stringify({clientContent:{turns:[{role:"user",parts:[{text:prompt}]}],turnComplete:true}}));}
+    catch{finish(new Error("GEMINI_BENCH_TEXT_SEND_FAILED"));}
+   }
+   const parts=message?.serverContent?.modelTurn?.parts;
+   if(Array.isArray(parts)){
+    for(const part of parts){
+     const audio=part?.inlineData||part?.inline_data;
+     if(typeof audio?.data==="string"&&audio.data){
+      audioBytes+=Math.floor(audio.data.length*3/4);
+      finish(undefined,{setup_ms:setupAt-started,first_audio_ms:Date.now()-setupAt,audio_bytes:audioBytes});
+      return;
+     }
+    }
+   }
+  });
+  socket.addEventListener("error",()=>finish(new Error("GEMINI_BENCH_SOCKET_ERROR")));
+  socket.addEventListener("close",()=>{if(!settled)finish(new Error("GEMINI_BENCH_SOCKET_CLOSED"));});
+ });
+}
+async function handleGeminiLiveBench(req:Request,env:Env):Promise<Response>{
+ await userId(req,env); // Read-only session validation; no usage/action/memory writes.
+ const input=await body<{runs?:number;prompt?:string;asr_final_ms?:number;brain_first_token_ms?:number}>(req);
+ const runs=Math.max(1,Math.min(5,Math.floor(Number(input.runs)||5)));
+ const prompt=String(input.prompt||"வணக்கம். இன்று எப்படி இருக்கிறீர்கள்?").trim().slice(0,500);
+ const asr=Number(input.asr_final_ms),brain=Number(input.brain_first_token_ms);
+ if(!prompt)return json({error:"Benchmark prompt is required."},400);
+ if(!Number.isFinite(asr)||asr<=0||asr>120000||!Number.isFinite(brain)||brain<=0||brain>120000)
+  return json({error:"Measured positive asr_final_ms and brain_first_token_ms are required; unmeasured stages cannot be counted as zero."},400);
+ const samples:any[]=[];
+ for(let i=0;i<runs;i++){
+  try{
+   const sample=await runGeminiLiveBenchOnce(env,prompt);
+   const total=asr+brain+sample.first_audio_ms;
+   samples.push({run:i+1,asr_final_ms:asr,brain_first_token_ms:brain,gemini_first_audio_ms:sample.first_audio_ms,total_post_speech_to_audio_ms:total,gemini_setup_ms:sample.setup_ms,audio_bytes:sample.audio_bytes});
+  }catch(error:any){
+   return json({status:"failed",run:i+1,error:String(error?.message||"Gemini benchmark failed").slice(0,100),completed_samples:samples,production_d1_writes:0},503);
+  }
+ }
+ const average=(key:string)=>Math.round(samples.reduce((sum,row)=>sum+Number(row[key]||0),0)/samples.length);
+ const worst=(key:string)=>Math.max(...samples.map(row=>Number(row[key]||0)));
+ return json({status:"ok",provider:"Gemini Live",language:"ta-IN",voice:(env.JARVIS_GEMINI_VOICE_NAME||"Kore").trim(),runs:samples.length,samples,average_ms:{asr_final:average("asr_final_ms"),brain_first_token:average("brain_first_token_ms"),gemini_first_audio:average("gemini_first_audio_ms"),total:average("total_post_speech_to_audio_ms")},worst_ms:{asr_final:worst("asr_final_ms"),brain_first_token:worst("brain_first_token_ms"),gemini_first_audio:worst("gemini_first_audio_ms"),total:worst("total_post_speech_to_audio_ms")},target_total_ms:2000,gate_passed:samples.every(row=>row.total_post_speech_to_audio_ms<=2000),production_d1_writes:0,note:"ASR and brain values are caller-measured inputs; Worker measures Gemini setup and first ta-IN audio chunk only."});
+}
+
 async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
  await userId(req,env);
  if(req.headers.has("Origin")&&!allowedCorsOrigin(req,env))return json({error:"Origin is not allowed"},403);
@@ -380,6 +445,7 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
   if(!origin)return new Response(null,{status:403,headers:{"vary":"Origin"}});
   return new Response(null,{status:204,headers:{"access-control-allow-origin":origin,"access-control-allow-methods":"GET,POST,PUT,DELETE,OPTIONS","access-control-allow-headers":"authorization,content-type,x-jarvis-ingest-token","vary":"Origin"}});
  }
+ if(path==="/internal/gemini-live-bench"&&method==="POST")return await handleGeminiLiveBench(req,env);
  if(path==="/v1/voice/gemini/live"&&method==="GET")return await handleGeminiLiveProxy(req,env);
  if((path==="/health"||path==="/")&&method==="GET")return json({status:"ok",service:"jarvis-cloud-brain-v2-20261129",provider:"cloudflare_workers_ai",model:env.JARVIS_MODEL||MODEL_DEFAULT,mode:"cloud"});
  if(path==="/v1/app/update"&&method==="GET"){
@@ -776,7 +842,17 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
    for(let i=0;i<imageAttachments.length;i++){
     failurePhase="vision";
     const attachment=imageAttachments[i];
-    const vision:any=await env.AI.run("@cf/moondream/moondream3.1-9B-A2B",{task:"query",image:String(attachment.image),question:prompt,reasoning:false,max_tokens:320,temperature:0.2,stream:false});
+    let vision:any=null;
+    for(let attempt=0;attempt<3;attempt++){
+     try{
+      vision=await env.AI.run("@cf/moondream/moondream3.1-9B-A2B",{task:"query",image:String(attachment.image),question:prompt,reasoning:false,max_tokens:320,temperature:0.2,stream:false});
+      break;
+     }catch(error:any){
+      const transient=/503|overload|capacity|temporarily|fetch failed|network|internal server/i.test(String(error?.message||error));
+      if(!transient||attempt===2)throw error;
+      await new Promise(resolve=>setTimeout(resolve,250*(attempt+1)));
+     }
+    }
     const description=String(vision?.answer??vision?.caption??"").trim();
     if(!description)throw new Error("Vision model returned no description for an attachment.");
     visionNotes.push("Image/video frame ("+String(attachment.name||`image ${i+1}`).slice(0,160)+"): "+description);
@@ -963,4 +1039,4 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
  if(path==="/v1/actions"&&method==="GET"){const uid=await userId(req,env),rows=await env.DB.prepare("SELECT action,outcome,created_at FROM actions WHERE user_id=? ORDER BY created_at DESC LIMIT 100").bind(uid).all();return json({items:rows.results||[]});}
  return json({error:"Not found"},404);
 }
-export default {async fetch(req:Request,env:Env){try{await init(env);const response=await route(req,env);if(response.status===101)return response;const headers=new Headers(response.headers);const origin=allowedCorsOrigin(req,env);if(origin){headers.set("access-control-allow-origin",origin);headers.set("vary","Origin");}else if(req.headers.has("Origin")){headers.set("vary","Origin");}return new Response(response.body,{status:response.status,headers});}catch(e:any){const msg=String(e?.message||e),path=new URL(req.url).pathname;console.error("[worker.request] failed",{path,code:String(e?.code||""),message:safeError(msg,220)});if(msg==="AUTH_REQUIRED")return json({error:"Login required"},401);if(msg==="SESSION_EXPIRED")return json({error:"Session expired"},401);if(msg==="ADMIN_REQUIRED")return json({error:"Admin authorization required"},403);if(/no such table|no such column/i.test(msg))return json({error:"Cloud database schema is not ready. Apply the JARVIS D1 migrations and retry."},503);if(path==="/v1/auth/register")return json({error:"Registration service temporarily unavailable. Please retry shortly."},503);return json({error:"Cloud brain temporarily unavailable. Please retry."},503);}}};
+export default {async fetch(req:Request,env:Env){try{const path=new URL(req.url).pathname;if(path!=="/internal/gemini-live-bench")await init(env);const response=await route(req,env);if(response.status===101)return response;const headers=new Headers(response.headers);const origin=allowedCorsOrigin(req,env);if(origin){headers.set("access-control-allow-origin",origin);headers.set("vary","Origin");}else if(req.headers.has("Origin")){headers.set("vary","Origin");}return new Response(response.body,{status:response.status,headers});}catch(e:any){const msg=String(e?.message||e),path=new URL(req.url).pathname;console.error("[worker.request] failed",{path,code:String(e?.code||""),message:safeError(msg,220)});if(msg==="AUTH_REQUIRED")return json({error:"Login required"},401);if(msg==="SESSION_EXPIRED")return json({error:"Session expired"},401);if(msg==="ADMIN_REQUIRED")return json({error:"Admin authorization required"},403);if(/no such table|no such column/i.test(msg))return json({error:"Cloud database schema is not ready. Apply the JARVIS D1 migrations and retry."},503);if(path==="/v1/auth/register")return json({error:"Registration service temporarily unavailable. Please retry shortly."},503);return json({error:"Cloud brain temporarily unavailable. Please retry."},503);}}};
