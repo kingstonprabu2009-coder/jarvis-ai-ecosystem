@@ -559,7 +559,9 @@ jobs:
           print('Piper sample and Live timing proof verified.')
           PY
       - name: Run five-run authenticated Gemini Live benchmark
-        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.run_gemini_live_bench }}
+        # Run on manual branch dispatch even when an unrelated UI smoke assertion fails;
+        # the benchmark still validates that test09 produced real, provenance-tagged timings.
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.run_gemini_live_bench }}
         env:
           JARVIS_WORKER_URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev
           JARVIS_BENCH_BEARER: ${{ secrets.JARVIS_BENCH_BEARER }}
