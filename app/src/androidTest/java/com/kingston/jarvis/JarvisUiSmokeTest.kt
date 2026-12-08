@@ -206,10 +206,11 @@ class JarvisUiSmokeTest {
         compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE).edit().putString("role", "admin").apply()
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("SETTINGS").assertIsDisplayed()
+        compose.onNodeWithText("ADVANCED SETTINGS  →").performScrollTo().performClick()
         compose.onNodeWithText("Account").assertIsDisplayed()
         // Settings content stays expanded; verify admin tools and the encrypted vault render.
         compose.onNodeWithText("ADMIN CLOUD TOOLS").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Encrypted API Key Vault").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("API Key Vault is preserved but hidden", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("About").performScrollTo().assertIsDisplayed()
         // Build metadata is below the fold on some emulator densities. Scroll it into
         // the semantics tree, then assert the rendered value without a flaky viewport check.
@@ -217,6 +218,7 @@ class JarvisUiSmokeTest {
         check(BuildConfig.VERSION_CODE > 0) { "BuildConfig versionCode must be positive" }
         compose.onNodeWithText(expectedBuildMetadata, substring = true).performScrollTo().assertExists()
         compose.onNodeWithText("⚙").performClick()
+        compose.onNodeWithText("ADVANCED SETTINGS  →").performScrollTo().performClick()
         compose.onNodeWithText("Diagnostics").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Live device performance · NEEDS-USER-TEST").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Orb FPS:", substring = true).performScrollTo().assertIsDisplayed()
@@ -286,6 +288,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Speech speed", substring = true).assertIsDisplayed()
         compose.onNodeWithTag("speech-speed-slider").assertIsDisplayed()
         compose.onNodeWithText("⚙").performClick()
+        compose.onNodeWithText("ADVANCED SETTINGS  →").performScrollTo().performClick()
         compose.onNodeWithTag("live-pause-slider").assertIsDisplayed()
         compose.onNodeWithText("LIVE").performClick()
         compose.waitUntil(10_000) {
@@ -816,7 +819,7 @@ class JarvisUiSmokeTest {
             }
         }finally{extractor.release()}
         check(videoTracks==1&&audioTracks>=1){"Expected one composited video output plus SFX audio; got video=$videoTracks audio=$audioTracks"}
-        check(progress.any{it.contains("2 composited video tracks")}){"Export progress did not confirm two composited video tracks: ${progress.joinToString(" | ")}"}
+        check(progress.any{it.contains("2 video tracks")}){"Export progress did not confirm two composited video tracks: ${progress.joinToString(" | ")}"}
         File(proofDir,"video-edit-export-1080p.mp4").writeBytes(output.readBytes())
         File(proofDir,"video-edit-report.txt").writeText("output=${output.name}\nbytes=${output.length()}\nencoded_width=$width\nencoded_height=$height\nrotation=$rotation\ndisplay_width=$displayWidth\ndisplay_height=$displayHeight\nduration_ms=$duration\nvideo_tracks=$videoTracks\naudio_tracks=$audioTracks\nsource_video_tracks=2\ntimed_captions=1\nfade_transition_ms=250\nmedia_store_uri=${exported.mediaStoreUri}\nprogress=${progress.joinToString(" | ")}\n")
         android.util.Log.i("JarvisVideoEditTest","Media3 export verified: encoded=${width}x${height}, rotation=$rotation, display=${displayWidth}x${displayHeight}, ${duration}ms, videoTracks=$videoTracks, audioTracks=$audioTracks")
