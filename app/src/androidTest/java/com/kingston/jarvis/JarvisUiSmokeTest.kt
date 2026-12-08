@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -44,8 +45,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import com.kingston.jarvis.voice.PiperRasaTamilTts
-import com.kingston.jarvis.voice.MultilingualSpeechTts
 import com.kingston.jarvis.voice.FakeVoiceEngine
 import com.kingston.jarvis.voice.LiveSessionRuntime
 import com.kingston.jarvis.voice.LiveVoiceForegroundService
@@ -85,6 +84,12 @@ class JarvisUiSmokeTest {
             MainActivity.directAsrInjectionForTests = false
             MainActivity.voiceEngineFactoryForTests = null
         }
+    }
+
+    private fun SemanticsNodeInteraction.scrollToAndAssertDisplayed(): SemanticsNodeInteraction {
+        performScrollTo()
+        assertIsDisplayed()
+        return this
     }
 
     private fun saveChatScreenshot(name: String) {
@@ -216,25 +221,25 @@ class JarvisUiSmokeTest {
         compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE).edit().putString("role", "admin").apply()
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("SETTINGS").assertIsDisplayed()
-        compose.onNodeWithText("ADVANCED SETTINGS  →").performScrollTo().performClick()
-        compose.onNodeWithText("Account").assertIsDisplayed()
+        compose.onNodeWithText("ADVANCED SETTINGS  →").scrollToAndAssertDisplayed().performClick()
+        compose.onNodeWithText("Account").scrollToAndAssertDisplayed()
         // Settings content stays expanded; verify admin tools and the encrypted vault render.
-        compose.onNodeWithText("ADMIN CLOUD TOOLS").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("API Key Vault is preserved but hidden", substring = true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("About").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("ADMIN CLOUD TOOLS").scrollToAndAssertDisplayed()
+        compose.onNodeWithText("API Key Vault is preserved but hidden", substring = true).scrollToAndAssertDisplayed()
+        compose.onNodeWithText("About").scrollToAndAssertDisplayed()
         // Build metadata is below the fold on some emulator densities. Scroll it into
         // the semantics tree, then assert the rendered value without a flaky viewport check.
         val expectedBuildMetadata = "versionCode ${BuildConfig.VERSION_CODE}"
         check(BuildConfig.VERSION_CODE > 0) { "BuildConfig versionCode must be positive" }
         compose.onNodeWithText(expectedBuildMetadata, substring = true).performScrollTo().assertExists()
         compose.onNodeWithText("⚙").performClick()
-        compose.onNodeWithText("ADVANCED SETTINGS  →").performScrollTo().performClick()
+        compose.onNodeWithText("ADVANCED SETTINGS  →").scrollToAndAssertDisplayed().performClick()
         compose.onNodeWithText("OPEN DIAGNOSTICS  →").assertIsDisplayed().performClick()
         compose.onNodeWithText("DIAGNOSTICS").assertIsDisplayed()
-        compose.onNodeWithText("LIVE device performance · NEEDS-USER-TEST").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Orb FPS:", substring = true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Gemini first audio:", substring = true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("← ADVANCED SETTINGS").performScrollTo().performClick()
+        compose.onNodeWithText("LIVE device performance · NEEDS-USER-TEST").scrollToAndAssertDisplayed()
+        compose.onNodeWithText("Orb FPS:", substring = true).scrollToAndAssertDisplayed()
+        compose.onNodeWithText("Gemini first audio:", substring = true).scrollToAndAssertDisplayed()
+        compose.onNodeWithText("← ADVANCED SETTINGS").scrollToAndAssertDisplayed().performClick()
         compose.waitForIdle()
         try {
             compose.waitUntil(5_000) {
@@ -244,19 +249,19 @@ class JarvisUiSmokeTest {
             compose.onRoot(useUnmergedTree = true).printToLog("test02-after-diagnostics-back")
             throw failure
         }
-        compose.onNodeWithText("← SETTINGS").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("ADVANCED SETTINGS").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Tamil/Tanglish auto-correction", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("← SETTINGS").scrollToAndAssertDisplayed()
+        compose.onNodeWithText("ADVANCED SETTINGS").scrollToAndAssertDisplayed()
+        compose.onNodeWithText("Tamil/Tanglish auto-correction", substring = true).scrollToAndAssertDisplayed()
         compose.onNodeWithText("Misheard phrase").assertDoesNotExist()
         compose.onNodeWithText("Correct phrase").assertDoesNotExist()
         compose.onNodeWithText("SAVE MY CORRECTION").assertDoesNotExist()
         compose.onNodeWithText("CLEAR LOCAL CORRECTION MEMORY").assertDoesNotExist()
-        compose.onNodeWithText("MANAGE ALL APP PERMISSIONS").performScrollTo().performClick()
+        compose.onNodeWithText("MANAGE ALL APP PERMISSIONS").scrollToAndAssertDisplayed().performClick()
         compose.onNodeWithText("APP PERMISSIONS").assertIsDisplayed()
         check(compose.onAllNodesWithText("MICROPHONE · ALLOWED").fetchSemanticsNodes().isNotEmpty()) { "Permission screen did not show the actual granted microphone state" }
         check(compose.onAllNodesWithText("NOTIFICATIONS · ALLOWED").fetchSemanticsNodes().isNotEmpty()) { "Permission screen did not show the actual granted notification state" }
         compose.onNodeWithText("← SETTINGS").performClick()
-        compose.onNodeWithText("OPEN WORKSPACE FILES").performScrollTo().performClick()
+        compose.onNodeWithText("OPEN WORKSPACE FILES").scrollToAndAssertDisplayed().performClick()
         compose.onNodeWithTag("workspace-screen-title").assertIsDisplayed()
         compose.onNodeWithText("OPEN FILES").assertExists()
         compose.onNodeWithText("OPEN MEMORY").assertDoesNotExist()
@@ -313,11 +318,11 @@ class JarvisUiSmokeTest {
     @Test fun test04OrbStaysSphereAndRendersEveryVoiceState() {
         compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
         compose.onNodeWithText("VOICE").performClick()
-        compose.onNodeWithText("Speech speed", substring = true).assertIsDisplayed()
-        compose.onNodeWithTag("speech-speed-slider").assertIsDisplayed()
+        compose.onNodeWithText("GEMINI LIVE VOICE").scrollToAndAssertDisplayed()
+        compose.onNodeWithText("TEST GEMINI LIVE VOICE · TAMIL + ENGLISH").scrollToAndAssertDisplayed()
         compose.onNodeWithText("⚙").performClick()
-        compose.onNodeWithText("ADVANCED SETTINGS  →").performScrollTo().performClick()
-        compose.onNodeWithTag("live-pause-slider").assertIsDisplayed()
+        compose.onNodeWithText("ADVANCED SETTINGS  →").scrollToAndAssertDisplayed().performClick()
+        compose.onNodeWithTag("live-pause-slider").scrollToAndAssertDisplayed()
         compose.onNodeWithText("LIVE").performClick()
         compose.waitUntil(10_000) {
             val live=compose.activity.debugOrbView
@@ -387,10 +392,8 @@ class JarvisUiSmokeTest {
         compose.runOnIdle { orb.setMode(0); orb.clearShapeOverride(); orb.setVoiceAmplitude(0f) }
     }
 
-    @Test fun test05TamilEnglishAndMixedVoicesGenerateSampleAudio() {
+    @Test fun test05FakeVoiceEnginePreservesTamilEnglishAndTanglishText() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
-        outputDir.mkdirs()
         val keyVault=SecureApiKeyStore(context)
         val dummyKey="ci-only-not-a-real-provider-secret"
         keyVault.put("ci-test",dummyKey)
@@ -415,148 +418,48 @@ class JarvisUiSmokeTest {
         check(prompts.load()==listOf(samplePrompt)){"Local prompt library did not persist"}
         prompts.save(emptyList())
 
-        val voice = requireNotNull(compose.activity.debugPiperTts) { "App Piper Rasa TTS instance unavailable" }
-        val phrase = "வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை."
-        val prewarmLatch = java.util.concurrent.CountDownLatch(1)
-        var prewarmReady = false
-        var prewarmMs = -1L
-        var prewarmError = ""
-        voice.prepare { ready, elapsed, error -> prewarmReady = ready; prewarmMs = elapsed; prewarmError = error; prewarmLatch.countDown() }
-        check(prewarmLatch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Piper Rasa background prewarm timed out" }
-        check(prewarmReady) { "Piper Rasa background prewarm failed: $prewarmError" }
-        fun median(values: List<Long>): Long { val sorted = values.sorted(); return (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2 }
-        fun p95(values: List<Long>): Long { val sorted = values.sorted(); return sorted[(kotlin.math.ceil(sorted.size * 0.95).toInt() - 1).coerceAtLeast(0)] }
-        // Cold samples include a fresh native Piper model load plus its first real AudioTrack write.
-        // Five independent engines give a useful cold distribution without retaining duplicate models.
-        val coldFirstAudio = (1..5).map {
-            val coldVoice = PiperRasaTamilTts(context)
-            val latch = java.util.concurrent.CountDownLatch(1)
-            var ready = false
-            var error = ""
-            val startedCold = System.nanoTime()
-            coldVoice.prepare { ok, _, message -> ready = ok; error = message; latch.countDown() }
-            try {
-                check(latch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Cold Piper load timed out" }
-                check(ready) { "Cold Piper load failed: $error" }
-                (System.nanoTime() - startedCold) / 1_000_000L + coldVoice.benchmarkFirstAudioMs("ஓகே")
-            } finally { coldVoice.release() }
-        }
-        val firstAudioLatencies = (1..20).map { voice.benchmarkFirstAudioMs(phrase) }
-        val median = median(firstAudioLatencies)
-        val p95 = p95(firstAudioLatencies)
-        val acknowledgementLatencies = (1..20).map { voice.benchmarkFirstAudioMs("ஓகே") }
-        val sample = File(outputDir, "piper-rasa-male-sample.wav")
-        val metrics = voice.synthesizeWavBlocking(phrase, sample)
-        val report = File(outputDir, "piper-rasa-benchmark.txt")
-        report.writeText("cold_engine_runs=${coldFirstAudio.size}\ncold_first_audio_p50_ms=${median(coldFirstAudio)}\ncold_first_audio_p95_ms=${p95(coldFirstAudio)}\nprewarm_ms=$prewarmMs\nprewarm_note=${prewarmError.ifBlank{"ready"}}\nwarm_first_audio_runs=${firstAudioLatencies.size}\nwarm_first_audio_p50_ms=$median\nwarm_first_audio_p95_ms=$p95\ncached_ok_first_audio_runs=${acknowledgementLatencies.size}\ncached_ok_first_audio_p50_ms=${median(acknowledgementLatencies)}\ncached_ok_first_audio_p95_ms=${p95(acknowledgementLatencies)}\nfirst_audio_target_ms=2000\np95_under_target=${p95 < 2000L}\nfull_synthesis_ms=${metrics.synthesisMs}\nsample_rate_hz=${metrics.sampleRate}\nsample_duration_seconds=${metrics.durationSeconds}\nvoice=Piper Rasa Male Medium\nengine=sherpa-onnx\n")
-        check(firstAudioLatencies.all { it > 0L }) { "First audio latency measurements were invalid" }
-        check(sample.isFile && sample.length() > 10_000L) { "Piper Rasa WAV sample was not generated" }
-        check(metrics.sampleRate == 22050) { "Expected 22050 Hz audio, got ${metrics.sampleRate}" }
-        check(metrics.durationSeconds > 0.5f) { "Generated sample was unexpectedly short: ${metrics.durationSeconds}s" }
-        check(report.isFile && report.length() > 40L) { "20-run TTS benchmark report missing" }
-
-        val tamilSamples = listOf(
-            "வணக்கம். நான் நலமாக இருக்கிறேன்.", "நீங்கள் எப்படி இருக்கிறீர்கள்?", "இன்று வானிலை நன்றாக உள்ளது.",
-            "உங்கள் பெயர் என்ன?", "நான் உங்களுக்கு உதவுகிறேன்.", "சிறிது நேரம் காத்திருக்கவும்.",
-            "இப்போது தொடங்கலாம்.", "நாளை மீண்டும் சந்திப்போம்.", "உங்கள் கோரிக்கை கிடைத்தது.", "மிக்க நன்றி."
-        )
-        val sampleReport = StringBuilder("category,index,source_chars,speech_chars,duration_seconds,voices\n")
-        tamilSamples.forEachIndexed { index, samplePhrase ->
-            val speechText = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(samplePhrase)
-            val output = File(outputDir, "voice-tamil-${(index + 1).toString().padStart(2, '0')}.wav")
-            val generated = voice.synthesizeWavBlocking(speechText, output)
-            check(output.isFile && output.length() > 2_000L) { "Tamil WAV sample ${index + 1} missing" }
-            sampleReport.append("tamil,${index + 1},${samplePhrase.length},${speechText.length},${generated.durationSeconds},Piper Rasa Male\n")
-        }
-        File(outputDir, "voice-samples-report.csv").writeText(sampleReport.toString())
-        android.util.Log.i("JarvisPiperTtsTest", "Piper benchmark and all 10 Tamil WAV samples generated")
+        val engine=requireNotNull(compose.activity.debugVoiceEngine as? FakeVoiceEngine){"Instrumentation must inject FakeVoiceEngine"}
+        val phrases=listOf("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை.","Hello. Your app is ready.","Naan good ah irukken. Enakku help venum.")
+        var firstAudio=0
+        var completed=0
+        val failures=mutableListOf<String>()
+        phrases.forEach { phrase->engine.speak(phrase,{firstAudio++},{completed++},{failures+=it}) }
+        check(engine.spokenTexts.takeLast(phrases.size)==phrases){"FakeVoiceEngine changed or truncated Tamil/English/Tanglish source text"}
+        check(firstAudio==phrases.size&&completed==phrases.size&&failures.isEmpty()){"FakeVoiceEngine lifecycle callbacks were incomplete: first=$firstAudio complete=$completed failures=$failures"}
+        prepareAsrReferenceFixtures()
     }
 
-    private fun readyPiperVoice(): PiperRasaTamilTts {
-        val voice = requireNotNull(compose.activity.debugPiperTts) { "App Piper Rasa TTS instance unavailable" }
-        if (!voice.isReady()) {
-            val latch = java.util.concurrent.CountDownLatch(1)
-            var ready = false
-            var error = ""
-            voice.prepare { ok, _, message -> ready = ok; error = message; latch.countDown() }
-            check(latch.await(120, java.util.concurrent.TimeUnit.SECONDS)) { "Piper Rasa background prewarm timed out" }
-            check(ready) { "Piper Rasa background prewarm failed: $error" }
-        }
-        return voice
-    }
-
-    @Test fun test05aEnglishTanglishLexiconAndLongReplyUseOneWarmVoice() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val outputDir = requireNotNull(context.getExternalFilesDir("ci-proof"))
-        outputDir.mkdirs()
-        val voice = readyPiperVoice()
-        val multilingual = MultilingualSpeechTts(voice)
-        val englishSamples = listOf(
+    @Test fun test05aFakeVoiceEnginePreservesEnglishTanglishLexiconAndLongReplies() {
+        val engine=requireNotNull(compose.activity.debugVoiceEngine as? FakeVoiceEngine){"FakeVoiceEngine was not injected"}
+        val englishSamples=listOf(
             "Hello. How are you?", "Good morning. Welcome.", "Please tell me your name.",
             "Can you help me today?", "Your phone is ready.", "The network connection is working.",
             "Send the message now.", "Download the video file.", "Your request is complete.", "Thank you. Have a good night."
         )
-        val tanglishSamples = listOf(
+        val tanglishSamples=listOf(
             "Naan good ah irukken.", "Neenga epdi irukkinga today?", "Enakku konjam help venum.",
             "Innaiku weather nalla irukku.", "Jarvis, enna panra?", "Please enakku sollunga.",
             "Naalaiku meet pannalam.", "Unga phone ready ah?", "Idhu romba good ah irukku.", "Nandri, see you tomorrow."
         )
-        val rows = StringBuilder()
-        englishSamples.forEachIndexed { index, phrase ->
-            val spoken = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(phrase)
-            check(spoken.none { it in 'A'..'Z' || it in 'a'..'z' }) { "English lexicon left Latin text for the selected Piper voice: $phrase -> $spoken" }
-            val output = File(outputDir, "voice-english-${(index + 1).toString().padStart(2, '0')}.wav")
-            val generated = multilingual.synthesizeWavBlocking(phrase, output)
-            check(output.isFile && output.length() > 2_000L) { "Single-voice English WAV sample ${index + 1} missing" }
-            rows.append("english,${index + 1},${phrase.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
-        }
-        tanglishSamples.forEachIndexed { index, phrase ->
-            val spoken = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(phrase)
-            check(spoken.none { it in 'A'..'Z' || it in 'a'..'z' }) { "Tanglish lexicon left Latin text for the selected Piper voice: $phrase -> $spoken" }
-            val output = File(outputDir, "voice-mixed-${(index + 1).toString().padStart(2, '0')}.wav")
-            val generated = multilingual.synthesizeWavBlocking(phrase, output)
-            check(output.isFile && output.length() > 2_000L) { "Single-voice Tanglish WAV sample ${index + 1} missing" }
-            rows.append("mixed,${index + 1},${phrase.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
-        }
-        File(outputDir, "voice-samples-report.csv").appendText(rows.toString())
-        generateReviewedLexiconAndLongReply(outputDir, voice, multilingual)
-        android.util.Log.i("JarvisPiperTtsTest", "Generated all 10 English and 10 Tanglish WAV samples, 100-word/25-app lexicon groups and long reply with one warmed Piper Rasa engine")
-    }
-
-    private fun generateReviewedLexiconAndLongReply(outputDir: File, voice: PiperRasaTamilTts, multilingual: MultilingualSpeechTts) {
-        val englishLexicon = com.kingston.jarvis.voice.VoiceLexiconData.englishPronunciations().entries.sortedBy { it.key }.take(100)
-        val appLexicon = com.kingston.jarvis.voice.VoiceLexiconData.appNames().entries.sortedBy { it.key }
-        check(englishLexicon.size == 100) { "Expected 100 reviewed English lexicon words, got ${englishLexicon.size}" }
-        check(appLexicon.size == 25) { "Expected 25 reviewed app names, got ${appLexicon.size}" }
-        val review = StringBuilder("JARVIS voice lexicon review\nvoice=Piper Rasa Male Medium\nengine=sherpa-onnx\nEnglish word count=${englishLexicon.size}\nApp-name count=${appLexicon.size}\n\nENGLISH WORDS\n")
-        val rows = StringBuilder()
-        fun synthesizeLexiconGroups(entries: List<Map.Entry<String, String>>, groupSize: Int, prefix: String, category: String) {
-            entries.chunked(groupSize).forEachIndexed { groupIndex, group ->
-                val source = group.joinToString(". ") { it.key }
-                val spoken = com.kingston.jarvis.voice.TamilSpeechText.forSpeech(source)
-                check(spoken.none { it in 'A'..'Z' || it in 'a'..'z' }) { "$category lexicon left Latin text: $source -> $spoken" }
-                group.forEach { entry ->
-                    check(spoken.contains(entry.value)) { "$category reading missing for ${entry.key}: ${entry.value}" }
-                    review.append("${entry.key}\t${entry.value}\n")
-                }
-                val output = File(outputDir, "$prefix-${(groupIndex + 1).toString().padStart(2, '0')}.wav")
-                val generated = multilingual.synthesizeWavBlocking(source, output)
-                check(output.isFile && output.length() > 2_000L && generated.durationSeconds > 0.1f) { "$category pronunciation WAV ${groupIndex + 1} missing or empty" }
-                rows.append("$category,${groupIndex + 1},${source.length},${spoken.length},${generated.durationSeconds},Piper Rasa Male\n")
-                review.append("WAV: ${output.name}\n\n")
-            }
-        }
-        synthesizeLexiconGroups(englishLexicon, 10, "voice-lexicon-english", "english-lexicon")
-        review.append("\nAPP NAMES\n")
-        synthesizeLexiconGroups(appLexicon, 10, "voice-lexicon-apps", "app-names")
-        File(outputDir, "voice-lexicon-review.txt").writeText(review.toString())
-        File(outputDir, "voice-samples-report.csv").appendText(rows.toString())
-        val longSpeech = com.kingston.jarvis.voice.TamilSpeechText.forSpeech((1..130).joinToString(" ") { "வணக்கம்" })
-        check(longSpeech.length > 900) { "Long reply speech text was truncated before synthesis" }
-        val longWav = File(outputDir, "voice-long-reply.wav")
-        val longMetrics = voice.synthesizeWavBlocking(longSpeech, longWav)
-        check(longWav.isFile && longMetrics.durationSeconds > 5f) { "Long reply WAV was not synthesized completely" }
-        android.util.Log.i("JarvisPiperTtsTest", "Generated 10 Tamil, 10 English, 10 Tanglish, 100-word lexicon and app-name WAV groups with one Piper Rasa voice plus a long-reply WAV")
+        val phrases=englishSamples+tanglishSamples
+        val firstBefore=engine.firstAudioCallbacks
+        val completeBefore=engine.completionCallbacks
+        val failures=mutableListOf<String>()
+        phrases.forEach { phrase->engine.speak(phrase,{},{},{failures+=it}) }
+        check(engine.spokenTexts.takeLast(phrases.size)==phrases){"Gemini voice input did not preserve the original English and Tanglish words"}
+        check(engine.firstAudioCallbacks-firstBefore==phrases.size&&engine.completionCallbacks-completeBefore==phrases.size&&failures.isEmpty()){"Fake voice callbacks did not complete all 20 language samples"}
+        val englishLexicon=com.kingston.jarvis.voice.VoiceLexiconData.englishPronunciations()
+        val appLexicon=com.kingston.jarvis.voice.VoiceLexiconData.appNames()
+        val thunglishLexicon=com.kingston.jarvis.voice.VoiceLexiconData.thunglishWords()
+        check(englishLexicon.size>=100){"Reviewed English lexicon must retain at least 100 entries"}
+        check(appLexicon.size==25){"Reviewed app-name lexicon must retain exactly 25 entries"}
+        check(thunglishLexicon.size>=90&&thunglishLexicon["kekudha"]=="கேக்குதா"){"Reviewed Tanglish lexicon was incomplete"}
+        val longReply=(1..130).joinToString(" "){"வணக்கம்"}
+        val firstLong=engine.firstAudioCallbacks
+        val completeLong=engine.completionCallbacks
+        engine.speak(longReply,{},{},{throw AssertionError("FakeVoiceEngine rejected a long reply: $it")})
+        check(engine.spokenTexts.last()==longReply&&longReply.split(Regex("\\s+")).size==130){"Long reply was truncated before Gemini Live"}
+        check(engine.firstAudioCallbacks==firstLong+1&&engine.completionCallbacks==completeLong+1){"Long reply did not complete its voice lifecycle"}
     }
 
     @Test fun test05bDirectAsrTextFlowsThroughBrainAndFakeVoiceEngine() {
@@ -594,6 +497,23 @@ class JarvisUiSmokeTest {
             compose.activity.debugAsrTextInjector = null
             if (compose.onAllNodesWithText("STOP").fetchSemanticsNodes().isNotEmpty()) {
                 compose.onNodeWithText("STOP").performClick()
+            }
+        }
+    }
+
+    private fun prepareAsrReferenceFixtures() {
+        val outputDir=asrProofDir()
+        val names=buildList {
+            add("voice-tamil-01.wav")
+            for(index in 1..10){
+                add("voice-english-${index.toString().padStart(2,'0')}.wav")
+                add("voice-mixed-${index.toString().padStart(2,'0')}.wav")
+            }
+        }
+        val assets=InstrumentationRegistry.getInstrumentation().context.assets
+        names.forEach { name ->
+            assets.open("asr-reference/$name").use { source ->
+                File(outputDir,name).outputStream().use { target -> source.copyTo(target) }
             }
         }
     }
@@ -646,15 +566,11 @@ class JarvisUiSmokeTest {
 
     @Test fun test06ABenchmarkFiveTamilStreamingRuns() {
         val outputDir = asrProofDir()
-        val sample = File(outputDir, "piper-rasa-male-sample.wav")
-        if (!sample.isFile || sample.length() < 10_000L) {
-            val tts = PiperRasaTamilTts(InstrumentationRegistry.getInstrumentation().targetContext)
-            try { tts.synthesizeWavBlocking("வணக்கம். நான் ஜார்விஸ். இது தமிழ் குரல் சோதனை.", sample) }
-            finally { tts.release() }
-        }
-        check(sample.isFile && sample.length() > 44L) { "Piper sample WAV is truncated" }
+        prepareAsrReferenceFixtures()
+        val sample = File(outputDir, "voice-tamil-01.wav")
+        check(sample.isFile && sample.length() > 44L) { "Tamil ASR reference WAV is truncated" }
         val sampleHeader = ByteBuffer.wrap(sample.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
-        check(sampleHeader.getInt(24) == 22050) { "Unexpected Piper WAV sample rate: ${sampleHeader.getInt(24)}" }
+        check(sampleHeader.getInt(24) == 22050) { "Unexpected Tamil ASR reference WAV sample rate: ${sampleHeader.getInt(24)}" }
         File(outputDir, "live-long-speech-report.csv").delete()
         val samples = load16kWav(sample)
         val asr = readyTestAsr()
@@ -687,6 +603,7 @@ class JarvisUiSmokeTest {
     }
 
     @Test fun test06BMultilingualEnglishAndTanglishRecognitionCorpus() {
+        prepareAsrReferenceFixtures()
         val outputDir = asrProofDir()
         val asr = readyTestAsr()
         val started = android.os.SystemClock.elapsedRealtime()
@@ -725,6 +642,7 @@ class JarvisUiSmokeTest {
     }
 
     @Test fun test06CPersistentStreamReusesDecoderAcrossThreeUtterances() {
+        prepareAsrReferenceFixtures()
         val outputDir = asrProofDir()
         val asr = readyTestAsr()
         try {
@@ -742,7 +660,7 @@ class JarvisUiSmokeTest {
                 "configured_pause_scenarios_ms=500,1000,1500,2000\nincomplete_phrase_minimum_ms=2500\nsimple_command_pause_ms=500\n" +
                     "persistent_stream_segments=3\npersistent_stream_nonempty_transcripts=${persistentParts.count { it.isNotBlank() }}/3\n" +
                     "long_speech_cases=Tamil/Tanglish x 10/20/42 seconds; 42s includes margin beyond two 20s minimum-duration endpoint windows\n" +
-                    "long_speech_method=continuous prerecorded Piper Rasa PCM; not physical microphone capture\npause_test_method=deterministic elapsed-time detector unit tests; not physical microphone capture\n"
+                    "long_speech_method=continuous prerecorded ASR reference PCM; not physical microphone capture\npause_test_method=deterministic elapsed-time detector unit tests; not physical microphone capture\n"
             )
             android.util.Log.i("JarvisSherpaAsrTest", "phase_end=persistent_stream_three_utterances elapsed_ms=${android.os.SystemClock.elapsedRealtime() - started}")
         } finally { asr.release() }
