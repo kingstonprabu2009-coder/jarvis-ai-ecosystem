@@ -9,12 +9,14 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.kingston.jarvis.MainActivity
 
 /** Visible microphone-session notification. The only persistent action is STOP. */
 class LiveVoiceForegroundService : Service() {
+    private var liveWakeLock: PowerManager.WakeLock? = null
     companion object {
         const val ACTION_START = "com.kingston.jarvis.action.LIVE_START"
         const val ACTION_STOP = "com.kingston.jarvis.action.LIVE_STOP"
@@ -54,6 +56,11 @@ class LiveVoiceForegroundService : Service() {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {
             startForeground(NOTIFICATION_ID, notification)
+        }
+        if (liveWakeLock?.isHeld != true) {
+            liveWakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:LiveVoiceSession")
+                .apply { setReferenceCounted(false); acquire() }
         }
         LiveSessionRuntime.setForegroundServiceActive(true)
         return START_STICKY
@@ -98,6 +105,8 @@ class LiveVoiceForegroundService : Service() {
 
     override fun onDestroy() {
         if (LiveSessionRuntime.isActive) LiveSessionRuntime.requestStop()
+        liveWakeLock?.let { lock -> if (lock.isHeld) lock.release() }
+        liveWakeLock = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         LiveSessionRuntime.setForegroundServiceActive(false)
         super.onDestroy()

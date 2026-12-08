@@ -142,7 +142,9 @@ class GeminiLiveVoiceClient(
                     }
                     "turn_complete" -> completeAfterQueuedAudio()
                     "fallback", "error" -> failActive(message.optString("reason", message.optString("code", "gemini_error")))
-                    "connection_go_away", "session_resumed", "interrupted" -> Unit
+                    "connection_go_away" -> android.util.Log.w("JarvisGeminiLive", "Worker upstream requested session resumption; keeping client Live")
+                    "session_resumed" -> android.util.Log.i("JarvisGeminiLive", "Worker resumed Gemini Live session")
+                    "interrupted" -> android.util.Log.w("JarvisGeminiLive", "Gemini Live reported an interrupted turn")
                 }
             }
 

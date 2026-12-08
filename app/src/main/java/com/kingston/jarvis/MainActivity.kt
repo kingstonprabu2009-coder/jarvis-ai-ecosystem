@@ -371,9 +371,6 @@ class MainActivity:ComponentActivity(){
     }
     val settingsPrefs=remember{context.getSharedPreferences("jarvis_settings_v1",android.content.Context.MODE_PRIVATE)}
     remember(context){com.kingston.jarvis.control.TamilCorrectionMemory.initialize(context)}
-    var correctionHeard by remember{mutableStateOf("")}
-    var correctionIntended by remember{mutableStateOf("")}
-    var correctionMemoryStatus by remember{mutableStateOf("Corrections stay on this device only.")}
     val voicePrefs=remember{context.getSharedPreferences("jarvis_voice_prefs_v1",android.content.Context.MODE_PRIVATE)}
     var speechSpeed by remember{mutableStateOf(SpeechSpeed.clamp(voicePrefs.getFloat("speech_speed",SpeechSpeed.DEFAULT)))}
     var speechGain by remember{mutableFloatStateOf(voicePrefs.getFloat("speech_gain",com.kingston.jarvis.voice.PcmGainLimiter.DEFAULT_GAIN).coerceIn(0.5f,2.5f))}
@@ -413,7 +410,6 @@ class MainActivity:ComponentActivity(){
     var backupBusy by remember{mutableStateOf(false)}
     var advancedSettingsOpen by remember{mutableStateOf(false)}
     var showBackupConfirm by remember{mutableStateOf(false)}
-    var showCorrectionClearConfirm by remember{mutableStateOf(false)}
     var showCrashDeleteConfirm by remember{mutableStateOf(false)}
     var showCrashSendConfirm by remember{mutableStateOf(false)}
     var auditBusy by remember{mutableStateOf(false)}
@@ -707,11 +703,10 @@ class MainActivity:ComponentActivity(){
             sherpaAsrStatus=if(result.isSuccess)"Ready · sherpa-onnx Tamil/Tanglish streaming · 320 ms chunks" else "Unavailable · ${result.exceptionOrNull()?.message?:"model load failed"} · Cloud Whisper fallback"
         }}
     }
-    DisposableEffect(ttsController,micCapture,sherpaAsr,audioManager,audioFocusRequest){onDispose{
+    DisposableEffect(ttsController,micCapture,sherpaAsr,audioManager,audioFocusRequest,geminiLive){onDispose{
         setupWizardActive=false
-        geminiLive.close()
         if(LiveSessionRuntime.isActive && ownsLiveSessionState) LiveSessionRuntime.markActivityDisposed()
-        else { audioManager.abandonAudioFocusRequest(audioFocusRequest);multilingualTts.release();micCapture.shutdown();sherpaAsr.release() }
+        else { geminiLive.close();audioManager.abandonAudioFocusRequest(audioFocusRequest);multilingualTts.release();micCapture.shutdown();sherpaAsr.release() }
     }}
     val keyboard=LocalSoftwareKeyboardController.current
     val stopVoiceSession:()->Unit = {
@@ -835,23 +830,14 @@ class MainActivity:ComponentActivity(){
                 }
             }},onFallback={reason->main.post{
                 if(liveSessionActive && liveSessionId==sessionId && (replyEpoch==null || replyEpoch==liveReplyGeneration.get())){
-                    logVoiceEvent("gemini_error","reason=$reason · retry=${retryCount+1}/1")
-                    if(retryCount<1){
-                        retryCount++
-                        ttsStepStatus="GEMINI LIVE ERROR: $reason · retrying"
-                        audioOutputStatus="AUDIO OUTPUT: Retry pending"
-                        main.postDelayed({sendGeminiTurn()},700L)
-                    }else{
-                        ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
-                        ttsStepStatus="GEMINI LIVE ERROR: $reason · retry failed"
-                        audioOutputStatus="AUDIO OUTPUT: Gemini Live unavailable"
-                        showLiveReplyFailure(liveTranscript.lastOrNull()?.first.orEmpty(),"Gemini Live audio failed: $reason")
-                        activeSpeechText=null
-                        responseInFlight=false
-                        liveUtteranceJoiner.finishReply()
-                        mode=5
-                        retryListening(sessionId,1200L)
-                    }
+                    ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
+                    retryCount++
+                    val retryDelay=(700L shl (retryCount-1).coerceAtMost(4)).coerceAtMost(11_200L)
+                    logVoiceEvent("gemini_error","reason=$reason · auto_retry=$retryCount · delay_ms=$retryDelay")
+                    ttsStepStatus="GEMINI LIVE ERROR: $reason · auto-retry #$retryCount"
+                    audioOutputStatus="AUDIO OUTPUT: Reconnecting in ${retryDelay}ms · Live retained"
+                    mode=2
+                    main.postDelayed({sendGeminiTurn()},retryDelay)
                 }
             }})
         }
@@ -873,6 +859,7 @@ class MainActivity:ComponentActivity(){
     }
     val submitTranscript:(Int,TranscriptCapture,String)->Unit = submit@{ sessionId, capture, detail ->
         val transcript=SpeechCommandNormalizer.correctForDisplay(capture.text)
+        val previousJarvisReply=liveTranscript.lastOrNull{it.second!="Listening…" && it.second!="thinking…" && it.second!="Thinking…"}?.second.orEmpty()
         val correctedCapture=capture.copy(text=transcript)
         val speechEndAtMs=capture.speechEndAtMs.takeIf{it>0L} ?: (SystemClock.elapsedRealtime()-capture.finalizationMs).coerceAtLeast(0L)
         if(!liveTurnDedupeGate.accept(transcript,speechEndAtMs)){
@@ -880,6 +867,8 @@ class MainActivity:ComponentActivity(){
             return@submit
         }
         val normalizedLearn=com.kingston.jarvis.control.SpeechCommandNormalizer.normalizeCommand(transcript).lowercase().trim()
+        val isPurila=normalizedLearn in setOf("purila","puriyala","puriyalai","puriyavillai","enakku purila","enakku puriyala","புரியல","புரியவில்லை","எனக்கு புரியல","எனக்கு புரியவில்லை")
+        val brainPrompt=if(isPurila) "The user did not understand the previous answer. Re-explain it from the beginning in very simple everyday Tamil/Tanglish, in 2-4 short sentences. Keep English words and app names in Latin script. Do not use the phrase ஆம் புரிந்து விட்டது or merely claim understanding. Previous answer: ${previousJarvisReply.ifBlank{"No previous answer is available; ask what part needs a simple explanation."}}" else transcript
         val learnStore=com.kingston.jarvis.control.WatchLearnStore
         val learnCommand=when {
             normalizedLearn in setOf("learn mode on","learn mode start","learn on","கற்றல் முறை ஆன்","learn mode aarambi")->"start"
@@ -1389,7 +1378,7 @@ class MainActivity:ComponentActivity(){
                     thinkingWatchdogRef.set(thinkingWatchdog)
                     main.postDelayed(thinkingWatchdog,com.kingston.jarvis.voice.LiveThinkingRecoveryPolicy.DEADLINE_MS)
                     cloud.askVoiceStream(
-                        prompt=transcript,
+                        prompt=brainPrompt,
                         audioSeconds=audioSeconds,
                         firstDeltaTimeoutMs=firstDeltaTimeoutMs,
                         onDelta={delta->
@@ -1711,7 +1700,6 @@ class MainActivity:ComponentActivity(){
             Spacer(Modifier.height(6.dp))
             if(showRestoreConfirm && pendingRestoreJson!=null) androidx.compose.material3.AlertDialog(onDismissRequest={showRestoreConfirm=false;pendingRestoreJson=null;backupStatus="Restore cancel pannitten."},title={Text("Restore JARVIS backup?")},text={Text("Ippo irukkura data-va maathidatuma? Restore-ku munnaadi safety copy save aagum. Voice-la Aama / Illa sollalaam.")},confirmButton={TextButton(onClick={val raw=pendingRestoreJson;pendingRestoreJson=null;showRestoreConfirm=false;backupStatus=runCatching{com.kingston.jarvis.control.LocalBackupStore.restore(context,raw?:"")}.getOrElse{it.message?:"Restore fail aachu"}}){Text("RESTORE")}},dismissButton={TextButton(onClick={pendingRestoreJson=null;showRestoreConfirm=false;backupStatus="Restore cancel pannitten."}){Text("CANCEL")}})
             if(showBackupConfirm) androidx.compose.material3.AlertDialog(onDismissRequest={showBackupConfirm=false},title={Text("Export cloud backup?")},text={Text("A redacted backup will be requested and saved on this device. Continue only if you want this export.")},confirmButton={TextButton(onClick={showBackupConfirm=false;backupBusy=true;backupStatus="Exporting redacted cloud backup…";cloud.exportCloudBackup{ok,result->main.post{backupBusy=false;if(ok){runCatching{val dir=context.getExternalFilesDir("backups")?:File(context.filesDir,"backups");dir.mkdirs();val file=File(dir,"jarvis-cloud-backup-${System.currentTimeMillis()}.json");file.writeText(result);backupStatus="Backup saved to ${file.absolutePath}"}.onFailure{backupStatus="Backup received but local save failed: ${it.message}"}}else backupStatus="Backup failed · $result"}}}){Text("EXPORT")}},dismissButton={TextButton(onClick={showBackupConfirm=false}){Text("CANCEL")}})
-            if(showCorrectionClearConfirm) androidx.compose.material3.AlertDialog(onDismissRequest={showCorrectionClearConfirm=false},title={Text("Clear saved corrections?")},text={Text("This removes the locally saved correction pairs. This cannot be undone.")},confirmButton={TextButton(onClick={showCorrectionClearConfirm=false;com.kingston.jarvis.control.TamilCorrectionMemory.clear();correctionMemoryStatus="Local correction memory cleared."}){Text("CLEAR")}},dismissButton={TextButton(onClick={showCorrectionClearConfirm=false}){Text("CANCEL")}})
             if(showCrashDeleteConfirm) androidx.compose.material3.AlertDialog(onDismissRequest={showCrashDeleteConfirm=false},title={Text("Delete crash report?")},text={Text("The pending local crash report will be permanently deleted from this device.")},confirmButton={TextButton(onClick={showCrashDeleteConfirm=false;crashReportManager.clear();pendingCrashReport=null;crashReportStatus="Pending report deleted from this device."}){Text("DELETE")}},dismissButton={TextButton(onClick={showCrashDeleteConfirm=false}){Text("CANCEL")}})
             if(showCrashSendConfirm) androidx.compose.material3.AlertDialog(onDismissRequest={showCrashSendConfirm=false},title={Text("Send redacted crash report?")},text={Text("This uploads the locally stored, redacted crash report to JARVIS cloud for review. Continue only if you approve sharing it.")},confirmButton={TextButton(onClick={showCrashSendConfirm=false;crashBusy=true;cloud.submitCrashReport(com.kingston.jarvis.BuildConfig.VERSION_NAME,pendingCrashReport!!){ok,message->main.post{crashBusy=false;crashReportStatus=message;if(ok){crashReportManager.clear();pendingCrashReport=null}}}}){Text("SEND REPORT")}},dismissButton={TextButton(onClick={showCrashSendConfirm=false}){Text("CANCEL")}})
             Box(Modifier.weight(1f).fillMaxWidth()){
@@ -1798,7 +1786,7 @@ class MainActivity:ComponentActivity(){
                                     ownsLiveSession=true
                                     LiveSessionRuntime.activate(
                                         stop={stopVoiceSession()},
-                                        releaseWhenDisposed={multilingualTts.release();micCapture.shutdown();sherpaAsr.release()}
+                                        releaseWhenDisposed={geminiLive.close();multilingualTts.release();micCapture.shutdown();sherpaAsr.release()}
                                     )
                                     if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) requestNotificationPermissionThenStart()
                                     else if(micPermissionAsked) { stopVoiceSession();micStepStatus="MIC BLOCKED: Open App info → Permissions → Microphone to allow access." }
@@ -2234,6 +2222,18 @@ class MainActivity:ComponentActivity(){
                         }
                         Text("Return here after changing an Android setting. Status is re-read from Android; JARVIS never fakes a grant.",color=muted,fontSize=10.sp)
                     }
+                    "DIAGNOSTICS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){
+                        TextButton(onClick={tab="SET";advancedSettingsOpen=true}){Text("← ADVANCED SETTINGS",color=cyan)}
+                        Text("DIAGNOSTICS",color=cyan,fontSize=20.sp)
+                        OutlinedButton(onClick={if(!testConnectionBusy){testConnectionBusy=true;testConnectionStatus="Checking /health + authenticated profile…";cloud.testConnection{ok,result->main.post{testConnectionBusy=false;testConnectionStatus=result;logVoiceEvent("connection_test",if(ok)"OK · $result" else result)}}}},modifier=Modifier.fillMaxWidth(),enabled=!testConnectionBusy){Text(if(testConnectionBusy)"TESTING CONNECTION…" else "TEST CONNECTION")}
+                        Text("Test connection: $testConnectionStatus",color=muted,fontSize=10.sp)
+                        TextButton(onClick={val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS voice diagnostics",LiveDiagnosticsLog.snapshot()))}){Text("COPY LAST 200 EVENTS",color=cyan,fontSize=10.sp)}
+                        Text(diagnosticsText.takeLast(6000).ifBlank{"No voice events recorded yet."},color=muted,fontSize=8.sp)
+                        Text("Connection: $connectionStatus\nLocal ASR: $sherpaAsrStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker model: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nRender: $renderStatus",color=muted,fontSize=9.sp)
+                        Text("LIVE device performance · NEEDS-USER-TEST",color=cyan,fontSize=11.sp)
+                        Text("Orb FPS: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "waiting for live render"}\nGemini first audio: ${ttsFirstAudioMs?.let{"$it ms"}?:"not measured on this device"}\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLIVE stages: $liveStageTimings",color=muted,fontSize=9.sp)
+                        TextButton(onClick={orbView?.resetFrameSamples()}){Text("RESET FPS SAMPLE RECORDING",color=cyan,fontSize=9.sp)}
+                    }
                     "SET"->{
                         if(!advancedSettingsOpen) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
                             Text("SETTINGS",color=cyan,fontSize=22.sp)
@@ -2286,30 +2286,11 @@ class MainActivity:ComponentActivity(){
                         Text("Warm engine: ${if(ttsWarmReady) "READY" else "LOADING"} · $ttsWarmStatus",color=muted,fontSize=9.sp)
                         Text("Language",color=cyan,fontSize=14.sp)
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
-                        Text("Tamil correction memory · ON DEVICE",color=cyan,fontSize=14.sp)
-                        OutlinedTextField(value=correctionHeard,onValueChange={correctionHeard=it},modifier=Modifier.fillMaxWidth(),label={Text("Misheard phrase")},singleLine=true)
-                        OutlinedTextField(value=correctionIntended,onValueChange={correctionIntended=it},modifier=Modifier.fillMaxWidth(),label={Text("Correct phrase")},singleLine=true)
-                        Button(onClick={
-                            val saved=com.kingston.jarvis.control.TamilCorrectionMemory.save(correctionHeard,correctionIntended)
-                            if(saved)com.kingston.jarvis.control.VoiceLearningStore.recordCorrection(context)
-                            correctionMemoryStatus=if(saved){correctionHeard="";correctionIntended="";"Correction saved locally; it can update command matching without editing app code."}else "Enter two different non-empty phrases."
-                        },modifier=Modifier.fillMaxWidth()){Text("SAVE MY CORRECTION")}
-                        OutlinedButton(onClick={showCorrectionClearConfirm=true},modifier=Modifier.fillMaxWidth()){Text("CLEAR LOCAL CORRECTION MEMORY")}
-                        Text(correctionMemoryStatus+" · ${com.kingston.jarvis.control.TamilCorrectionMemory.entries().size} saved pair(s)",color=muted,fontSize=9.sp)
+                        Text("Tamil/Tanglish auto-correction · ON DEVICE · automatic backend active",color=green,fontSize=11.sp)
                         Text(com.kingston.jarvis.control.VoiceLearningStore.dailySummary(context)+" · stored on this phone only; no cloud sync or code edits",color=muted,fontSize=9.sp)
                         Text("Model",color=cyan,fontSize=14.sp)
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
-                        Text("Diagnostics",color=cyan,fontSize=14.sp)
-                        OutlinedButton(onClick={
-                            if(!testConnectionBusy){testConnectionBusy=true;testConnectionStatus="Checking /health + authenticated profile…";cloud.testConnection{ok,result->main.post{testConnectionBusy=false;testConnectionStatus=result;logVoiceEvent("connection_test",if(ok)"OK · $result" else result)}}}
-                        },modifier=Modifier.fillMaxWidth(),enabled=!testConnectionBusy){Text(if(testConnectionBusy)"TESTING CONNECTION…" else "TEST CONNECTION")}
-                        Text("Test connection: $testConnectionStatus",color=muted,fontSize=10.sp)
-                        TextButton(onClick={val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS voice diagnostics",LiveDiagnosticsLog.snapshot()))}){Text("COPY LAST 200 EVENTS",color=cyan,fontSize=10.sp)}
-                        Text(diagnosticsText.takeLast(6000).ifBlank { "No voice events recorded yet." },color=muted,fontSize=8.sp)
-                        Text("Connection: $connectionStatus\nLocal ASR: $sherpaAsrStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $ttsStepStatus\nAudio: $audioOutputStatus\nTTS warm: $ttsWarmStatus\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker model: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nRender: $renderStatus",color=muted,fontSize=9.sp)
-                        Text("Live device performance · NEEDS-USER-TEST",color=cyan,fontSize=11.sp)
-                        Text("Orb FPS: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "waiting for live render"}\nFPS SAMPLE REC: ON · ${orbView?.debugFrameSamples()?.size ?: 0}/512 frame intervals stored\nPiper first audio: ${ttsFirstAudioMs?.let{"$it ms"}?:"not measured on this device"}\nTTS prewarm: ${ttsPrewarmMs?.let{"$it ms"}?:"not measured"}\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · worker: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command route: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nLIVE stages: $liveStageTimings\nMetrics are measured on this phone during real rendering and speech playback.",color=muted,fontSize=9.sp)
-                        TextButton(onClick={orbView?.resetFrameSamples()}){Text("RESET FPS SAMPLE RECORDING",color=cyan,fontSize=9.sp)}
+                        OutlinedButton(onClick={tab="DIAGNOSTICS"},modifier=Modifier.fillMaxWidth()){Text("OPEN DIAGNOSTICS  →")}
                         Text("Shared daily Neuron budget: $neuronUsageSummary",color=muted,fontSize=9.sp)
                         if(authenticated)OutlinedButton(onClick={neuronUsageSummary="Refreshing…";cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}},modifier=Modifier.fillMaxWidth()){Text("REFRESH NEURON USAGE")}
                         Text("Hidden Search · voice only",color=cyan,fontSize=13.sp)
