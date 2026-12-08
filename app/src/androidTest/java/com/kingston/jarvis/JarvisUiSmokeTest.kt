@@ -16,6 +16,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToLog
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -226,8 +228,13 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("Gemini first audio:", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("← ADVANCED SETTINGS").performClick()
         compose.waitForIdle()
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("ADVANCED SETTINGS").fetchSemanticsNodes().isNotEmpty()
+        try {
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("ADVANCED SETTINGS").fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (failure: AssertionError) {
+            compose.onRoot(useUnmergedTree = true).printToLog("test02-after-diagnostics-back")
+            throw failure
         }
         compose.onNodeWithText("ADVANCED SETTINGS").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Tamil/Tanglish auto-correction", substring = true).performScrollTo().assertIsDisplayed()
