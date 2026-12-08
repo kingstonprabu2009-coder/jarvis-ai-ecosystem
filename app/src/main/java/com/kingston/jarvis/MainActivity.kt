@@ -2304,6 +2304,7 @@ class MainActivity:ComponentActivity(){
                         } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             TextButton(onClick={advancedSettingsOpen=false}){Text("← SETTINGS",color=cyan)}
                         Text("ADVANCED SETTINGS",color=cyan,fontSize=20.sp)
+                        OutlinedButton(onClick={tab="DIAGNOSTICS"},modifier=Modifier.fillMaxWidth()){Text("OPEN DIAGNOSTICS  →")}
                         Text("Workspace",color=cyan,fontSize=14.sp)
                         OutlinedButton(onClick={tab="WORKSPACE"},modifier=Modifier.fillMaxWidth()){Text("OPEN WORKSPACE FILES")}
                         OutlinedButton(onClick={tab="PERMISSIONS"},modifier=Modifier.fillMaxWidth()){Text("MANAGE ALL APP PERMISSIONS") }
@@ -2341,7 +2342,6 @@ class MainActivity:ComponentActivity(){
                         Text(com.kingston.jarvis.control.VoiceLearningStore.dailySummary(context)+" · stored on this phone only; no cloud sync or code edits",color=muted,fontSize=9.sp)
                         Text("Model",color=cyan,fontSize=14.sp)
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
-                        OutlinedButton(onClick={tab="DIAGNOSTICS"},modifier=Modifier.fillMaxWidth()){Text("OPEN DIAGNOSTICS  →")}
                         Text("Shared daily Neuron budget: $neuronUsageSummary",color=muted,fontSize=9.sp)
                         if(authenticated)OutlinedButton(onClick={neuronUsageSummary="Refreshing…";cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}},modifier=Modifier.fillMaxWidth()){Text("REFRESH NEURON USAGE")}
                         Text("Hidden Search · voice only",color=cyan,fontSize=13.sp)

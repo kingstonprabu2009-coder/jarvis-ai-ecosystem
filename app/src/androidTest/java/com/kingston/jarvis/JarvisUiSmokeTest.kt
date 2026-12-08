@@ -229,7 +229,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText(expectedBuildMetadata, substring = true).performScrollTo().assertExists()
         compose.onNodeWithText("⚙").performClick()
         compose.onNodeWithText("ADVANCED SETTINGS  →").performScrollTo().performClick()
-        compose.onNodeWithText("OPEN DIAGNOSTICS  →").performScrollTo().performClick()
+        compose.onNodeWithText("OPEN DIAGNOSTICS  →").assertIsDisplayed().performClick()
         compose.onNodeWithText("DIAGNOSTICS").assertIsDisplayed()
         compose.onNodeWithText("LIVE device performance · NEEDS-USER-TEST").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Orb FPS:", substring = true).performScrollTo().assertIsDisplayed()
