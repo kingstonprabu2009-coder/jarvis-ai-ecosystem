@@ -247,6 +247,23 @@ jobs:
       - name: Deploy Worker with pre-deploy version snapshot and automatic health rollback
         id: deploy
         run: bash ./deploy.sh
+  gemini-live-preflight:
+    needs: [deploy-cloud-brain]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_gemini_live_bench && needs.deploy-cloud-brain.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      JARVIS_WORKER_URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev
+      JARVIS_BENCH_BEARER: ${{ secrets.JARVIS_BENCH_BEARER }}
+      JARVIS_GEMINI_DIAGNOSTICS_ONLY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run one live Gemini setup and audio diagnostic in parallel with emulator
+        run: python3 scripts/gemini_live_bench.py
+
   voice-latency-bench:
     needs: [deploy-cloud-brain, android-emulator-tests]
     if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.read_only_deploy) && vars.CLOUDFLARE_DEPLOY == 'true' && needs.deploy-cloud-brain.result == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.android-emulator-tests.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud && (needs.android-emulator-tests.result == 'success' || (inputs.benchmark_only && inputs.benchmark_source_run_id != '' && needs.android-emulator-tests.result == 'skipped')))) }}

@@ -406,12 +406,13 @@ async function runGeminiLiveBenchOnce(env:Env,prompt:string):Promise<{connect_ms
 
 async function handleGeminiLiveBench(req:Request,env:Env):Promise<Response>{
  await userId(req,env); // Read-only session validation; benchmark stages do not write to D1.
- const input=await body<{runs?:number;prompt?:string;asr_final_ms?:number}>(req);
- const runs=Math.max(1,Math.min(5,Math.floor(Number(input.runs)||5)));
+ const input=await body<{runs?:number;prompt?:string;asr_final_ms?:number;diagnostics_only?:boolean}>(req);
+ const diagnosticsOnly=input.diagnostics_only===true;
+ const runs=diagnosticsOnly?1:Math.max(1,Math.min(5,Math.floor(Number(input.runs)||5)));
  const prompt=String(input.prompt||"வணக்கம். இன்று எப்படி இருக்கிறீர்கள்?").trim().slice(0,500);
- const asr=Number(input.asr_final_ms);
+ const asr=diagnosticsOnly?0:Number(input.asr_final_ms);
  if(!prompt)return json({error:"Benchmark prompt is required."},400);
- if(!Number.isFinite(asr)||asr<=0||asr>120000)return json({error:"Measured positive asr_final_ms is required."},400);
+ if(!diagnosticsOnly&&(!Number.isFinite(asr)||asr<=0||asr>120000))return json({error:"Measured positive asr_final_ms is required."},400);
  if(!env.GEMINI_API_KEY?.trim())return json({status:"failed",run:1,error:"GEMINI_NOT_CONFIGURED",diagnostics:{secret_name:"GEMINI_API_KEY",api_key_configured:false},completed_samples:[],production_d1_writes:0},503);
  const model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim();
  const preflightStarted=Date.now(),modelUrl=new URL(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}`);modelUrl.searchParams.set("key",env.GEMINI_API_KEY.trim());
@@ -431,15 +432,16 @@ async function handleGeminiLiveBench(req:Request,env:Env):Promise<Response>{
   try{
    const brain=await measureBrainFirstToken(env,prompt);
    const gemini=await runGeminiLiveBenchOnce(env,prompt);
-   const total=asr+brain+gemini.first_audio_ms;
-   samples.push({run:i+1,asr_final_ms:asr,brain_first_token_ms:brain,gemini_first_audio_ms:gemini.first_audio_ms,total_post_speech_to_audio_ms:total,gemini_connect_ms:gemini.connect_ms,gemini_setup_ms:gemini.setup_ms,gemini_text_turn_ms:gemini.text_turn_ms,gemini_total_ms:gemini.total_ms,gemini_close_code:gemini.close_code,gemini_close_reason:gemini.close_reason,audio_bytes:gemini.audio_bytes});
+   const total=diagnosticsOnly?null:asr+brain+gemini.first_audio_ms;
+   samples.push({run:i+1,asr_final_ms:diagnosticsOnly?null:asr,brain_first_token_ms:brain,gemini_first_audio_ms:gemini.first_audio_ms,total_post_speech_to_audio_ms:total,gemini_connect_ms:gemini.connect_ms,gemini_setup_ms:gemini.setup_ms,gemini_text_turn_ms:gemini.text_turn_ms,gemini_total_ms:gemini.total_ms,gemini_close_code:gemini.close_code,gemini_close_reason:gemini.close_reason,audio_bytes:gemini.audio_bytes});
   }catch(error:any){
    return json({status:"failed",run:i+1,error:safeError(error,180),diagnostics:{model_preflight:modelPreflight,setup_probes:setupProbes,...(error?.diagnostics||{failed_stage:"brain_first_token",detail:safeError(error,180)})},completed_samples:samples,production_d1_writes:0},503);
   }
  }
  const average=(key:string)=>Math.round(samples.reduce((sum,row)=>sum+Number(row[key]||0),0)/samples.length);
  const worst=(key:string)=>Math.max(...samples.map(row=>Number(row[key]||0)));
- return json({status:"ok",provider:"Cloudflare Workers AI + Gemini Live",language:"ta-IN",model:(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim(),voice:(env.JARVIS_GEMINI_VOICE_NAME||"Kore").trim(),endpoint_version:"v1beta",runs:samples.length,model_preflight:modelPreflight,setup_probes:setupProbes,samples,average_ms:{asr_final:average("asr_final_ms"),brain_first_token:average("brain_first_token_ms"),gemini_first_audio:average("gemini_first_audio_ms"),total:average("total_post_speech_to_audio_ms")},worst_ms:{asr_final:worst("asr_final_ms"),brain_first_token:worst("brain_first_token_ms"),gemini_first_audio:worst("gemini_first_audio_ms"),total:worst("total_post_speech_to_audio_ms")},target_total_ms:2000,gate_passed:samples.every(row=>row.total_post_speech_to_audio_ms<=2000),production_d1_writes:0,note:"ASR is caller-measured; brain first token is measured live on Worker via Workers AI SSE; Gemini connect/setup/text-turn/first-audio timings are measured on Worker."});
+ const summary=diagnosticsOnly?{}:{average_ms:{asr_final:average("asr_final_ms"),brain_first_token:average("brain_first_token_ms"),gemini_first_audio:average("gemini_first_audio_ms"),total:average("total_post_speech_to_audio_ms")},worst_ms:{asr_final:worst("asr_final_ms"),brain_first_token:worst("brain_first_token_ms"),gemini_first_audio:worst("gemini_first_audio_ms"),total:worst("total_post_speech_to_audio_ms")},target_total_ms:2000,gate_passed:samples.every(row=>row.total_post_speech_to_audio_ms<=2000)};
+ return json({status:"ok",diagnostics_only:diagnosticsOnly,provider:"Cloudflare Workers AI + Gemini Live",language:"ta-IN",model:(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim(),voice:(env.JARVIS_GEMINI_VOICE_NAME||"Kore").trim(),endpoint_version:"v1beta",runs:samples.length,model_preflight:modelPreflight,setup_probes:setupProbes,samples,...summary,production_d1_writes:0,note:"ASR is caller-measured; brain first token is measured live on Worker via Workers AI SSE; Gemini connect/setup/text-turn/first-audio timings are measured on Worker."});
 }
 
 async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
