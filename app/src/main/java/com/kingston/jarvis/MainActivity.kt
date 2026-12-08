@@ -310,6 +310,13 @@ private fun DashboardHolographicCard(card:com.kingston.jarvis.control.DashboardC
 }
 
 class MainActivity:ComponentActivity(){
+    companion object {
+        /** Instrumentation-only dependency seam; production defaults to Gemini Live. */
+        @Volatile var voiceEngineFactoryForTests: (() -> VoiceEngine)? = null
+        @Volatile var directAsrInjectionForTests: Boolean = false
+    }
+    @Volatile var debugVoiceEngine: VoiceEngine? = null
+    @Volatile var debugAsrTextInjector: ((String) -> Unit)? = null
     @Volatile var debugOrbView: OrbView? = null
     @Volatile var debugOrbFrameMs: Float = 0f
     @Volatile var debugOrbFps: Int = 0
@@ -391,7 +398,11 @@ class MainActivity:ComponentActivity(){
     var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
     var ttsEngineStatus by remember{mutableStateOf("Piper Rasa Male · preparing offline Tamil voice.")}
     val cloud=remember{CloudBrainClient(context)}
-    val geminiLive: VoiceEngine = remember(context,cloud){com.kingston.jarvis.voice.GeminiLiveVoiceClient(context,{cloud.endpoint()},{cloud.token()})}
+    val hostActivity=context as? MainActivity
+    val geminiLive: VoiceEngine = remember(context,cloud){
+        (MainActivity.voiceEngineFactoryForTests?.invoke() ?: com.kingston.jarvis.voice.GeminiLiveVoiceClient(context,{cloud.endpoint()},{cloud.token()}))
+            .also { hostActivity?.debugVoiceEngine=it }
+    }
     val searchStore=remember{SearchStore(context)}
     var searchItems by remember{mutableStateOf(searchStore.latest())}
     var searchSummary by remember{mutableStateOf("Voice command: search <topic> · night search on/off") }
@@ -1465,6 +1476,26 @@ class MainActivity:ComponentActivity(){
             }
         }
     }
+    DisposableEffect(hostActivity, liveSessionActive, liveSessionId, MainActivity.directAsrInjectionForTests) {
+        if (hostActivity != null && MainActivity.directAsrInjectionForTests && liveSessionActive) {
+            val injectionSessionId=liveSessionId
+            hostActivity.debugAsrTextInjector = { rawText ->
+                main.post {
+                    val injected=rawText.trim()
+                    if (injected.isNotBlank() && liveSessionActive && liveSessionId==injectionSessionId) {
+                        submitTranscript(
+                            injectionSessionId,
+                            com.kingston.jarvis.voice.TranscriptCapture(injected,0.0,1L,1L,1L,SystemClock.elapsedRealtime()),
+                            "CI direct ASR text injection"
+                        )
+                    }
+                }
+            }
+        } else if (hostActivity != null) {
+            hostActivity.debugAsrTextInjector=null
+        }
+        onDispose { hostActivity?.debugAsrTextInjector=null }
+    }
     startVoiceCapture = capture@{
         val sessionId=liveSessionId
         if(liveSessionActive && voiceSessionGate.isActive(sessionId)) {
@@ -1599,6 +1630,16 @@ class MainActivity:ComponentActivity(){
             }
         }
     }
+    fun beginListeningAfterStart() {
+        if (MainActivity.directAsrInjectionForTests) {
+            voiceSessionGate.transition(liveSessionId,VoiceStage.LISTENING)
+            logVoiceEvent("state","LISTENING · CI direct ASR text injection")
+            mode=1
+            micStepStatus="MIC: CI direct ASR text injection · no microphone audio"
+            sttStepStatus="STT: Waiting for injected transcript"
+            brainStepStatus="CLOUD BRAIN: Waiting for injected transcript"
+        } else startVoiceCapture()
+    }
     lateinit var requestNotificationPermissionThenStart: () -> Unit
     val notificationPermissionLauncher=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
         notificationPermissionGranted=granted || Build.VERSION.SDK_INT<33
@@ -1612,14 +1653,14 @@ class MainActivity:ComponentActivity(){
                 LiveSessionRuntime.setForegroundServiceActive(false)
                 backgroundServiceStatus="BACKGROUND LIVE: notifications denied · session stops when app is backgrounded"
             }
-            if(ownsLiveSession) startVoiceCapture()
+            if(ownsLiveSession) beginListeningAfterStart()
         }
     }
     requestNotificationPermissionThenStart={
         val needsNotificationPermission=Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED
         if(!needsNotificationPermission){
             runCatching{LiveVoiceForegroundService.start(context.applicationContext)}.onSuccess{LiveSessionRuntime.setForegroundServiceActive(true);backgroundServiceStatus="BACKGROUND LIVE: visible STOP notification active"}.onFailure{LiveSessionRuntime.setForegroundServiceActive(false);backgroundServiceStatus="BACKGROUND LIVE unavailable · session will stop when app is backgrounded"}
-            startVoiceCapture()
+            beginListeningAfterStart()
         }else if(!notificationPermissionAsked){
             notificationPermissionAsked=true
             permissionPrefs.edit().putBoolean("notifications_asked",true).apply()
@@ -1627,7 +1668,7 @@ class MainActivity:ComponentActivity(){
         }else{
             LiveSessionRuntime.setForegroundServiceActive(false)
             backgroundServiceStatus="BACKGROUND LIVE: enable notifications in App info for background use"
-            startVoiceCapture()
+            beginListeningAfterStart()
         }
     }
     val micPermissionLauncher=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
@@ -1789,7 +1830,7 @@ class MainActivity:ComponentActivity(){
                                         stop={stopVoiceSession()},
                                         releaseWhenDisposed={geminiLive.close();multilingualTts.release();micCapture.shutdown();sherpaAsr.release()}
                                     )
-                                    if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) requestNotificationPermissionThenStart()
+                                    if(MainActivity.directAsrInjectionForTests || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) requestNotificationPermissionThenStart()
                                     else if(micPermissionAsked) { stopVoiceSession();micStepStatus="MIC BLOCKED: Open App info → Permissions → Microphone to allow access." }
                                     else showMicExplanation=true
                                 }

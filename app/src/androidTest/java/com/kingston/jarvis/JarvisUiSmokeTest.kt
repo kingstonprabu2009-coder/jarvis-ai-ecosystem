@@ -35,6 +35,7 @@ import android.view.MotionEvent
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Before
 import org.junit.BeforeClass
+import org.junit.AfterClass
 import org.junit.FixMethodOrder
 import org.junit.runners.MethodSorters
 import org.junit.Rule
@@ -45,6 +46,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import com.kingston.jarvis.voice.PiperRasaTamilTts
 import com.kingston.jarvis.voice.MultilingualSpeechTts
+import com.kingston.jarvis.voice.FakeVoiceEngine
 import com.kingston.jarvis.voice.LiveSessionRuntime
 import com.kingston.jarvis.voice.LiveVoiceForegroundService
 import com.kingston.jarvis.security.SecureApiKeyStore
@@ -70,12 +72,18 @@ import com.kingston.jarvis.workspace.WorkspaceFolderStore
 class JarvisUiSmokeTest {
     companion object {
         @BeforeClass @JvmStatic fun clearChatHistoryBeforeSuite() {
+            MainActivity.voiceEngineFactoryForTests = { FakeVoiceEngine() }
+            MainActivity.directAsrInjectionForTests = false
             // Clear persisted chat before the Compose rule launches MainActivity.
             // Recreating that already-fresh activity in every @Before caused a second
             // Sherpa model load per test and consumed the fixed 15-minute suite budget.
             InstrumentationRegistry.getInstrumentation().targetContext
                 .getSharedPreferences("jarvis_chat_history_v1", android.content.Context.MODE_PRIVATE)
                 .edit().clear().commit()
+        }
+        @AfterClass @JvmStatic fun clearVoiceTestOverrides() {
+            MainActivity.directAsrInjectionForTests = false
+            MainActivity.voiceEngineFactoryForTests = null
         }
     }
 
@@ -551,6 +559,45 @@ class JarvisUiSmokeTest {
         android.util.Log.i("JarvisPiperTtsTest", "Generated 10 Tamil, 10 English, 10 Tanglish, 100-word lexicon and app-name WAV groups with one Piper Rasa voice plus a long-reply WAV")
     }
 
+    @Test fun test05bDirectAsrTextFlowsThroughBrainAndFakeVoiceEngine() {
+        val engine = requireNotNull(compose.activity.debugVoiceEngine as? FakeVoiceEngine) {
+            "Instrumentation must inject FakeVoiceEngine instead of opening Gemini Live"
+        }
+        val spokenBefore = engine.spokenTexts.size
+        val firstAudioBefore = engine.firstAudioCallbacks
+        val completedBefore = engine.completionCallbacks
+        val transcript = "சூரிய ஒளி செடிகளுக்கு எப்படி உதவுகிறது என்று சொல்லு"
+        MainActivity.directAsrInjectionForTests = true
+        try {
+            compose.onNodeWithText("START").performClick()
+            compose.waitUntil(10_000) { compose.activity.debugAsrTextInjector != null }
+            requireNotNull(compose.activity.debugAsrTextInjector) { "Direct ASR text injection hook was not installed" }.invoke(transcript)
+            compose.waitUntil(30_000) {
+                engine.spokenTexts.size > spokenBefore && engine.completionCallbacks > completedBefore
+            }
+            compose.waitForIdle()
+            val spoken = engine.spokenTexts.last()
+            check(spoken.contains("வணக்கம்") && spoken.contains("CI stream ready.")) {
+                "FakeVoiceEngine did not receive the complete local brain reply: $spoken"
+            }
+            check(engine.firstAudioCallbacks > firstAudioBefore) { "FakeVoiceEngine did not signal first audio" }
+            check(engine.completionCallbacks > completedBefore) { "FakeVoiceEngine did not complete the voice turn" }
+            compose.onNodeWithText("YOU: $transcript").assertIsDisplayed()
+            compose.onNodeWithText("JARVIS: $spoken").assertIsDisplayed()
+            File(asrProofDir(), "direct-asr-voice-engine-report.txt").writeText(
+                "asr_input=$transcript\nvoice_engine=FakeVoiceEngine\nspoken_reply=$spoken\n" +
+                    "first_audio_callbacks=${engine.firstAudioCallbacks-firstAudioBefore}\n" +
+                    "completed_turns=${engine.completionCallbacks-completedBefore}\n"
+            )
+        } finally {
+            MainActivity.directAsrInjectionForTests = false
+            compose.activity.debugAsrTextInjector = null
+            if (compose.onAllNodesWithText("STOP").fetchSemanticsNodes().isNotEmpty()) {
+                compose.onNodeWithText("STOP").performClick()
+            }
+        }
+    }
+
     private fun asrProofDir(): File {
         val dir = requireNotNull(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir("ci-proof"))
         dir.mkdirs()
@@ -958,18 +1005,21 @@ class JarvisUiSmokeTest {
         check(!streamModel.get().contains("buffered compatibility route",ignoreCase=true)) { "Live cloud route fell back to a buffered response; true streaming is required" }
         check(firstTokenMs.get()>0L) { "No first model token timing was recorded" }
         check(firstSentenceMs.get()>0L&&firstSentence.get().isNotBlank()) { "No first complete sentence was streamed" }
-        val voice=requireNotNull(compose.activity.debugPiperTts) { "App Piper Rasa engine unavailable for first-audio timing" }
-        val spoken=com.kingston.jarvis.voice.TamilSpeechText.forSpeech(firstSentence.get())
-        val ttsFirstAudioMs=voice.benchmarkFirstAudioMs(spoken)
-        check(ttsFirstAudioMs>0L) { "Piper first-audio timing was invalid" }
+        val voice=requireNotNull(compose.activity.debugVoiceEngine as? FakeVoiceEngine) { "FakeVoiceEngine was not injected for the CI TTS stage" }
+        val ttsFirstAudioMs=AtomicLong(-1L)
+        val ttsDone=CountDownLatch(1)
+        val ttsError=AtomicReference("")
+        voice.speak(firstSentence.get(),{latency->ttsFirstAudioMs.set(latency)},{ttsDone.countDown()},{reason->ttsError.set(reason);ttsDone.countDown()})
+        check(ttsDone.await(10,TimeUnit.SECONDS)) { "FakeVoiceEngine did not complete the deterministic TTS stage" }
+        check(ttsError.get().isBlank()) { "FakeVoiceEngine reported a TTS error: ${ttsError.get()}" }
+        check(ttsFirstAudioMs.get()>0L) { "FakeVoiceEngine first-audio callback was invalid" }
         val asrReport=File(outputDir,"asr-benchmark.txt").takeIf{it.isFile}?.readText().orEmpty()
-        val ttsReport=File(outputDir,"piper-rasa-benchmark.txt").takeIf{it.isFile}?.readText().orEmpty()
         fun metric(report:String,key:String)=report.lineSequence().firstOrNull{it.startsWith("$key=")}?.substringAfter('=')?:"not-measured"
         val asrFinalP95=metric(asrReport,"finalization_p95_ms")
         val asrPartialP95=metric(asrReport,"first_partial_p95_ms")
-        val ttsP95=metric(ttsReport,"first_audio_warm_p95_ms")
+        val ttsP95=ttsFirstAudioMs.get().toString()
         val endpointSilenceMs=com.kingston.jarvis.voice.VoiceActivityGate.END_OF_SPEECH_SILENCE_MS
-        val estimatedAfterSpeech=endpointSilenceMs+(asrFinalP95.toLongOrNull()?:0L)+firstSentenceMs.get()+ttsFirstAudioMs
+        val estimatedAfterSpeech=endpointSilenceMs+(asrFinalP95.toLongOrNull()?:0L)+firstSentenceMs.get()+ttsFirstAudioMs.get()
         val commandSamples = (1..200).map {
             val t0 = System.nanoTime()
             check(com.kingston.jarvis.control.DeviceCommandParser.parse("read dashboard")?.singleOrNull()?.type == com.kingston.jarvis.control.DeviceCommandType.READ_DASHBOARD)
@@ -1040,9 +1090,9 @@ class JarvisUiSmokeTest {
         val connectionP50 = connectionSorted[connectionSorted.size / 2]
         val connectionP95 = connectionSorted[(kotlin.math.ceil(connectionSorted.size * 0.95).toInt() - 1).coerceAtLeast(0)]
         val report=File(outputDir,"live-pipeline-latency.txt")
-        report.writeText("pipeline=live_streaming_stage_benchmark\ncloud_mode=local_mock_sse\nnetwork=instrumentation_loopback_not_worker\ncloud_model=${streamModel.get()}\ncloud_first_token_ms=${firstTokenMs.get()}\ncloud_first_sentence_ms=${firstSentenceMs.get()}\nworker_model_ms=${workerModelMs.get()}\nlocal_command_runs=${commandSamples.size}\nlocal_command_p50_ms=$commandP50\nlocal_command_p95_ms=$commandP95\nauto_correct_cases=${correctionInputs.size}\nauto_correct_correct=$correctionCorrect\nauto_correct_wrong_actions=$wrongActions\nauto_correct_accuracy_percent=${correctionCorrect * 100 / correctionInputs.size}\nrisky_intent_assertions=${riskyInputs.size * 20}\nrisky_intents_blocked_or_confirmation_required=$riskyBlocked\nauthenticated_connection_check_runs=${connectionSamples.size}\nauthenticated_connection_check_p50_ms=$connectionP50\nauthenticated_connection_check_p95_ms=$connectionP95\nconnection_note=Authenticated health/profile check only; not model-inference RTT and not a persistent socket guarantee.\ntts_engine=Piper Rasa Male via sherpa-onnx\ntts_first_audio_ms=$ttsFirstAudioMs\nendpoint_silence_ms=$endpointSilenceMs\nasr_first_partial_p95_ms=$asrPartialP95\nasr_finalization_p95_ms=$asrFinalP95\ntts_warm_first_audio_p95_ms=$ttsP95\nestimated_post_speech_to_first_audio_ms=${estimatedAfterSpeech?:"not-computable"}\nfirst_sentence_chars=${firstSentence.get().length}\nnote=ASR p95 values use prerecorded sample audio; Live default endpoint silence is 1500ms (user-configurable 500-3000ms); this report excludes physical microphone capture and is not a POCO M3 measurement. MainActivity Live overlay records real per-session capture, STT, model and TTS stages.\n")
+        report.writeText("pipeline=live_streaming_stage_benchmark\ncloud_mode=local_mock_sse\nnetwork=instrumentation_loopback_not_worker\ncloud_model=${streamModel.get()}\ncloud_first_token_ms=${firstTokenMs.get()}\ncloud_first_sentence_ms=${firstSentenceMs.get()}\nworker_model_ms=${workerModelMs.get()}\nlocal_command_runs=${commandSamples.size}\nlocal_command_p50_ms=$commandP50\nlocal_command_p95_ms=$commandP95\nauto_correct_cases=${correctionInputs.size}\nauto_correct_correct=$correctionCorrect\nauto_correct_wrong_actions=$wrongActions\nauto_correct_accuracy_percent=${correctionCorrect * 100 / correctionInputs.size}\nrisky_intent_assertions=${riskyInputs.size * 20}\nrisky_intents_blocked_or_confirmation_required=$riskyBlocked\nauthenticated_connection_check_runs=${connectionSamples.size}\nauthenticated_connection_check_p50_ms=$connectionP50\nauthenticated_connection_check_p95_ms=$connectionP95\nconnection_note=Authenticated health/profile check only; not model-inference RTT and not a persistent socket guarantee.\ntts_engine=FakeVoiceEngine (test-only)\ntts_first_audio_ms=${ttsFirstAudioMs.get()}\nendpoint_silence_ms=$endpointSilenceMs\nasr_first_partial_p95_ms=$asrPartialP95\nasr_finalization_p95_ms=$asrFinalP95\ntts_warm_first_audio_p95_ms=$ttsP95\nestimated_post_speech_to_first_audio_ms=${estimatedAfterSpeech?:"not-computable"}\nfirst_sentence_chars=${firstSentence.get().length}\nnote=ASR p95 values use prerecorded sample audio; FakeVoiceEngine TTS callback is deterministic and does not play acoustic audio; Live default endpoint silence is 1500ms (user-configurable 500-3000ms); no physical microphone or device TTS metrics are claimed.\n")
         check(report.isFile&&report.length()>200L) { "Live per-stage timing proof was not written" }
-        android.util.Log.i("JarvisLiveLatencyTest","Cloud first token=${firstTokenMs.get()}ms; first sentence=${firstSentenceMs.get()}ms; worker=${workerModelMs.get()}ms; Piper first audio=${ttsFirstAudioMs}ms; ASR finalization p95=$asrFinalP95 ms")
+        android.util.Log.i("JarvisLiveLatencyTest","Cloud first token=${firstTokenMs.get()}ms; first sentence=${firstSentenceMs.get()}ms; worker=${workerModelMs.get()}ms; FakeVoiceEngine first audio=${ttsFirstAudioMs.get()}ms; ASR finalization p95=$asrFinalP95 ms")
     }
 
 }
