@@ -11,14 +11,13 @@ TOKEN = os.environ.get("JARVIS_BENCH_BEARER", "")
 if not TOKEN:
     print("AUTH NOT VERIFIED: set JARVIS_BENCH_BEARER in the environment; token was not printed.")
     sys.exit(2)
-if not os.environ.get("JARVIS_ASR_FINAL_MS") or not os.environ.get("JARVIS_BRAIN_FIRST_TOKEN_MS"):
-    print("MEASUREMENTS REQUIRED: set measured JARVIS_ASR_FINAL_MS and JARVIS_BRAIN_FIRST_TOKEN_MS; zero placeholders are not accepted.")
+if not os.environ.get("JARVIS_ASR_FINAL_MS"):
+    print("MEASUREMENTS REQUIRED: set measured JARVIS_ASR_FINAL_MS; zero placeholders are not accepted.")
     sys.exit(2)
 payload = {
     "runs": 5,
     "prompt": "வணக்கம். இன்று எப்படி இருக்கிறீர்கள்?",
     "asr_final_ms": int(os.environ.get("JARVIS_ASR_FINAL_MS", "0")),
-    "brain_first_token_ms": int(os.environ.get("JARVIS_BRAIN_FIRST_TOKEN_MS", "0")),
 }
 request = urllib.request.Request(
     BASE + "/internal/gemini-live-bench",
@@ -27,7 +26,7 @@ request = urllib.request.Request(
     method="POST",
 )
 try:
-    with urllib.request.urlopen(request, timeout=180) as response:
+    with urllib.request.urlopen(request, timeout=360) as response:
         result = json.loads(response.read().decode())
         print(json.dumps(result, ensure_ascii=False, indent=2))
         sys.exit(0 if result.get("status") == "ok" and result.get("gate_passed") else 1)

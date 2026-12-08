@@ -574,14 +574,12 @@ jobs:
               raise SystemExit(f'Expected one Live timing report, found {len(reports)}.')
           values = dict(line.split('=', 1) for line in reports[0].read_text(encoding='utf-8').splitlines() if '=' in line)
           if values.get('cloud_mode') != 'local_mock_sse' or values.get('network') != 'instrumentation_loopback_not_worker':
-              raise SystemExit('Brain timing provenance must remain the explicitly identified local mock SSE measurement.')
+              raise SystemExit('ASR provenance must remain explicitly identified as instrumentation-loopback data.')
           asr = int(values.get('asr_finalization_p95_ms', '0'))
-          brain = int(values.get('cloud_first_token_ms', '0'))
-          if asr <= 0 or brain <= 0:
-              raise SystemExit('Measured ASR finalization and brain first-token timings must both be positive.')
+          if asr <= 0:
+              raise SystemExit('Measured ASR finalization timing must be positive.')
           os.environ['JARVIS_ASR_FINAL_MS'] = str(asr)
-          os.environ['JARVIS_BRAIN_FIRST_TOKEN_MS'] = str(brain)
-          print(f'Gemini bench inputs: ASR final p95={asr} ms; brain first token={brain} ms (local-mock SSE, not live Worker inference).')
+          print(f'Gemini bench input: measured ASR final p95={asr} ms; brain first token will be measured live by the Worker.')
           subprocess.run([sys.executable, 'scripts/gemini_live_bench.py'], check=True, env=os.environ.copy())
           PYBENCH
       - name: Verify human-review voice WAV set

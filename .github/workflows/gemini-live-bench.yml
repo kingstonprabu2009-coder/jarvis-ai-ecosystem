@@ -25,7 +25,6 @@ jobs:
       JARVIS_WORKER_URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev
       JARVIS_BENCH_BEARER: ${{ secrets.JARVIS_BENCH_BEARER }}
       JARVIS_ASR_FINAL_MS: ${{ vars.JARVIS_ASR_FINAL_MS }}
-      JARVIS_BRAIN_FIRST_TOKEN_MS: ${{ vars.JARVIS_BRAIN_FIRST_TOKEN_MS }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -52,6 +51,6 @@ jobs:
           grep -q 'Login required' "$RUNNER_TEMP/gemini-bench-auth.json"
           echo 'Unauthenticated benchmark rejected (401); no production D1 writes.'
       - name: Run authenticated five-sample Gemini benchmark when a dedicated token and measured stages exist
-        if: ${{ env.JARVIS_BENCH_BEARER != '' && env.JARVIS_ASR_FINAL_MS != '' && env.JARVIS_BRAIN_FIRST_TOKEN_MS != '' }}
+        if: ${{ env.JARVIS_BENCH_BEARER != '' && env.JARVIS_ASR_FINAL_MS != '' }}
         working-directory: .
         run: python3 scripts/gemini_live_bench.py
