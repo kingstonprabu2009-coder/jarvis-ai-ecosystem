@@ -23,7 +23,7 @@ payload = {
 request = urllib.request.Request(
     BASE + "/internal/gemini-live-bench",
     data=json.dumps(payload).encode(),
-    headers={"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"},
+    headers={"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json", "User-Agent": "JARVIS-CI-Gemini-Live-Bench/1.0"},
     method="POST",
 )
 try:
