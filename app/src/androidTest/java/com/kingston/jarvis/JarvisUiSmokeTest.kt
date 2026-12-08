@@ -73,11 +73,18 @@ class JarvisUiSmokeTest {
         @BeforeClass @JvmStatic fun clearChatHistoryBeforeSuite() {
             MainActivity.voiceEngineFactoryForTests = { FakeVoiceEngine() }
             MainActivity.directAsrInjectionForTests = false
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            // Seed the loopback backend before Compose launches MainActivity. CloudBrainClient
+            // reads endpoint/token from SharedPreferences on each request, so recreating the
+            // fresh Activity here is unnecessary and can race the first Sherpa model load.
+            val endpoint = LocalMockCloudServer.start()
+            check(endpoint.startsWith("http://127.0.0.1:")) { "CI backend must be the in-process loopback mock" }
+            context.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
+                .edit().remove("token").remove("email").putString("endpoint", endpoint).commit()
             // Clear persisted chat before the Compose rule launches MainActivity.
             // Recreating that already-fresh activity in every @Before caused a second
             // Sherpa model load per test and consumed the fixed 15-minute suite budget.
-            InstrumentationRegistry.getInstrumentation().targetContext
-                .getSharedPreferences("jarvis_chat_history_v1", android.content.Context.MODE_PRIVATE)
+            context.getSharedPreferences("jarvis_chat_history_v1", android.content.Context.MODE_PRIVATE)
                 .edit().clear().commit()
         }
         @AfterClass @JvmStatic fun clearVoiceTestOverrides() {
@@ -141,9 +148,8 @@ class JarvisUiSmokeTest {
         val invite = "local-mock-one-use-invite"
         val endpoint = LocalMockCloudServer.start()
         check(endpoint.startsWith("http://127.0.0.1:")) { "CI backend must be the in-process loopback mock" }
-        compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
-            .edit().remove("token").remove("email").putString("endpoint", endpoint).apply()
-        compose.activityRule.scenario.recreate()
+        check(compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
+            .getString("endpoint", "") == endpoint) { "Loopback endpoint must be seeded before Activity launch" }
         compose.waitForIdle()
 
         compose.onNodeWithText("Email").performTextInput(email)
@@ -196,6 +202,7 @@ class JarvisUiSmokeTest {
         val historyPrefs=compose.activity.getSharedPreferences("jarvis_chat_history_v1",android.content.Context.MODE_PRIVATE)
         val persistedHistory=historyPrefs.getString("messages","").orEmpty()
         check(persistedHistory.contains(prompt)&&persistedHistory.contains(actualMockReply)){"Chat history did not persist the user prompt and actual assistant response"}
+        awaitAppTamilAsr()
         compose.activityRule.scenario.recreate()
         compose.waitForIdle()
         compose.onNodeWithText("CHAT").performClick()
