@@ -10,6 +10,7 @@ class LiveTurnTimingTest {
         timing.markSpeechEnd(1_000L)
         timing.markSend(1_250L)
         timing.markFirstDelta(1_900L)
+        timing.markTranscript(1_400L)
         timing.markFirstAudio(2_650L)
 
         val result = timing.snapshot()
@@ -17,6 +18,8 @@ class LiveTurnTimingTest {
         assertEquals(650L, result.sendToFirstDeltaMs)
         assertEquals(750L, result.firstDeltaToFirstAudioMs)
         assertEquals(1_650L, result.endSpeechToFirstAudioMs)
+        assertEquals(400L, result.micEndToTranscriptMs)
+        assertEquals(1_250L, result.transcriptToFirstAudioMs)
     }
 
     @Test fun firstMilestoneTimestampIsRetainedAndNegativeDurationsAreNotReported() {

@@ -90,7 +90,7 @@ class SherpaTamilAsr(context: Context) {
                     ),
                     endpointConfig = EndpointConfig(
                         rule1 = EndpointRule(false, 0.7f, 0.0f),
-                        rule2 = EndpointRule(true, 0.7f, 0.0f),
+                        rule2 = EndpointRule(true, 0.35f, 0.0f),
                         rule3 = EndpointRule(false, 0.0f, 20.0f),
                     ),
                     enableEndpoint = true,

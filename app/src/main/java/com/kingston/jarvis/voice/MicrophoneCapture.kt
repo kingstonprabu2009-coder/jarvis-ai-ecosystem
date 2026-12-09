@@ -166,7 +166,7 @@ class MicrophoneCapture {
                 recorder.startRecording()
                 check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone did not enter recording state" }
                 isLiveSessionRunning = true
-                android.util.Log.i("JarvisLiveMic", "Live microphone active; persistent sherpa stream retained for session")
+                android.util.Log.i("JarvisLiveMic", "Live microphone active; persistent sherpa stream retained for session; start_threshold=0.025 continuation_threshold=0.0125 end_silence_ms=${configuredSilenceMs()}")
                 while (requestId == generation.get()) {
                     val count = recorder.read(shortBuffer, 0, shortBuffer.size)
                     if (requestId != generation.get()) break
@@ -209,7 +209,7 @@ class MicrophoneCapture {
                             asr.decodeReady(stream)
                         }
                     } else if (wasSpeech) {
-                        if (VoiceActivityGate.isSpeech(level)) {
+                        if (VoiceActivityGate.isSpeechContinuation(level)) {
                             candidateVoicedMs += count * 1000L / sampleRate
                             sampleCount += count
                             asr.accept(stream, floats, sampleRate)

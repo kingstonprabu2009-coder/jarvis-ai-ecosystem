@@ -889,6 +889,11 @@ class MainActivity:ComponentActivity(){
         val previousJarvisReply=liveTranscript.lastOrNull{it.second!="Listening…" && it.second!="thinking…" && it.second!="Thinking…"}?.second.orEmpty()
         val correctedCapture=capture.copy(text=transcript)
         val speechEndAtMs=capture.speechEndAtMs.takeIf{it>0L} ?: (SystemClock.elapsedRealtime()-capture.finalizationMs).coerceAtLeast(0L)
+        val turnTiming=com.kingston.jarvis.voice.LiveTurnTiming().apply{
+            markSpeechEnd(speechEndAtMs)
+            markTranscript(SystemClock.elapsedRealtime())
+        }
+        if (BuildConfig.DEBUG) android.util.Log.i("JarvisPhoneLatency", "mic_end_to_transcript_ms=${turnTiming.snapshot().micEndToTranscriptMs ?: "n/a"} transcript_chars=${transcript.length} capture_ms=${capture.captureMs} finalization_ms=${capture.finalizationMs}")
         if(!liveTurnDedupeGate.accept(transcript,speechEndAtMs)){
             logVoiceEvent("duplicate_turn_dropped", "same finalized capture · chars=${transcript.length} · speech_end_ms=$speechEndAtMs")
             return@submit
@@ -955,7 +960,6 @@ class MainActivity:ComponentActivity(){
             val commandRecognized=learnedCommand!=null && learnedCommand.none{it.type==com.kingston.jarvis.control.DeviceCommandType.CLARIFY}
             com.kingston.jarvis.control.VoiceLearningStore.recordUtterance(context, transcript, commandRecognized)
         }
-        val turnTiming=com.kingston.jarvis.voice.LiveTurnTiming().apply{markSpeechEnd(speechEndAtMs)}
         val audioSeconds=capture.audioSeconds
         if(liveSessionActive && liveSessionId==sessionId) {
             liveUtteranceJoiner.beginReply(correctedCapture)
@@ -1335,8 +1339,8 @@ class MainActivity:ComponentActivity(){
                                 logLiveAudioRoute("Gemini Live PCM active")
                                 turnTiming.markFirstAudio(SystemClock.elapsedRealtime())
                                 val phoneLatency=turnTiming.snapshot()
-                                logVoiceEvent("phone_latency", "mic_end_to_first_audio_ms=${phoneLatency.endSpeechToFirstAudioMs ?: "n/a"} end_speech_to_send_ms=${phoneLatency.endSpeechToSendMs ?: "n/a"} send_to_first_delta_ms=${phoneLatency.sendToFirstDeltaMs ?: "n/a"} first_delta_to_first_audio_ms=${phoneLatency.firstDeltaToFirstAudioMs ?: "n/a"}")
-                                if (BuildConfig.DEBUG) android.util.Log.i("JarvisPhoneLatency", "mic_end_to_first_audio_ms=${phoneLatency.endSpeechToFirstAudioMs ?: "n/a"} end_speech_to_send_ms=${phoneLatency.endSpeechToSendMs ?: "n/a"} send_to_first_delta_ms=${phoneLatency.sendToFirstDeltaMs ?: "n/a"} first_delta_to_first_audio_ms=${phoneLatency.firstDeltaToFirstAudioMs ?: "n/a"}")
+                                logVoiceEvent("phone_latency", "mic_end_to_first_audio_ms=${phoneLatency.endSpeechToFirstAudioMs ?: "n/a"} mic_end_to_transcript_ms=${phoneLatency.micEndToTranscriptMs ?: "n/a"} transcript_to_first_audio_ms=${phoneLatency.transcriptToFirstAudioMs ?: "n/a"} end_speech_to_send_ms=${phoneLatency.endSpeechToSendMs ?: "n/a"} send_to_first_delta_ms=${phoneLatency.sendToFirstDeltaMs ?: "n/a"} first_delta_to_first_audio_ms=${phoneLatency.firstDeltaToFirstAudioMs ?: "n/a"}")
+                                if (BuildConfig.DEBUG) android.util.Log.i("JarvisPhoneLatency", "mic_end_to_first_audio_ms=${phoneLatency.endSpeechToFirstAudioMs ?: "n/a"} mic_end_to_transcript_ms=${phoneLatency.micEndToTranscriptMs ?: "n/a"} transcript_to_first_audio_ms=${phoneLatency.transcriptToFirstAudioMs ?: "n/a"} end_speech_to_send_ms=${phoneLatency.endSpeechToSendMs ?: "n/a"} send_to_first_delta_ms=${phoneLatency.sendToFirstDeltaMs ?: "n/a"} first_delta_to_first_audio_ms=${phoneLatency.firstDeltaToFirstAudioMs ?: "n/a"}")
                                 liveStageTimings=(liveStageTimings+" · mic end → first audio ${phoneLatency.endSpeechToFirstAudioMs?.let{"${it}ms"}?:"n/a"}").take(700)
                                 voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
                                 logVoiceEvent("state","SPEAKING")

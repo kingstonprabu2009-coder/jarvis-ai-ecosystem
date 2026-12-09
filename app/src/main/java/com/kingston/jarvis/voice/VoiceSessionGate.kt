@@ -45,17 +45,17 @@ class LiveUtteranceJoiner {
 }
 
 object VoiceActivityGate {
-    const val DEFAULT_END_OF_SPEECH_SILENCE_MS = 2_000L
+    const val DEFAULT_END_OF_SPEECH_SILENCE_MS = 1_500L
     const val INCOMPLETE_SENTENCE_SILENCE_MS = 2_500L
     const val SIMPLE_COMMAND_SILENCE_MS = 500L
     const val MIN_CONFIGURABLE_SILENCE_MS = 500L
     const val MAX_CONFIGURABLE_SILENCE_MS = 3_000L
     const val END_OF_SPEECH_SILENCE_MS = DEFAULT_END_OF_SPEECH_SILENCE_MS
 
-    /** Migrate the previous 0.5–1.5 s default range to the new 2 s default once. */
+    /** Migrate the previous pause default to the new 1.5 s default once. */
     fun migratePauseSeconds(storedSeconds: Float?, alreadyMigrated: Boolean): Float {
-        val stored = storedSeconds?.coerceIn(0.5f, 3.0f) ?: 2.0f
-        return if (!alreadyMigrated && storedSeconds != null && storedSeconds <= 1.5f) 2.0f else stored
+        val stored = storedSeconds?.coerceIn(0.5f, 3.0f) ?: 1.5f
+        return if (!alreadyMigrated && storedSeconds != null && storedSeconds <= 1.5f) 1.5f else stored
     }
 
     /** Snap the Settings slider to quarter-second increments. */
@@ -64,6 +64,9 @@ object VoiceActivityGate {
 
     /** RMS level is normalized and amplified by the capture path; this rejects quiet room noise. */
     fun isSpeech(level: Float): Boolean = level >= 0.025f
+
+    /** Once speech has started, retain quieter consonants and unstressed syllables. */
+    fun isSpeechContinuation(level: Float): Boolean = level >= 0.0125f
 
     /** A cold first request or a request after five idle minutes gets a longer first-delta window. */
     fun firstDeltaDeadlineMs(nowMs: Long, previousRequestMs: Long): Long =
@@ -107,7 +110,7 @@ object VoiceActivityGate {
         val speechEndAtMs: Long? get() = silenceStartedAt
 
         fun observe(level: Float, nowMs: Long, transcript: String = ""): Boolean {
-            if (isSpeech(level)) {
+            if (if (hasSpeech) isSpeechContinuation(level) else isSpeech(level)) {
                 hasSpeech = true
                 silenceStartedAt = null
                 return false

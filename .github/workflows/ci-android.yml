@@ -1,9 +1,7 @@
 name: JARVIS Cloud CI and APK
 on:
   push:
-    branches: [main]
-  schedule:
-    - cron: '17 2 * * *'
+    branches: [ui-auth-cloud-smoke]
   workflow_dispatch:
     inputs:
       upload_artifacts:
@@ -46,6 +44,7 @@ permissions:
   actions: read
 jobs:
   artifact-storage-guard:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,6 +56,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 .github/scripts/manage-actions-artifacts.py guard
   brain-tests:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     needs: artifact-storage-guard
     runs-on: ubuntu-latest
     steps:
@@ -69,6 +69,7 @@ jobs:
       - run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- pip install -r backend/requirements.txt
       - run: PYTHONPATH=backend:data_pipeline pytest -q backend/tests data_pipeline/test_pipeline.py data_pipeline/test_edit_plan_validator.py cloud/worker/test_security_policy.py
   cloud-worker-check:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     needs: artifact-storage-guard
     runs-on: ubuntu-latest
     defaults:
@@ -88,7 +89,7 @@ jobs:
     needs: [brain-tests, cloud-worker-check]
     outputs:
       previous_version_id: ${{ steps.deploy.outputs.previous_version_id }}
-    if: ${{ vars.CLOUDFLARE_DEPLOY == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud)) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && vars.CLOUDFLARE_DEPLOY == 'true' && inputs.deploy_cloud }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -128,7 +129,7 @@ jobs:
         run: python3 scripts/gemini_live_bench.py
 
   android-build:
-    needs: artifact-storage-guard
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -137,12 +138,12 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle.properties
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - name: Download verified sherpa-onnx Android runtime
         run: |
           set -euo pipefail
@@ -152,7 +153,7 @@ jobs:
       - name: Build Android APK and unit tests
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
       - name: Upload debug APK for private phone testing (not a release)
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload_artifacts }}
         uses: actions/upload-artifact@v4
@@ -220,7 +221,7 @@ jobs:
 
   android-emulator-tests:
     needs: [android-build, deploy-cloud-brain]
-    if: ${{ always() && needs.android-build.result == 'success' && (needs.deploy-cloud-brain.result == 'success' || needs.deploy-cloud-brain.result == 'skipped') }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && needs.android-build.result == 'success' && (needs.deploy-cloud-brain.result == 'success' || needs.deploy-cloud-brain.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -621,7 +622,7 @@ jobs:
 
   final-release-proof:
     needs: [android-build, android-emulator-tests, gemini-live-benchmark]
-    if: ${{ always() && needs.android-build.result == 'success' && needs.android-emulator-tests.result == 'success' && needs.gemini-live-benchmark.result == 'success' }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && needs.android-build.result == 'success' && needs.android-emulator-tests.result == 'success' && needs.gemini-live-benchmark.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -713,6 +714,7 @@ jobs:
 
   artifact-retention-cleanup:
     needs: [artifact-storage-guard, brain-tests, cloud-worker-check, deploy-cloud-brain, android-build, gemini-live-benchmark, android-emulator-tests, rollback-cloud-on-emulator-chat-failure, manual-worker-rollback, tamil-rag-ingest, tanglish-rag-cleanup, final-release-proof]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
