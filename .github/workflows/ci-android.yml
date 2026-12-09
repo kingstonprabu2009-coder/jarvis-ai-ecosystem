@@ -206,8 +206,10 @@ jobs:
           heap-size: 512M
           cores: 4
           emulator-boot-timeout: 600
-          disable-linux-hw-accel: false
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          # Hosted Linux runner has no usable /dev/kvm; force QEMU software emulation.
+          disable-linux-hw-accel: true
+          # Keep virtual audio enabled so the PCM AudioRecord smoke test can initialize.
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
           script: |
             set +e
             adb logcat -c
@@ -379,8 +381,10 @@ jobs:
           heap-size: 512M
           cores: 4
           emulator-boot-timeout: 600
-          disable-linux-hw-accel: false
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          # Hosted Linux runner has no usable /dev/kvm; force QEMU software emulation.
+          disable-linux-hw-accel: true
+          # Keep virtual audio enabled so the PCM AudioRecord smoke test can initialize.
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
           pre-emulator-launch-script: |
             set -e
             adb kill-server || true
