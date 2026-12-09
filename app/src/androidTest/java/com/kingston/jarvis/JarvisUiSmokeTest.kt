@@ -1179,11 +1179,19 @@ class JarvisUiSmokeTest {
             check(server.requestCount >= 2) { "onClosed did not trigger a reconnect attempt; requests=${server.requestCount}; events=$events" }
             client.speak("Retry after Gemini error", { _ -> }, { thirdDone.countDown() }, { fallbacks += it })
             check(thirdDone.await(20, TimeUnit.SECONDS)) { "FakeGemini error did not auto-retry; events=$events requests=${server.requestCount}" }
-            check(events.any { it == "2:context:First context turn" } && events.any { it == "2:context:Continue after network drop" }) {
-                "Conversation context was not replayed after peer-initiated onClosed reconnect: $events"
+            check(events.filter { it.startsWith("2:") } == listOf(
+                "2:context:First context turn",
+                "2:text:Continue after network drop",
+                "2:text:Retry after Gemini error",
+            )) {
+                "Socket2 must replay completed context, retry the active turn as text, then receive the next retry request in order: $events"
             }
-            check(events.any { it == "3:context:First context turn" } && events.any { it == "3:context:Continue after network drop" } && events.any { it == "3:context:Retry after Gemini error" }) {
-                "Context was not retained across Gemini error retry: $events"
+            check(events.filter { it.startsWith("3:") } == listOf(
+                "3:context:First context turn",
+                "3:context:Continue after network drop",
+                "3:text:Retry after Gemini error",
+            )) {
+                "Socket3 must replay both completed turns as context, then receive the active retry as text in order: $events"
             }
             check(fallbacks.isEmpty()) { "Transient connection close/error surfaced to user instead of retry: $fallbacks" }
             check(server.requestCount == 3) { "Expected three WebSocket upgrades (initial, onClosed reconnect, active-turn retry), got ${server.requestCount}; events=$events" }
