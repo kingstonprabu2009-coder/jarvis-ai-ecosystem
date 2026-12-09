@@ -465,7 +465,10 @@ class MainActivity:ComponentActivity(){
             {updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live speaking"}},
             {updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live ready"}},
             {reason->updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live error · $reason"}})
-        if(!setupPrefs.getBoolean("completed",false) && !setupPrefs.getBoolean("skipped",false) && !setupPrefs.getBoolean("started",false))startSetupWizard()
+        val skipSetupForDebugInstrumentation = BuildConfig.DEBUG &&
+            context.getSharedPreferences("jarvis_test_flags",android.content.Context.MODE_PRIVATE)
+                .getBoolean("skip_first_run_setup_wizard",false)
+        if(!skipSetupForDebugInstrumentation && !setupPrefs.getBoolean("completed",false) && !setupPrefs.getBoolean("skipped",false) && !setupPrefs.getBoolean("started",false))startSetupWizard()
     }
     var orbView by remember{mutableStateOf<OrbView?>(null)}
     var authenticated by remember{mutableStateOf(cloud.isLoggedIn())}

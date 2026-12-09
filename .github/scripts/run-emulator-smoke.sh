@@ -52,7 +52,7 @@ cleanup_logcat() {
 trap cleanup_logcat EXIT
 
 set +e
-timeout --signal=TERM --kill-after=20s 25m adb shell am instrument -w -r com.kingston.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee emulator-instrumentation.log
+timeout --signal=TERM --kill-after=20s 25m adb shell am instrument -w -r -e skip_first_run_setup_wizard true com.kingston.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee emulator-instrumentation.log
 TEST_STATUS=${PIPESTATUS[0]}
 set -e
 # Stop the live capture, then explicitly snapshot the crash buffer and process exit

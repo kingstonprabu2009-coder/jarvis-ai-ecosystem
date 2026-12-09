@@ -32,7 +32,7 @@ on:
         type: string
         default: ""
       run_gemini_live_bench:
-        description: "Run five authenticated Gemini Live first-audio probes using the already-deployed read-only route"
+        description: "Run five authenticated Gemini Live probes plus paired main-vs-fallback brain prompts using the read-only route"
         required: false
         type: boolean
         default: false
@@ -111,7 +111,7 @@ jobs:
         run: bash ./deploy.sh
   gemini-live-preflight:
     needs: [deploy-cloud-brain]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_gemini_live_bench && needs.deploy-cloud-brain.result == 'success' }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.run_gemini_live_bench && needs.deploy-cloud-brain.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -204,6 +204,7 @@ jobs:
           path: |
             gemini-live-bench.json
             brain-model-bench.json
+            brain-model-style-comparison.md
           if-no-files-found: warn
           retention-days: 3
 

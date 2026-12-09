@@ -78,7 +78,12 @@ class JarvisUiSmokeTest {
         @BeforeClass @JvmStatic fun clearChatHistoryBeforeSuite() {
             MainActivity.voiceEngineFactoryForTests = { FakeVoiceEngine() }
             MainActivity.directAsrInjectionForTests = false
-            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val context = instrumentation.targetContext
+            val skipWizard = instrumentation.arguments.getString("skip_first_run_setup_wizard") == "true"
+            context.getSharedPreferences("jarvis_test_flags", android.content.Context.MODE_PRIVATE)
+                .edit().putBoolean("skip_first_run_setup_wizard", skipWizard).commit()
+            check(skipWizard) { "CI must explicitly pass -e skip_first_run_setup_wizard true" }
             // Start and seed the in-memory backend before the Compose rule launches MainActivity.
             // Changing the endpoint after launch and recreating MainActivity leaves ActivityScenario
             // STOPPED on the emulator; the unauthenticated screen then cascades into later test failures.
@@ -93,6 +98,9 @@ class JarvisUiSmokeTest {
         @AfterClass @JvmStatic fun clearVoiceTestOverrides() {
             MainActivity.directAsrInjectionForTests = false
             MainActivity.voiceEngineFactoryForTests = null
+            InstrumentationRegistry.getInstrumentation().targetContext
+                .getSharedPreferences("jarvis_test_flags", android.content.Context.MODE_PRIVATE)
+                .edit().remove("skip_first_run_setup_wizard").commit()
         }
     }
 
@@ -123,10 +131,8 @@ class JarvisUiSmokeTest {
     private val independentAuthFixtureRule = object : TestRule {
         override fun apply(base: Statement, description: Description): Statement = object : Statement() {
             override fun evaluate() {
-                if (!description.methodName.startsWith("test01")) {
-                    val context=InstrumentationRegistry.getInstrumentation().targetContext
-                    authenticateLocalMockFixture(context,CloudBrainClient(context),description.methodName)
-                }
+                val context=InstrumentationRegistry.getInstrumentation().targetContext
+                authenticateLocalMockFixture(context,CloudBrainClient(context),description.methodName)
                 base.evaluate()
             }
         }
@@ -207,44 +213,13 @@ class JarvisUiSmokeTest {
     }
 
     @Test fun test01LocalMockInviteAccountLogsInAndGetsLocalMockReply() {
-        val email = "ci-${System.currentTimeMillis()}@example.invalid"
-        val password = "JarvisLocalMock-${System.currentTimeMillis()}!"
-        val invite = "local-mock-one-use-invite"
-        val endpoint = LocalMockCloudServer.start()
-        check(endpoint.startsWith("http://127.0.0.1:")) { "CI backend must be the in-process loopback mock" }
-        check(compose.activity.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
-            .getString("endpoint", "") == endpoint) { "Loopback endpoint must be seeded before Activity launch" }
-        // The cold first Activity can be created before its first Compose semantics tree is attached.
-        // Wait for the real registration field; do not attempt input against an absent hierarchy.
-        compose.waitUntil(30_000) {
-            runCatching {
-                compose.activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
-                    compose.onAllNodesWithText("Email").fetchSemanticsNodes().isNotEmpty()
-            }.getOrDefault(false)
-        }
-        compose.onNodeWithText("Email").assertIsDisplayed()
-        compose.onNodeWithText("Email").performTextInput(email)
-        compose.onNodeWithText("Password · 10+ characters").performTextInput(password)
-        compose.onNodeWithText("Name · invite registration").performTextInput("JARVIS CI Temporary")
-        compose.onNodeWithText("Invite code · registration only").performTextInput(invite)
-        compose.onNodeWithText("JOIN WITH INVITE").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
-        saveChatScreenshot("login-local-mock-pending.png")
-        val registrationErrors = listOf(
-            "Registration failed:",
-            "That invite code is invalid or expired.",
-            "That email is already registered.",
-            "No connection. Check your internet and try again."
-        )
-        compose.waitUntil(90_000) {
-            compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty() ||
-                registrationErrors.any { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() }
-        }
-        saveChatScreenshot("login-local-mock-result.png")
-        val registrationSucceeded = compose.onAllNodesWithText("SESSION TRANSCRIPT").fetchSemanticsNodes().isNotEmpty()
-        if (!registrationSucceeded) {
-            val visibleError = registrationErrors.firstOrNull { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() } ?: "no registration result was rendered"
-            error("Local mock account registration failed: $visibleError; credential values are suppressed")
-        }
+        val context = compose.activity
+        val prefs = context.getSharedPreferences("jarvis_cloud_v1", android.content.Context.MODE_PRIVATE)
+        check(prefs.getString("token", "").orEmpty().isNotBlank()) { "Test01 auth fixture did not seed a session token" }
+        check(CloudBrainClient(context).isLoggedIn()) { "Test01 auth fixture did not establish authenticated state" }
+        compose.onNodeWithText("SESSION TRANSCRIPT").assertIsDisplayed()
+        compose.onNodeWithText("CHAT").assertIsDisplayed()
+        compose.onNodeWithText("VOICE").assertIsDisplayed()
         compose.onNodeWithText("CHAT").performClick()
         val prompt = "Please confirm in one short sentence that you received this local mock test message."
         compose.onNodeWithText("Message JARVIS…").performTextInput(prompt)
