@@ -59,6 +59,9 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.Response
+import okhttp3.OkHttpClient
+import okhttp3.tls.HeldCertificate
+import okhttp3.tls.HandshakeCertificates
 import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArrayList
 import com.kingston.jarvis.security.SecureApiKeyStore
@@ -1106,8 +1109,23 @@ class JarvisUiSmokeTest {
     }
 
 
-    @Test fun test10GeminiLiveMockWebSocketReconnectsReplaysContextAndRetriesErrors() {
+    private data class FakeGeminiWebSocketFixture(val server: MockWebServer, val endpoint: String, val client: OkHttpClient)
+
+    private fun createFakeGeminiWebSocketFixture(): FakeGeminiWebSocketFixture {
+        val held = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val serverTls = HandshakeCertificates.Builder().heldCertificate(held).build()
+        val clientTls = HandshakeCertificates.Builder().addTrustedCertificate(held.certificate).build()
         val server = MockWebServer()
+        server.useHttps(serverTls.sslSocketFactory(), false)
+        server.start()
+        val endpoint = server.url("/").newBuilder().scheme("https").build().toString().trimEnd('/')
+        val client = OkHttpClient.Builder().sslSocketFactory(clientTls.sslSocketFactory(), clientTls.trustManager).build()
+        return FakeGeminiWebSocketFixture(server, endpoint, client)
+    }
+
+    @Test fun test10GeminiLiveMockWebSocketReconnectsReplaysContextAndRetriesErrors() {
+        val fixture = createFakeGeminiWebSocketFixture()
+        val server = fixture.server
         val events = CopyOnWriteArrayList<String>()
         val firstDone = CountDownLatch(1)
         val secondDone = CountDownLatch(1)
@@ -1141,9 +1159,8 @@ class JarvisUiSmokeTest {
             }
         })
         server.enqueue(mockConnection(1)); server.enqueue(mockConnection(2)); server.enqueue(mockConnection(3))
-        server.start()
         val client = GeminiLiveVoiceClient(InstrumentationRegistry.getInstrumentation().targetContext,
-            { server.url("/").toString().trimEnd('/') }, { "fake-gemini-ci-token" }, 10_000L)
+            { fixture.endpoint }, { "fake-gemini-ci-token" }, 10_000L, fixture.client)
         try {
             client.speak("First context turn", { _ -> }, { firstDone.countDown() }, { fallbacks += it })
             check(firstDone.await(10, TimeUnit.SECONDS)) { "Initial FakeGemini WebSocket turn did not complete" }
@@ -1166,16 +1183,16 @@ class JarvisUiSmokeTest {
 
 
     @Test fun test11ExplicitStopCancelsPendingGeminiReconnect() {
-        val server = MockWebServer()
+        val fixture = createFakeGeminiWebSocketFixture()
+        val server = fixture.server
         val dropped = CountDownLatch(1)
         server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send("{\"type\":\"ready\"}") }
             override fun onMessage(webSocket: WebSocket, text: String) { webSocket.close(1011, "test network drop"); dropped.countDown() }
         }))
-        server.start()
         val fallback = AtomicReference("")
         val client = GeminiLiveVoiceClient(InstrumentationRegistry.getInstrumentation().targetContext,
-            { server.url("/").toString().trimEnd('/') }, { "fake-gemini-ci-token" })
+            { fixture.endpoint }, { "fake-gemini-ci-token" }, null, fixture.client)
         try {
             client.speak("This turn must stop only after STOP", { _ -> }, {}, { fallback.set(it) })
             check(dropped.await(10, TimeUnit.SECONDS)) { "FakeGemini did not trigger the connection drop" }

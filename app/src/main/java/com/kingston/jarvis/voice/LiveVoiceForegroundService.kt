@@ -64,6 +64,7 @@ class LiveVoiceForegroundService : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JARVIS:LiveVoiceSession")
                 .apply { setReferenceCounted(false); acquire() }
         }
+        wakeLockHeldForTests = liveWakeLock?.isHeld == true
         LiveSessionRuntime.setForegroundServiceActive(true)
         return START_STICKY
     }

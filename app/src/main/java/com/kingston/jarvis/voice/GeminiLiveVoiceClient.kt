@@ -28,10 +28,11 @@ class GeminiLiveVoiceClient(
     private val endpoint: () -> String,
     private val token: () -> String,
     private val reconnectDelayOverrideMs: Long? = null,
+    httpClientOverride: OkHttpClient? = null,
 ) : VoiceEngine {
     private val main = Handler(Looper.getMainLooper())
     private val audioExecutor = Executors.newSingleThreadExecutor()
-    private val http = OkHttpClient.Builder()
+    private val http = httpClientOverride ?: OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()

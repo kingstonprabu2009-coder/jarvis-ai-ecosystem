@@ -67,7 +67,7 @@ if grep -Fq 'Cloud error:' emulator-instrumentation.log; then
   echo "Cloud error detected in instrumentation output." >&2
   TEST_STATUS=1
 fi
-if ! grep -Fq 'OK (19 tests)' emulator-instrumentation.log; then
+if ! grep -Fq 'OK (21 tests)' emulator-instrumentation.log; then
   echo "Instrumentation did not report a successful test run." >&2
   TEST_STATUS=1
 fi
