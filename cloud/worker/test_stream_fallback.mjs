@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runBrainStreamWithFallbackGuard } from './src/index.ts';
+import { runBrainStreamWithFallbackGuard, measureGlmOnlyFirstToken } from './src/index.ts';
 
 const encoder = new TextEncoder();
 const emptyStream = () => new ReadableStream({ start(controller) { controller.close(); } });
@@ -89,4 +89,13 @@ test('GLM first non-empty token before 600ms prevents any Llama fallback request
   assert.equal(calls.length, 1);
   assert.equal(calls[0].inputs.messages[0].content, 'JARVIS persona');
   assert.match(await readAll(result.stream), /Fast GLM answer/);
+});
+
+
+test('GLM-only benchmark samples primary directly with fallback disabled', async () => {
+  const calls = [];
+  const result = await measureGlmOnlyFirstToken({ AI: { async run(model) { calls.push(model); return textStream('GLM-only answer'); } } }, 'JARVIS latency check');
+  assert.equal(result.status, 'ok');
+  assert.ok(Number.isFinite(result.first_token_ms));
+  assert.deepEqual(calls, ['@cf/zai-org/glm-4.7-flash']);
 });

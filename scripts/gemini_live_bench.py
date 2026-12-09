@@ -21,10 +21,28 @@ payload = {
     "prompt": "வணக்கம். இன்று எப்படி இருக்கிறீர்கள்?",
     "diagnostics_only": DIAGNOSTICS_ONLY,
     "slow_primary_test_mode": (not DIAGNOSTICS_ONLY and os.environ.get("JARVIS_BENCH_SLOW_PRIMARY_TEST_MODE") == "1"),
-    "include_glm_only": not DIAGNOSTICS_ONLY,
 }
 if not DIAGNOSTICS_ONLY:
     payload["asr_final_ms"] = int(os.environ["JARVIS_ASR_FINAL_MS"])
+
+def post_json(path: str, body: dict, timeout: int = 60):
+    request = urllib.request.Request(
+        BASE + path,
+        data=json.dumps(body).encode(),
+        headers={"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json", "User-Agent": "JARVIS-CI-Gemini-Live-Bench/1.0"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode())
+
+def distribution(values):
+    values = sorted(values)
+    if not values:
+        return None
+    n = len(values)
+    median = values[n // 2] if n % 2 else round((values[n // 2 - 1] + values[n // 2]) / 2)
+    return {"average": round(sum(values) / n), "median": median, "p90": values[max(0, (9 * n + 9) // 10 - 1)], "worst": values[-1]}
+
 request = urllib.request.Request(
     BASE + "/internal/gemini-live-bench",
     data=json.dumps(payload).encode(),
@@ -34,7 +52,19 @@ request = urllib.request.Request(
 try:
     with urllib.request.urlopen(request, timeout=360) as response:
         result = json.loads(response.read().decode())
+        glm_samples = []
         if not DIAGNOSTICS_ONLY:
+            for run in range(1, 16):
+                try:
+                    sample = post_json("/internal/glm-only-first-token", {"prompt": payload["prompt"]})
+                    glm_samples.append({"run": run, **sample})
+                except Exception as error:
+                    glm_samples.append({"run": run, "status": "error", "error": type(error).__name__ + ": " + str(error)[:140], "first_token_ms": None})
+            glm_values = [x["first_token_ms"] for x in glm_samples if isinstance(x.get("first_token_ms"), (int, float))]
+            result["glm_only_runs"] = len(glm_values)
+            result["glm_only_samples"] = glm_samples
+            result.setdefault("stage_distribution_ms", {})["glm_only_first_token"] = distribution(glm_values)
+            result["glm_only_status"] = "ok" if len(glm_values) == 15 else "partial"
             Path("gemini-live-bench.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if not DIAGNOSTICS_ONLY:
@@ -43,6 +73,7 @@ try:
             DIAGNOSTICS_ONLY or (
                 result.get("runs") == 15
                 and result.get("gate_passed")
+                and result.get("glm_only_runs") == 15
                 and (not payload["slow_primary_test_mode"] or result.get("fallback_fired_count", 0) >= 1)
             )
         )

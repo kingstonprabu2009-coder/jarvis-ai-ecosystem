@@ -206,3 +206,11 @@ def test_main_and_fallback_share_the_same_jarvis_persona_and_five_prompt_compari
     assert SOURCE.count('{kind:"Tamil",prompt:') == 3
     assert SOURCE.count('{kind:"Tanglish",prompt:') == 2
     assert 'fallbackInputs=fallbackInputsFor(inputs)' in SOURCE
+
+
+def test_glm_only_benchmark_uses_separate_authenticated_invocation():
+    assert 'path==="/internal/glm-only-first-token"&&method==="POST"' in SOURCE
+    assert 'path!=="/internal/glm-only-first-token"' in SOURCE
+    section = SOURCE.split('export async function measureGlmOnlyFirstToken', 1)[1].split('const BRAIN_BENCH_MODELS', 1)[0]
+    assert 'runWorkersAiStream(env,MODEL_DEFAULT,inputs)' in section
+    assert 'peekNonEmptyStream(stream,started)' in section

@@ -56,6 +56,7 @@ import com.kingston.jarvis.voice.LiveVoiceForegroundService
 import com.kingston.jarvis.voice.GeminiLiveVoiceClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.Response
@@ -1151,14 +1152,17 @@ class JarvisUiSmokeTest {
                 events += "$index:$kind:$value"
                 if (kind == "text") when {
                     index == 1 && value == "First context turn" -> audioAndComplete(webSocket)
-                    index == 1 && value == "Continue after network drop" -> webSocket.cancel() // Abrupt transport loss: exercise OkHttp onFailure, not a graceful close handshake.
+                    index == 1 && value == "Continue after network drop" -> webSocket.close(1011, "simulated server shutdown")
                     index == 2 && value == "Retry after Gemini error" -> webSocket.send("{\"type\":\"error\",\"reason\":\"simulated_session_limit\"}")
                     index == 3 && value == "Retry after Gemini error" -> audioAndComplete(webSocket)
                     index == 2 && value == "Continue after network drop" -> audioAndComplete(webSocket)
                 }
             }
         })
-        server.enqueue(mockConnection(1)); server.enqueue(mockConnection(2)); server.enqueue(mockConnection(3))
+        server.enqueue(mockConnection(1))
+        // First reconnect attempt is dropped during the HTTP upgrade (onFailure); the next reconnect must replay context.
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(mockConnection(2)); server.enqueue(mockConnection(3))
         val client = GeminiLiveVoiceClient(InstrumentationRegistry.getInstrumentation().targetContext,
             { fixture.endpoint }, { "fake-gemini-ci-token" }, 10L, fixture.client) // Test-only backoff override; production uses exponential backoff.
         try {
@@ -1168,12 +1172,14 @@ class JarvisUiSmokeTest {
             check(secondDone.await(20, TimeUnit.SECONDS)) { "FakeGemini reconnect did not finish the active turn; events=$events requests=${server.requestCount}" }
             client.speak("Retry after Gemini error", { _ -> }, { thirdDone.countDown() }, { fallbacks += it })
             check(thirdDone.await(20, TimeUnit.SECONDS)) { "FakeGemini error did not auto-retry; events=$events requests=${server.requestCount}" }
-            check(events.any { it == "2:context:First context turn" }) { "Conversation context was not replayed after connection close: $events" }
-            check(events.any { it == "3:context:First context turn" } && events.any { it == "3:context:Continue after network drop" }) {
+            check(events.any { it == "2:context:First context turn" } && events.any { it == "2:context:Continue after network drop" }) {
+                "Conversation context was not replayed after onClosed + failed onFailure reconnect: $events"
+            }
+            check(events.any { it == "3:context:First context turn" } && events.any { it == "3:context:Continue after network drop" } && events.any { it == "3:context:Retry after Gemini error" }) {
                 "Context was not retained across Gemini error retry: $events"
             }
             check(fallbacks.isEmpty()) { "Transient connection close/error surfaced to user instead of retry: $fallbacks" }
-            check(server.requestCount == 3) { "Expected initial + two reconnects, got ${server.requestCount}" }
+            check(server.requestCount == 3) { "Expected three successful WebSocket upgrades around the injected onFailure disconnect, got ${server.requestCount}; events=$events" }
             client.stopSession()
         } finally {
             client.close()
