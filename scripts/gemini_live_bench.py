@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only five-run Gemini Live benchmark. Bearer is read from env and never printed."""
+"""Read-only fifteen-run Gemini Live benchmark. Bearer is read from env and never printed."""
 import json
 import os
 import sys
@@ -17,9 +17,10 @@ if not DIAGNOSTICS_ONLY and not os.environ.get("JARVIS_ASR_FINAL_MS"):
     print("MEASUREMENTS REQUIRED: set measured JARVIS_ASR_FINAL_MS; zero placeholders are not accepted.")
     sys.exit(2)
 payload = {
-    "runs": 1 if DIAGNOSTICS_ONLY else 5,
+    "runs": 1 if DIAGNOSTICS_ONLY else 15,
     "prompt": "வணக்கம். இன்று எப்படி இருக்கிறீர்கள்?",
     "diagnostics_only": DIAGNOSTICS_ONLY,
+    "slow_primary_test_mode": (not DIAGNOSTICS_ONLY and os.environ.get("JARVIS_BENCH_SLOW_PRIMARY_TEST_MODE") == "1"),
 }
 if not DIAGNOSTICS_ONLY:
     payload["asr_final_ms"] = int(os.environ["JARVIS_ASR_FINAL_MS"])
@@ -35,7 +36,15 @@ try:
         if not DIAGNOSTICS_ONLY:
             Path("gemini-live-bench.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        passed = result.get("status") == "ok" and (DIAGNOSTICS_ONLY or result.get("gate_passed"))
+        if not DIAGNOSTICS_ONLY:
+            print(f"BENCH_RUNS={result.get('runs')} FALLBACK_FIRED={result.get('fallback_fired_count')} GATE_P90_MS={result.get('gate_p90_ms')}")
+        passed = result.get("status") == "ok" and (
+            DIAGNOSTICS_ONLY or (
+                result.get("runs") == 15
+                and result.get("gate_passed")
+                and (not payload["slow_primary_test_mode"] or result.get("fallback_fired_count", 0) >= 1)
+            )
+        )
         sys.exit(0 if passed else 1)
 except urllib.error.HTTPError as error:
     print("HTTP", error.code, error.read(1000).decode(errors="replace"))

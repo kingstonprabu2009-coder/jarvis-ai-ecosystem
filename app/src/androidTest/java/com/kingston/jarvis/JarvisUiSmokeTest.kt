@@ -53,6 +53,14 @@ import java.nio.ByteOrder
 import com.kingston.jarvis.voice.FakeVoiceEngine
 import com.kingston.jarvis.voice.LiveSessionRuntime
 import com.kingston.jarvis.voice.LiveVoiceForegroundService
+import com.kingston.jarvis.voice.GeminiLiveVoiceClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.Response
+import org.json.JSONObject
+import java.util.concurrent.CopyOnWriteArrayList
 import com.kingston.jarvis.security.SecureApiKeyStore
 import com.kingston.jarvis.brain.CloudBrainClient
 import com.kingston.jarvis.brain.KnowledgeItem
@@ -351,12 +359,20 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("START").performClick()
         compose.onNodeWithText("STOP").assertIsEnabled()
         compose.waitUntil(8_000) { LiveSessionRuntime.isActive && LiveSessionRuntime.foregroundServiceActive }
+        check(LiveVoiceForegroundService.wakeLockHeldForTests) { "Live foreground service did not hold a partial wake lock" }
         val manager=compose.activity.getSystemService(NotificationManager::class.java)
         compose.waitUntil(5_000) { manager.activeNotifications.any { it.id==LiveVoiceForegroundService.NOTIFICATION_ID } }
         val liveNotification=manager.activeNotifications.first { it.id==LiveVoiceForegroundService.NOTIFICATION_ID }.notification
         check(liveNotification.actions.any { it.title.toString()=="STOP" }) { "Foreground Live notification has no STOP action" }
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
-        check(LiveSessionRuntime.isActive) { "Backgrounding unexpectedly stopped Live" }
+        check(LiveSessionRuntime.isActive && LiveSessionRuntime.foregroundServiceActive && LiveVoiceForegroundService.wakeLockHeldForTests) { "Backgrounding unexpectedly stopped Live, foreground service, or wake lock" }
+        val power = compose.activity.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+        check(power.isWakeLockLevelSupported(android.os.PowerManager.PARTIAL_WAKE_LOCK)) { "Device does not support the required partial wake lock" }
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.executeShellCommand("input keyevent 223").close()
+        Thread.sleep(1_000)
+        check(LiveSessionRuntime.isActive && LiveSessionRuntime.foregroundServiceActive && LiveVoiceForegroundService.wakeLockHeldForTests) { "Screen-off event stopped the Live session or released its wake lock" }
+        automation.executeShellCommand("input keyevent 224").close()
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
         compose.waitUntil(5_000) { compose.onAllNodesWithText("STOP").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("STOP").assertIsEnabled()
@@ -544,7 +560,9 @@ class JarvisUiSmokeTest {
             File(asrProofDir(), "direct-asr-voice-engine-report.txt").writeText(
                 "asr_input=$transcript\nvoice_engine=FakeVoiceEngine\nspoken_reply=$spoken\n" +
                     "first_audio_callbacks=${engine.firstAudioCallbacks-firstAudioBefore}\n" +
-                    "completed_turns=${engine.completionCallbacks-completedBefore}\n"
+                    "completed_turns=${engine.completionCallbacks-completedBefore}\n" +
+                    "task_voice_status=STARTED_AND_COMPLETED\n" +
+                    "stuck_reason=none\n"
             )
         } finally {
             MainActivity.directAsrInjectionForTests = false
@@ -910,6 +928,17 @@ class JarvisUiSmokeTest {
         check(LocalMockCloudServer.forcedImage503Requests.get()==2 && LocalMockCloudServer.forcedImage503AttachmentRequests.get()==2) {
             "Forced HTTP 503 retry did not resend the selected image payload exactly once"
         }
+        val permanent503Latch=CountDownLatch(1)
+        val permanent503Ok=AtomicBoolean(true)
+        val permanent503Answer=AtomicReference("")
+        check(pdfPayload.imageDataUris.isNotEmpty()) { "Permanent-503 image fixture unexpectedly lost its image payload" }
+        cloud.ask("CI_FORCE_503_IMAGE_PERMANENT", listOf(pdfPayload)){ok,text,_,_,_->permanent503Ok.set(ok);permanent503Answer.set(text);permanent503Latch.countDown()}
+        check(permanent503Latch.await(30,TimeUnit.SECONDS) && !permanent503Ok.get() && permanent503Answer.get().contains("HTTP 503")) {
+            "Permanent HTTP 503 did not return a visible error while preserving the original attachment: ${permanent503Answer.get().take(160)}"
+        }
+        check(LocalMockCloudServer.permanentImage503Requests.get()==2 && LocalMockCloudServer.permanentImage503AttachmentRequests.get()==2) {
+            "Permanent HTTP 503 did not retry exactly once with the same image attachment"
+        }
         val memoryLoadLatch=CountDownLatch(1)
         val memoryItems=java.util.concurrent.atomic.AtomicReference<List<Pair<Int,String>>>(emptyList())
         cloud.loadMemory{ok,items->if(ok)memoryItems.set(items);memoryLoadLatch.countDown()}
@@ -1074,6 +1103,90 @@ class JarvisUiSmokeTest {
         report.writeText("pipeline=live_streaming_stage_benchmark\ncloud_mode=local_mock_sse\nnetwork=instrumentation_loopback_not_worker\ncloud_model=${streamModel.get()}\ncloud_first_token_ms=${firstTokenMs.get()}\ncloud_first_sentence_ms=${firstSentenceMs.get()}\nworker_model_ms=${workerModelMs.get()}\nlocal_command_runs=${commandSamples.size}\nlocal_command_p50_ms=$commandP50\nlocal_command_p95_ms=$commandP95\nauto_correct_cases=${correctionInputs.size}\nauto_correct_correct=$correctionCorrect\nauto_correct_wrong_actions=$wrongActions\nauto_correct_accuracy_percent=${correctionCorrect * 100 / correctionInputs.size}\nrisky_intent_assertions=${riskyInputs.size * 20}\nrisky_intents_blocked_or_confirmation_required=$riskyBlocked\nauthenticated_connection_check_runs=${connectionSamples.size}\nauthenticated_connection_check_p50_ms=$connectionP50\nauthenticated_connection_check_p95_ms=$connectionP95\nconnection_note=Authenticated health/profile check only; not model-inference RTT and not a persistent socket guarantee.\ntts_engine=FakeVoiceEngine (test-only)\ntts_first_audio_ms=${ttsFirstAudioMs.get()}\nendpoint_silence_ms=$endpointSilenceMs\nasr_first_partial_p95_ms=$asrPartialP95\nasr_finalization_p95_ms=$asrFinalP95\ntts_warm_first_audio_p95_ms=$ttsP95\nestimated_post_speech_to_first_audio_ms=${estimatedAfterSpeech?:"not-computable"}\nfirst_sentence_chars=${firstSentence.get().length}\nnote=ASR p95 values use prerecorded sample audio; FakeVoiceEngine TTS callback is deterministic and does not play acoustic audio; Live default endpoint silence is 1500ms (user-configurable 500-3000ms); no physical microphone or device TTS metrics are claimed.\n")
         check(report.isFile&&report.length()>200L) { "Live per-stage timing proof was not written" }
         android.util.Log.i("JarvisLiveLatencyTest","Cloud first token=${firstTokenMs.get()}ms; first sentence=${firstSentenceMs.get()}ms; worker=${workerModelMs.get()}ms; FakeVoiceEngine first audio=${ttsFirstAudioMs.get()}ms; ASR finalization p95=$asrFinalP95 ms")
+    }
+
+
+    @Test fun test10GeminiLiveMockWebSocketReconnectsReplaysContextAndRetriesErrors() {
+        val server = MockWebServer()
+        val events = CopyOnWriteArrayList<String>()
+        val firstDone = CountDownLatch(1)
+        val secondDone = CountDownLatch(1)
+        val thirdDone = CountDownLatch(1)
+        val fallbacks = CopyOnWriteArrayList<String>()
+        fun audioAndComplete(socket: WebSocket) {
+            socket.send(JSONObject().put("type", "audio_chunk").put("sample_rate_hz", 24000).put("channels", 1)
+                .put("encoding", "pcm_s16le").put("data", android.util.Base64.encodeToString(byteArrayOf(0, 0, 0, 0), android.util.Base64.NO_WRAP)).toString())
+            socket.send("{\"type\":\"turn_complete\"}")
+        }
+        fun mockConnection(index: Int) = MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send("{\"type\":\"ready\"}")
+                if (index == 1) {
+                    webSocket.send("{\"type\":\"connection_go_away\",\"time_left\":\"60s\"}")
+                    webSocket.send("{\"type\":\"session_resumed\"}")
+                }
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val message = JSONObject(text)
+                val kind = message.optString("type")
+                val value = message.optString("text")
+                events += "$index:$kind:$value"
+                if (kind == "text") when {
+                    index == 1 && value == "First context turn" -> audioAndComplete(webSocket)
+                    index == 1 && value == "Continue after network drop" -> webSocket.close(1011, "simulated network drop")
+                    index == 2 && value == "Retry after Gemini error" -> webSocket.send("{\"type\":\"error\",\"reason\":\"simulated_session_limit\"}")
+                    index == 3 && value == "Retry after Gemini error" -> audioAndComplete(webSocket)
+                    index == 2 && value == "Continue after network drop" -> audioAndComplete(webSocket)
+                }
+            }
+        })
+        server.enqueue(mockConnection(1)); server.enqueue(mockConnection(2)); server.enqueue(mockConnection(3))
+        server.start()
+        val client = GeminiLiveVoiceClient(InstrumentationRegistry.getInstrumentation().targetContext,
+            { server.url("/").toString().trimEnd('/') }, { "fake-gemini-ci-token" }, 10_000L)
+        try {
+            client.speak("First context turn", { _ -> }, { firstDone.countDown() }, { fallbacks += it })
+            check(firstDone.await(10, TimeUnit.SECONDS)) { "Initial FakeGemini WebSocket turn did not complete" }
+            client.speak("Continue after network drop", { _ -> }, { secondDone.countDown() }, { fallbacks += it })
+            check(secondDone.await(20, TimeUnit.SECONDS)) { "FakeGemini reconnect did not finish the active turn" }
+            client.speak("Retry after Gemini error", { _ -> }, { thirdDone.countDown() }, { fallbacks += it })
+            check(thirdDone.await(20, TimeUnit.SECONDS)) { "FakeGemini error did not auto-retry" }
+            check(events.any { it == "2:context:First context turn" }) { "Conversation context was not replayed after connection close: $events" }
+            check(events.any { it == "3:context:First context turn" } && events.any { it == "3:context:Continue after network drop" }) {
+                "Context was not retained across Gemini error retry: $events"
+            }
+            check(fallbacks.isEmpty()) { "Transient connection close/error surfaced to user instead of retry: $fallbacks" }
+            check(server.requestCount == 3) { "Expected initial + two reconnects, got ${server.requestCount}" }
+            client.stopSession()
+        } finally {
+            client.close()
+            server.shutdown()
+        }
+    }
+
+
+    @Test fun test11ExplicitStopCancelsPendingGeminiReconnect() {
+        val server = MockWebServer()
+        val dropped = CountDownLatch(1)
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send("{\"type\":\"ready\"}") }
+            override fun onMessage(webSocket: WebSocket, text: String) { webSocket.close(1011, "test network drop"); dropped.countDown() }
+        }))
+        server.start()
+        val fallback = AtomicReference("")
+        val client = GeminiLiveVoiceClient(InstrumentationRegistry.getInstrumentation().targetContext,
+            { server.url("/").toString().trimEnd('/') }, { "fake-gemini-ci-token" })
+        try {
+            client.speak("This turn must stop only after STOP", { _ -> }, {}, { fallback.set(it) })
+            check(dropped.await(10, TimeUnit.SECONDS)) { "FakeGemini did not trigger the connection drop" }
+            client.stopSession()
+            Thread.sleep(900)
+            check(server.requestCount == 1) { "Automatic reconnect continued after explicit STOP; requests=${server.requestCount}" }
+            check(fallback.get().isBlank()) { "A transient disconnect surfaced an error before STOP: ${fallback.get()}" }
+        } finally {
+            client.close()
+            server.shutdown()
+        }
     }
 
 }

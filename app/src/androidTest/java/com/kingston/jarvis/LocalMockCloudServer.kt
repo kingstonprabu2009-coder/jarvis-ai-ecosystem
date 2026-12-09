@@ -22,6 +22,8 @@ internal object LocalMockCloudServer {
     private val knowledge = ConcurrentHashMap<String, JSONObject>()
     val forcedImage503Requests = AtomicInteger(0)
     val forcedImage503AttachmentRequests = AtomicInteger(0)
+    val permanentImage503Requests = AtomicInteger(0)
+    val permanentImage503AttachmentRequests = AtomicInteger(0)
     @Volatile private var server: ServerSocket? = null
     @Volatile private var lastRegisterStatus: Int = 0
     @Volatile private var lastLoginStatus: Int = 0
@@ -124,6 +126,11 @@ internal object LocalMockCloudServer {
                 return json(if (authorized) 200 else 401, JSONObject().put("saved", true).put("id", 7001))
             }
             if (path == "/v1/knowledge" && method == "GET") return json(if (authorized) 200 else 401, JSONObject().put("items", JSONArray(knowledge.values.toList())))
+            if (path == "/v1/brain/ask" && method == "POST" && body.optString("prompt") == "CI_FORCE_503_IMAGE_PERMANENT") {
+                permanentImage503Requests.incrementAndGet()
+                if (body.optJSONArray("attachments")?.length()?.let { it > 0 } == true) permanentImage503AttachmentRequests.incrementAndGet()
+                return json(503, JSONObject().put("error", "permanent image service outage"))
+            }
             if (path == "/v1/brain/ask" && method == "POST" && body.optString("prompt") == "CI_FORCE_503_IMAGE_RETRY") {
                 val attempt = forcedImage503Requests.incrementAndGet()
                 if (body.optJSONArray("attachments")?.length()?.let { it > 0 } == true) forcedImage503AttachmentRequests.incrementAndGet()

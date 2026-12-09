@@ -32,7 +32,7 @@ on:
         type: string
         default: ""
       run_gemini_live_bench:
-        description: "Run five authenticated Gemini Live probes plus paired main-vs-fallback brain prompts using the read-only route"
+        description: "Run fifteen authenticated Gemini Live samples plus paired main-vs-fallback brain prompts using the read-only route"
         required: false
         type: boolean
         default: false
@@ -175,12 +175,13 @@ jobs:
       # Measured ASR finalization p95 from the last known-good Test09 report:
       # run 48060836912, commit f15c8768023d4898a111d3993e680b70de0ca5d8.
       JARVIS_ASR_FINAL_MS: "227"
+      JARVIS_BENCH_SLOW_PRIMARY_TEST_MODE: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Run five-run authenticated Gemini Live benchmark (independent of emulator)
+      - name: Run fifteen-run authenticated Gemini Live benchmark (independent of emulator)
         run: |
           set -euo pipefail
           echo "ASR input provenance: 227ms measured in run 48060836912 at f15c876; this job does not depend on Test09."

@@ -1895,6 +1895,32 @@ class MainActivity:ComponentActivity(){
                                 Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.Start){
                                     Text("JARVIS",color=green,fontSize=9.sp)
                                     Text(pair.second,color=Color.White,fontSize=12.sp,modifier=Modifier.fillMaxWidth(.94f).background(panel,RoundedCornerShape(12.dp)).padding(10.dp).testTag("chat-assistant-message"))
+                                    if(pair.second.startsWith("Cloud error:") || pair.second.startsWith("Attachment error:")) {
+                                        TextButton(enabled=!chatBusy,onClick={
+                                            val retryPrompt=pair.first
+                                            val retryUris=chatAttachments.toList()
+                                            chatBusy=true
+                                            chatScope.launch {
+                                                try {
+                                                    val retryPayloads=withContext(Dispatchers.IO){ChatAttachmentProcessor.prepare(context,retryUris)}
+                                                    cloud.ask(retryPrompt,retryPayloads){ok,answer,model,plan,sources->main.post{
+                                                        chatBusy=false
+                                                        chatSources=if(ok)sources else emptyList()
+                                                        val updated=chatMessages.toMutableList()
+                                                        val index=updated.indexOfLast{it.first==retryPrompt}
+                                                        if(index>=0)updated[index]=retryPrompt to if(ok)answer else "Cloud error: ${if(answer.contains("HTTP 503",true))"Cloud AI is temporarily unavailable (HTTP 503). No answer was generated; please retry." else answer}"
+                                                        chatMessages=updated
+                                                        if(!privateMode)saveChatHistory(context,chatMessages)
+                                                        if(ok){chatAttachments=emptyList();chatAttachmentStatus="";chatAttachmentConsent=false;reply=answer;modelLabel="CLOUD · $model";taskStatus="Completed · real cloud response received";mode=3}
+                                                        else{chatDraft=retryPrompt;chatAttachmentStatus="Cloud request failed again. Your message and selected files remain here; tap RETRY again when ready."}
+                                                    }}
+                                                }catch(error:Exception){
+                                                    chatBusy=false
+                                                    chatAttachmentStatus="Retry could not prepare the selected attachment: ${error.message?:"unsupported file"}"
+                                                }
+                                            }
+                                        }) { Text("RETRY") }
+                                    }
                                 }
                             }
                             if(chatSources.isNotEmpty())Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){

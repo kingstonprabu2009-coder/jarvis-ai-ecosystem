@@ -58,3 +58,22 @@ test('reasoning-only primary stream is not treated as a user-facing answer', asy
   assert.match(output, /Safe answer/);
   assert.doesNotMatch(output, /private reasoning/);
 });
+
+
+test('benchmark slow-primary simulation fires the production fallback after 1500ms', async () => {
+  const calls = [];
+  const env = {
+    JARVIS_BRAIN_FAST_FALLBACK: 'true',
+    AI: { async run(model) { calls.push(model); return textStream(model.includes('llama') ? 'Fallback answer' : 'Delayed primary answer'); } },
+  };
+  const started = Date.now();
+  const result = await runBrainStreamWithFallbackGuard(env, '@cf/zai-org/glm-4.7-flash', { stream: true }, 1700);
+  const elapsed = Date.now() - started;
+  assert.equal(result.fallback, true);
+  assert.equal(result.model, '@cf/meta/llama-3.1-8b-instruct-fast');
+  assert.ok(result.fallback_trigger_ms >= 1500, `fallback trigger was ${result.fallback_trigger_ms}ms`);
+  assert.ok(elapsed >= 1500, `simulation elapsed only ${elapsed}ms`);
+  assert.match(await readAll(result.stream), /Fallback answer/);
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.ok(calls.includes('@cf/meta/llama-3.1-8b-instruct-fast'));
+});

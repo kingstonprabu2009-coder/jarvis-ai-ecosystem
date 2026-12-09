@@ -27,6 +27,7 @@ class GeminiLiveVoiceClient(
     private val context: Context,
     private val endpoint: () -> String,
     private val token: () -> String,
+    private val reconnectDelayOverrideMs: Long? = null,
 ) : VoiceEngine {
     private val main = Handler(Looper.getMainLooper())
     private val audioExecutor = Executors.newSingleThreadExecutor()
@@ -43,6 +44,9 @@ class GeminiLiveVoiceClient(
     private var pending: Turn? = null
     private var active: Turn? = null
     private var connectTimeout: Runnable? = null
+    private var reconnectTask: Runnable? = null
+    private val contextTurns = ArrayDeque<String>()
+    private var reconnectStartedAt = 0L
 
     private data class Turn(
         val epoch: Long,
@@ -54,6 +58,7 @@ class GeminiLiveVoiceClient(
         var gotAudio: Boolean = false,
         var finished: Boolean = false,
         var timeout: Runnable? = null,
+        var reconnectAttempts: Int = 0,
     )
 
     override fun speak(
@@ -69,6 +74,7 @@ class GeminiLiveVoiceClient(
             if (closed) { onFallback("voice_session_closed"); return }
             active?.let { finishFallbackLocked(it, "superseded") }
             active = turn
+            reconnectStartedAt = 0L
             if (ready && socket?.send(JSONObject().put("type", "text").put("text", clean).toString()) == true) {
                 armTurnTimeout(turn)
             } else {
@@ -124,8 +130,14 @@ class GeminiLiveVoiceClient(
                         val turn = pending
                         pending = null
                         if (turn != null && active === turn) {
+                            if (turn.reconnectAttempts > 0) {
+                                contextTurns.takeLast(12).forEach { prior ->
+                                    webSocket.send(JSONObject().put("type", "context").put("text", prior).toString())
+                                }
+                                android.util.Log.i("JarvisGeminiLive", "reconnected context_turns=${contextTurns.size} reconnect_ms=${android.os.SystemClock.elapsedRealtime()-reconnectStartedAt} attempts=${turn.reconnectAttempts}")
+                            }
                             if (webSocket.send(JSONObject().put("type", "text").put("text", turn.text).toString())) armTurnTimeout(turn)
-                            else finishFallbackLocked(turn, "send_failed")
+                            else scheduleReconnectLocked(turn, "send_failed")
                         }
                     }
                     "audio_chunk" -> {
@@ -141,7 +153,7 @@ class GeminiLiveVoiceClient(
                         writeChunk(pcm)
                     }
                     "turn_complete" -> completeAfterQueuedAudio()
-                    "fallback", "error" -> failActive(message.optString("reason", message.optString("code", "gemini_error")))
+                    "fallback", "error" -> retryActive(message.optString("reason", message.optString("code", "gemini_error")))
                     "connection_go_away" -> android.util.Log.w("JarvisGeminiLive", "Worker upstream requested session resumption; keeping client Live")
                     "session_resumed" -> android.util.Log.i("JarvisGeminiLive", "Worker resumed Gemini Live session")
                     "interrupted" -> android.util.Log.w("JarvisGeminiLive", "Gemini Live reported an interrupted turn")
@@ -152,7 +164,7 @@ class GeminiLiveVoiceClient(
                 synchronized(lock) {
                     if (socket !== webSocket) return
                     socket = null; ready = false
-                    active?.let { finishFallbackLocked(it, "websocket_failure") }
+                    active?.let { scheduleReconnectLocked(it, "websocket_failure") }
                 }
             }
 
@@ -160,7 +172,7 @@ class GeminiLiveVoiceClient(
                 synchronized(lock) {
                     if (socket !== webSocket) return
                     socket = null; ready = false
-                    active?.let { finishFallbackLocked(it, "websocket_closed") }
+                    active?.let { scheduleReconnectLocked(it, "websocket_closed") }
                 }
             }
         })
@@ -168,11 +180,41 @@ class GeminiLiveVoiceClient(
         active?.let(::armConnectTimeout)
     }
 
+    private fun retryActive(reason: String) {
+        synchronized(lock) { active?.let { scheduleReconnectLocked(it, reason) } }
+    }
+
+    /** Preserve the in-flight turn and recent user context while the Worker/Gemini socket recovers. */
+    private fun scheduleReconnectLocked(turn: Turn, reason: String) {
+        if (closed || active !== turn || turn.finished || reconnectTask != null) return
+        if (turn.reconnectAttempts >= 5) {
+            android.util.Log.e("JarvisGeminiLive", "reconnect_exhausted attempts=${turn.reconnectAttempts} reason=$reason")
+            finishFallbackLocked(turn, "reconnect_exhausted_$reason")
+            return
+        }
+        if (reconnectStartedAt == 0L) reconnectStartedAt = android.os.SystemClock.elapsedRealtime()
+        turn.reconnectAttempts += 1
+        pending = turn
+        ready = false
+        socket?.let { runCatching { it.close(1011, "automatic reconnect") } }
+        socket = null
+        val delayMs = reconnectDelayOverrideMs?.coerceIn(0L, 30_000L) ?: minOf(500L shl (turn.reconnectAttempts - 1), 5_000L)
+        android.util.Log.w("JarvisGeminiLive", "reconnect_scheduled attempt=${turn.reconnectAttempts}/5 delay_ms=$delayMs reason=$reason")
+        val task = Runnable {
+            synchronized(lock) {
+                reconnectTask = null
+                if (!closed && active === turn && !turn.finished) connectLocked()
+            }
+        }
+        reconnectTask = task
+        main.postDelayed(task, delayMs)
+    }
+
     private fun armConnectTimeout(turn: Turn) {
         connectTimeout?.let(main::removeCallbacks)
         val timeout = Runnable {
             synchronized(lock) {
-                if (active === turn && !ready) finishFallbackLocked(turn, "connect_timeout")
+                if (active === turn && !ready) scheduleReconnectLocked(turn, "connect_timeout")
             }
         }
         connectTimeout = timeout
@@ -253,6 +295,9 @@ class GeminiLiveVoiceClient(
                     turn.finished = true
                     turn.timeout?.let(main::removeCallbacks)
                     active = null
+                    contextTurns.addLast(turn.text)
+                    while (contextTurns.size > 12) contextTurns.removeFirst()
+                    reconnectStartedAt = 0L
                     releaseTrack()
                 }
                 turn.onComplete()
@@ -269,6 +314,7 @@ class GeminiLiveVoiceClient(
         turn.finished = true
         turn.timeout?.let(main::removeCallbacks)
         connectTimeout?.let(main::removeCallbacks); connectTimeout = null
+        reconnectTask?.let(main::removeCallbacks); reconnectTask = null
         pending = null
         active = null
         ready = false
@@ -308,6 +354,7 @@ class GeminiLiveVoiceClient(
             if (closed) return
             generation.incrementAndGet()
             connectTimeout?.let(main::removeCallbacks); connectTimeout = null
+            reconnectTask?.let(main::removeCallbacks); reconnectTask = null
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             active = null; pending = null; ready = false
             socket?.close(1000, "Live session ended"); socket = null
@@ -322,8 +369,10 @@ class GeminiLiveVoiceClient(
             closed = true
             generation.incrementAndGet()
             connectTimeout?.let(main::removeCallbacks); connectTimeout = null
+            reconnectTask?.let(main::removeCallbacks); reconnectTask = null
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             active = null; pending = null; ready = false
+            contextTurns.clear()
             socket?.close(1000, "voice client disposed"); socket = null
         }
         audioExecutor.execute { releaseTrack() }

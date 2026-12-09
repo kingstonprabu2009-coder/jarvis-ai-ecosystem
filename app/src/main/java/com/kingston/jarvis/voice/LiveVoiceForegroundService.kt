@@ -18,6 +18,8 @@ import com.kingston.jarvis.MainActivity
 class LiveVoiceForegroundService : Service() {
     private var liveWakeLock: PowerManager.WakeLock? = null
     companion object {
+        @Volatile internal var wakeLockHeldForTests: Boolean = false
+            private set
         const val ACTION_START = "com.kingston.jarvis.action.LIVE_START"
         const val ACTION_STOP = "com.kingston.jarvis.action.LIVE_STOP"
         const val NOTIFICATION_ID = 4107
@@ -107,6 +109,7 @@ class LiveVoiceForegroundService : Service() {
         if (LiveSessionRuntime.isActive) LiveSessionRuntime.requestStop()
         liveWakeLock?.let { lock -> if (lock.isHeld) lock.release() }
         liveWakeLock = null
+        wakeLockHeldForTests = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         LiveSessionRuntime.setForegroundServiceActive(false)
         super.onDestroy()
