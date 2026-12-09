@@ -184,14 +184,15 @@ def test_quality_probe_disables_gemma4_thinking_and_logs_safe_empty_response_met
     assert 'console.warn("quality_probe_empty_model_response"' in section
 
 
-def test_brain_fallback_is_default_on_with_explicit_kill_switch_and_1500ms_gate():
+def test_brain_fallback_is_default_on_with_explicit_kill_switch_and_configurable_600ms_gate():
     section = SOURCE.split("async function runWorkersAiStreamWithFirstTokenFallback", 1)[1].split("async function measureBrainFirstToken", 1)[0]
     assert 'env.JARVIS_BRAIN_FAST_FALLBACK==="false"' in section
     assert 'model!==MODEL_DEFAULT' in section
-    assert 'Math.max(1,1500-(Date.now()-started))' in section
-    assert 'const deadline=started+1500' in section
+    assert 'Number(env.JARVIS_BRAIN_FALLBACK_AFTER_MS||600)' in section
+    assert 'Math.min(5000,Number.isFinite(configured)?Math.floor(configured):600)' in section
+    assert 'deadline=started+thresholdMs' in section
     assert 'FALLBACK_MODEL_DEFAULT' in section
-    assert 'const fallbackInputs={...inputs}' in section
+    assert 'const fallbackInputs=fallbackInputsFor(inputs)' in section
     assert 'JARVIS_BRAIN_FAST_FALLBACK = "true"' in WRANGLER
     assert 'JARVIS_FAST_FALLBACK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"' in WRANGLER
 
@@ -204,4 +205,4 @@ def test_main_and_fallback_share_the_same_jarvis_persona_and_five_prompt_compari
     assert 'const BRAIN_BENCH_MODELS=[MODEL_DEFAULT,FALLBACK_MODEL_DEFAULT]' in SOURCE
     assert SOURCE.count('{kind:"Tamil",prompt:') == 3
     assert SOURCE.count('{kind:"Tanglish",prompt:') == 2
-    assert 'fallbackInputs={...inputs}' in SOURCE
+    assert 'fallbackInputs=fallbackInputsFor(inputs)' in SOURCE

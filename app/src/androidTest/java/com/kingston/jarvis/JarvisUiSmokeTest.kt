@@ -1151,7 +1151,7 @@ class JarvisUiSmokeTest {
                 events += "$index:$kind:$value"
                 if (kind == "text") when {
                     index == 1 && value == "First context turn" -> audioAndComplete(webSocket)
-                    index == 1 && value == "Continue after network drop" -> webSocket.close(1011, "simulated network drop")
+                    index == 1 && value == "Continue after network drop" -> webSocket.cancel() // Abrupt transport loss: exercise OkHttp onFailure, not a graceful close handshake.
                     index == 2 && value == "Retry after Gemini error" -> webSocket.send("{\"type\":\"error\",\"reason\":\"simulated_session_limit\"}")
                     index == 3 && value == "Retry after Gemini error" -> audioAndComplete(webSocket)
                     index == 2 && value == "Continue after network drop" -> audioAndComplete(webSocket)
@@ -1160,14 +1160,14 @@ class JarvisUiSmokeTest {
         })
         server.enqueue(mockConnection(1)); server.enqueue(mockConnection(2)); server.enqueue(mockConnection(3))
         val client = GeminiLiveVoiceClient(InstrumentationRegistry.getInstrumentation().targetContext,
-            { fixture.endpoint }, { "fake-gemini-ci-token" }, 10_000L, fixture.client)
+            { fixture.endpoint }, { "fake-gemini-ci-token" }, 10L, fixture.client) // Test-only backoff override; production uses exponential backoff.
         try {
             client.speak("First context turn", { _ -> }, { firstDone.countDown() }, { fallbacks += it })
             check(firstDone.await(10, TimeUnit.SECONDS)) { "Initial FakeGemini WebSocket turn did not complete" }
             client.speak("Continue after network drop", { _ -> }, { secondDone.countDown() }, { fallbacks += it })
-            check(secondDone.await(20, TimeUnit.SECONDS)) { "FakeGemini reconnect did not finish the active turn" }
+            check(secondDone.await(20, TimeUnit.SECONDS)) { "FakeGemini reconnect did not finish the active turn; events=$events requests=${server.requestCount}" }
             client.speak("Retry after Gemini error", { _ -> }, { thirdDone.countDown() }, { fallbacks += it })
-            check(thirdDone.await(20, TimeUnit.SECONDS)) { "FakeGemini error did not auto-retry" }
+            check(thirdDone.await(20, TimeUnit.SECONDS)) { "FakeGemini error did not auto-retry; events=$events requests=${server.requestCount}" }
             check(events.any { it == "2:context:First context turn" }) { "Conversation context was not replayed after connection close: $events" }
             check(events.any { it == "3:context:First context turn" } && events.any { it == "3:context:Continue after network drop" }) {
                 "Context was not retained across Gemini error retry: $events"

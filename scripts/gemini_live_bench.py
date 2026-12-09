@@ -21,6 +21,7 @@ payload = {
     "prompt": "வணக்கம். இன்று எப்படி இருக்கிறீர்கள்?",
     "diagnostics_only": DIAGNOSTICS_ONLY,
     "slow_primary_test_mode": (not DIAGNOSTICS_ONLY and os.environ.get("JARVIS_BENCH_SLOW_PRIMARY_TEST_MODE") == "1"),
+    "include_glm_only": not DIAGNOSTICS_ONLY,
 }
 if not DIAGNOSTICS_ONLY:
     payload["asr_final_ms"] = int(os.environ["JARVIS_ASR_FINAL_MS"])

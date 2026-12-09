@@ -1,6 +1,7 @@
 package com.kingston.jarvis.voice
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -27,9 +28,13 @@ class GeminiLiveVoiceClient(
     private val context: Context,
     private val endpoint: () -> String,
     private val token: () -> String,
-    private val reconnectDelayOverrideMs: Long? = null,
+    reconnectDelayOverrideMs: Long? = null,
     httpClientOverride: OkHttpClient? = null,
 ) : VoiceEngine {
+    // Instrumentation-only speed-up; release APKs always use the production backoff schedule.
+    private val testReconnectDelayOverrideMs = reconnectDelayOverrideMs?.takeIf {
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }
     private val main = Handler(Looper.getMainLooper())
     private val audioExecutor = Executors.newSingleThreadExecutor()
     private val http = httpClientOverride ?: OkHttpClient.Builder()
@@ -165,6 +170,7 @@ class GeminiLiveVoiceClient(
                 synchronized(lock) {
                     if (socket !== webSocket) return
                     socket = null; ready = false
+                    android.util.Log.w("JarvisGeminiLive", "websocket_failure http=${response?.code ?: "none"} error=${t.javaClass.simpleName}")
                     active?.let { scheduleReconnectLocked(it, "websocket_failure") }
                 }
             }
@@ -173,6 +179,7 @@ class GeminiLiveVoiceClient(
                 synchronized(lock) {
                     if (socket !== webSocket) return
                     socket = null; ready = false
+                    android.util.Log.w("JarvisGeminiLive", "websocket_closed code=$code reason=${reason.take(100)}")
                     active?.let { scheduleReconnectLocked(it, "websocket_closed") }
                 }
             }
@@ -188,19 +195,15 @@ class GeminiLiveVoiceClient(
     /** Preserve the in-flight turn and recent user context while the Worker/Gemini socket recovers. */
     private fun scheduleReconnectLocked(turn: Turn, reason: String) {
         if (closed || active !== turn || turn.finished || reconnectTask != null) return
-        if (turn.reconnectAttempts >= 5) {
-            android.util.Log.e("JarvisGeminiLive", "reconnect_exhausted attempts=${turn.reconnectAttempts} reason=$reason")
-            finishFallbackLocked(turn, "reconnect_exhausted_$reason")
-            return
-        }
         if (reconnectStartedAt == 0L) reconnectStartedAt = android.os.SystemClock.elapsedRealtime()
         turn.reconnectAttempts += 1
         pending = turn
         ready = false
         socket?.let { runCatching { it.close(1011, "automatic reconnect") } }
         socket = null
-        val delayMs = reconnectDelayOverrideMs?.coerceIn(0L, 30_000L) ?: minOf(500L shl (turn.reconnectAttempts - 1), 5_000L)
-        android.util.Log.w("JarvisGeminiLive", "reconnect_scheduled attempt=${turn.reconnectAttempts}/5 delay_ms=$delayMs reason=$reason")
+        val exponentialStep = 1L shl (turn.reconnectAttempts - 1).coerceAtMost(4)
+        val delayMs = testReconnectDelayOverrideMs?.coerceIn(0L, 30_000L) ?: minOf(500L * exponentialStep, 5_000L)
+        android.util.Log.w("JarvisGeminiLive", "reconnect_scheduled attempt=${turn.reconnectAttempts} delay_ms=$delayMs reason=$reason until=STOP")
         val task = Runnable {
             synchronized(lock) {
                 reconnectTask = null
@@ -226,7 +229,7 @@ class GeminiLiveVoiceClient(
         turn.timeout?.let(main::removeCallbacks)
         val timeout = Runnable {
             synchronized(lock) {
-                if (active === turn) finishFallbackLocked(turn, if (turn.gotAudio) "reply_timeout" else "audio_timeout")
+                if (active === turn && !turn.finished) scheduleReconnectLocked(turn, if (turn.gotAudio) "reply_timeout" else "audio_timeout")
             }
         }
         turn.timeout = timeout

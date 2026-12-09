@@ -1,5 +1,5 @@
 export interface Env {
-  DB: D1Database; AI: Ai; PROJECTS?: R2Bucket; JARVIS_R2_ENABLED?: string; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string; JARVIS_BRAIN_FAST_FALLBACK?: string; JARVIS_FAST_FALLBACK_MODEL?: string;
+  DB: D1Database; AI: Ai; PROJECTS?: R2Bucket; JARVIS_R2_ENABLED?: string; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string; JARVIS_BRAIN_FAST_FALLBACK?: string; JARVIS_BRAIN_FALLBACK_AFTER_MS?: string; JARVIS_FAST_FALLBACK_MODEL?: string;
   JARVIS_BOOTSTRAP_INVITE?: string; JARVIS_OWNER_EMAIL?: string; JARVIS_ALLOWED_ORIGIN?: string; JARVIS_INGEST_TOKEN?: string; JARVIS_DAILY_NEURON_LIMIT?: string;
   GEMINI_API_KEY?: string; JARVIS_GEMINI_LIVE_MODEL?: string; JARVIS_GEMINI_VOICE_NAME?: string;
 }
@@ -360,38 +360,43 @@ async function peekNonEmptyStream(stream:ReadableStream<Uint8Array>,started:numb
  }catch(error){try{reader.releaseLock();}catch{}throw error;}
 }
 export async function runWorkersAiStreamWithFirstTokenFallback(env:Env,model:string,inputs:Record<string,unknown>,simulateSlowPrimaryMs=0):Promise<BrainStreamSelection>{
- const started=Date.now(),primaryPromise=(async()=>{if(simulateSlowPrimaryMs>0)await new Promise(resolve=>setTimeout(resolve,simulateSlowPrimaryMs));return runWorkersAiStream(env,model,inputs);})();
+ const started=Date.now(),configured=Number(env.JARVIS_BRAIN_FALLBACK_AFTER_MS||600),thresholdMs=Math.max(100,Math.min(5000,Number.isFinite(configured)?Math.floor(configured):600));
+ const primaryPromise=(async()=>{if(simulateSlowPrimaryMs>0)await new Promise(resolve=>setTimeout(resolve,simulateSlowPrimaryMs));return runWorkersAiStream(env,model,inputs);})();
  if(env.JARVIS_BRAIN_FAST_FALLBACK==="false"||model!==MODEL_DEFAULT){
   const stream=await primaryPromise;return {stream,model,fallback:false,fallback_trigger_ms:null,first_token_ms:null};
  }
- let primary:ReadableStream<Uint8Array>|null=null,creationTimer:any=null;
- await Promise.race([primaryPromise.then(stream=>{primary=stream;}),new Promise<void>(resolve=>{creationTimer=setTimeout(resolve,Math.max(1,1500-(Date.now()-started)));})]).finally(()=>{if(creationTimer!==null)clearTimeout(creationTimer);});
  const fallback=async(triggerMs:number):Promise<BrainStreamSelection>=>{
   const fallbackModel=(env.JARVIS_FAST_FALLBACK_MODEL||FALLBACK_MODEL_DEFAULT).trim();
   if(!fallbackModel||fallbackModel===model)throw new Error("BRAIN_FAST_FALLBACK_MODEL_INVALID");
-  const fallbackInputs={...inputs};delete fallbackInputs.reasoning_effort;delete fallbackInputs.chat_template_kwargs;
-  console.warn("JARVIS_BRAIN_FAST_FALLBACK",JSON.stringify({primary_model:model,fallback_model:fallbackModel,threshold_ms:1500,fallback_trigger_ms:triggerMs}));
+  const fallbackInputs=fallbackInputsFor(inputs); // Same JARVIS system/persona prompt is preserved.
+  console.warn("JARVIS_BRAIN_FAST_FALLBACK",JSON.stringify({primary_model:model,fallback_model:fallbackModel,threshold_ms:thresholdMs,fallback_trigger_ms:triggerMs}));
   return {stream:await runWorkersAiStream(env,fallbackModel,fallbackInputs),model:fallbackModel,fallback:true,fallback_trigger_ms:triggerMs,first_token_ms:null};
  };
+ let primary:ReadableStream<Uint8Array>|null=null,timer:any=null;
+ await Promise.race([primaryPromise.then(stream=>{primary=stream;}),new Promise<void>(resolve=>{timer=setTimeout(resolve,thresholdMs);})]).finally(()=>{if(timer!==null)clearTimeout(timer);});
  const activePrimary=primary as ReadableStream<Uint8Array>|null;
  if(!activePrimary){
-  void primaryPromise.then(async stream=>{const lateReader=stream.getReader();try{await lateReader.cancel("primary model creation exceeded 1500ms");}finally{try{lateReader.releaseLock();}catch{}}}).catch(()=>{});
+  void primaryPromise.then(async stream=>{try{await stream.cancel("GLM stream creation exceeded fallback threshold");}catch{}}).catch(()=>{});
   return await fallback(Date.now()-started);
  }
- const reader=activePrimary.getReader(),chunks:Uint8Array[]=[],decoder=new TextDecoder();let buffer="",timedOut=false;
- const deadline=started+1500;
+ const reader=activePrimary.getReader(),chunks:Uint8Array[]=[],decoder=new TextDecoder();let buffer="",timedOut=false,found=false;
+ const hasText=(record:string)=>{const data=record.split(/\r?\n/).filter(line=>line.startsWith("data:")).map(line=>line.slice(5).trim()).join("\n");if(!data||data==="[DONE]")return false;try{return !!streamDelta(JSON.parse(data)).trim();}catch{return false;}};
  try{
+  const deadline=started+thresholdMs;
   while(Date.now()<deadline){
-   let timer:any=null;const part=await Promise.race([reader.read(),new Promise<never>(resolve=>{timer=setTimeout(()=>resolve({done:true,value:undefined} as any),Math.max(1,deadline-Date.now()));})]).finally(()=>{if(timer!==null)clearTimeout(timer);});
+   let readTimer:any=null;const part=await Promise.race([reader.read(),new Promise<never>(resolve=>{readTimer=setTimeout(()=>resolve({done:true,value:undefined} as any),Math.max(1,deadline-Date.now()));})]).finally(()=>{if(readTimer!==null)clearTimeout(readTimer);});
    if(part.done){timedOut=true;break;}
    chunks.push(part.value);buffer+=decoder.decode(part.value,{stream:true});const records=buffer.split(/\r?\n\r?\n/);buffer=records.pop()||"";
-   if(records.some(record=>{const data=record.split(/\r?\n/).filter(line=>line.startsWith("data:")).map(line=>line.slice(5).trim()).join("\n");if(!data||data==="[DONE]")return false;try{return !!streamDelta(JSON.parse(data)).trim();}catch{return false;}})){
-    return {stream:new ReadableStream<Uint8Array>({start(controller){for(const chunk of chunks)controller.enqueue(chunk);void(async()=>{try{while(true){const next=await reader.read();if(next.done)break;controller.enqueue(next.value);}controller.close();}catch(e){controller.error(e);}finally{try{reader.releaseLock();}catch{}}})();}}),model,fallback:false,fallback_trigger_ms:null,first_token_ms:Date.now()-started};
-   }
+   if(records.some(hasText)){found=true;break;}
   }
-  timedOut=true;
- }finally{if(timedOut){try{await reader.cancel("primary model exceeded 1500ms first-token threshold");}catch{}try{reader.releaseLock();}catch{}}}
- return timedOut?await fallback(Date.now()-started):{stream:activePrimary,model,fallback:false,fallback_trigger_ms:null,first_token_ms:null};
+  if(!found&&!timedOut){buffer+=decoder.decode();if(buffer.trim()&&hasText(buffer))found=true;}
+  if(found){
+   const firstTokenMs=Date.now()-started;
+   const replay=new ReadableStream<Uint8Array>({start(controller){for(const chunk of chunks)controller.enqueue(chunk);void(async()=>{try{while(true){const next=await reader.read();if(next.done)break;controller.enqueue(next.value);}controller.close();}catch(error){controller.error(error);}finally{try{reader.releaseLock();}catch{}}})();}});
+   return {stream:replay,model,fallback:false,fallback_trigger_ms:null,first_token_ms:firstTokenMs};
+  }
+ }finally{if(!found){try{await reader.cancel("GLM produced no non-empty first token before fallback threshold");}catch{}try{reader.releaseLock();}catch{}}}
+ return await fallback(Date.now()-started);
 }
 export async function runBrainStreamWithFallbackGuard(env:Env,model:string,inputs:Record<string,unknown>,simulateSlowPrimaryMs=0):Promise<BrainStreamSelection>{
  const started=Date.now();let selection=await runWorkersAiStreamWithFirstTokenFallback(env,model,inputs,simulateSlowPrimaryMs);
@@ -418,6 +423,13 @@ async function measureBrainFirstToken(env:Env,prompt:string,modelOverride?:strin
  const firstTokenMs=selection.first_token_ms??Date.now()-requestReceivedAt;
  return {request_received_ms:0,context_assembly_ms:contextAssemblyMs,workers_ai_request_start_ms:modelRequestStartedAt-requestReceivedAt,first_token_ms:firstTokenMs,first_token_after_ai_start_ms:firstTokenMs-(modelRequestStartedAt-requestReceivedAt),selected_model:selection.model,fallback_used:selection.fallback,fallback_trigger_ms:selection.fallback_trigger_ms};
 }
+async function measureGlmOnlyFirstToken(env:Env,prompt:string):Promise<{first_token_ms:number|null;status:string}>{
+ const started=Date.now(),inputs={messages:[{role:"system",content:jarvisSystemPrompt(prompt)},{role:"user",content:prompt}],max_tokens:128,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},stream:true};
+ const stream=await runWorkersAiStream(env,MODEL_DEFAULT,inputs),peek=await peekNonEmptyStream(stream,started);
+ if(!peek.stream)return {first_token_ms:null,status:"empty_or_no_token"};
+ const reader=peek.stream.getReader();try{while(true){const next=await reader.read();if(next.done)break;}}finally{try{reader.releaseLock();}catch{}}
+ return {first_token_ms:peek.first_token_ms,status:"ok"};
+}
 
 const BRAIN_BENCH_MODELS=[MODEL_DEFAULT,FALLBACK_MODEL_DEFAULT] as const;
 const BRAIN_QUALITY_PROMPTS=[
@@ -437,7 +449,7 @@ async function handleBrainModelBench(req:Request,env:Env):Promise<Response>{
   for(const q of BRAIN_QUALITY_PROMPTS){try{const aiRun=env.AI.run as unknown as (this:Env["AI"],model:string,inputs:Record<string,unknown>)=>Promise<unknown>;const raw=await aiRun.call(env.AI,model,{messages:[{role:"system",content:jarvisSystemPrompt(q.prompt)},{role:"user",content:q.prompt}],max_tokens:128,temperature:0.2,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}});const answer=modelAnswer(raw);quality.push({kind:q.kind,prompt:q.prompt,answer,...qualityCheck(q.kind,answer,q.checks)});}catch(e:any){quality.push({kind:q.kind,status:"sariyilla",reason:safeError(e,160)});}}
   results.push({model,status:times.length===10?"ok":"partial",warmup_ms:warmup.first_token_ms,samples,summary_ms:{average:times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length):null,median:pct(.5),p90:pct(.9),worst:sorted.at(-1)??null},quality,quality_method:"heuristic; inspect generated answers before approval"});
  }
- return json({status:"ok",target_first_token_ms:1500,models:results,production_d1_writes:0,groq:{available:false,reason:"GROQ_API_KEY secret is not configured; no Groq request made"}});
+ return json({status:"ok",target_first_token_ms:600,models:results,production_d1_writes:0,groq:{available:false,reason:"GROQ_API_KEY secret is not configured; no Groq request made"}});
 }
 
 async function runGeminiLiveBenchOnce(env:Env,prompt:string):Promise<{connect_ms:number;setup_ms:number;text_turn_ms:number;first_audio_ms:number;total_ms:number;audio_bytes:number;close_code:number|null;close_reason:string}>{
@@ -494,7 +506,7 @@ async function runGeminiLiveBenchOnce(env:Env,prompt:string):Promise<{connect_ms
 
 async function handleGeminiLiveBench(req:Request,env:Env):Promise<Response>{
  await userId(req,env); // Read-only session validation; benchmark stages do not write to D1.
- const input=await body<{runs?:number;prompt?:string;asr_final_ms?:number;diagnostics_only?:boolean;slow_primary_test_mode?:boolean}>(req);
+ const input=await body<{runs?:number;prompt?:string;asr_final_ms?:number;diagnostics_only?:boolean;slow_primary_test_mode?:boolean;include_glm_only?:boolean}>(req);
  const diagnosticsOnly=input.diagnostics_only===true;
  const runs=diagnosticsOnly?1:Math.max(1,Math.min(15,Math.floor(Number(input.runs)||15)));
  const slowPrimaryTestMode=input.slow_primary_test_mode===true;
@@ -525,7 +537,7 @@ async function handleGeminiLiveBench(req:Request,env:Env):Promise<Response>{
  for(let i=0;i<runs;i++){
   let brainTiming:any=null;
   try{
-   brainTiming=await measureBrainFirstToken(env,prompt,undefined,slowPrimaryTestMode&&i===0?1700:0);
+   brainTiming=await measureBrainFirstToken(env,prompt,undefined,slowPrimaryTestMode&&i===0?700:0);
    console.log("JARVIS_GEMINI_BENCH_BRAIN_SELECTION "+JSON.stringify({run:i+1,selected_model:brainTiming.selected_model,fallback_used:brainTiming.fallback_used,fallback_trigger_ms:brainTiming.fallback_trigger_ms,first_token_ms:brainTiming.first_token_ms}));
    const gemini=await runGeminiLiveBenchOnce(env,prompt);
    const total=diagnosticsOnly?null:asr+brainTiming.first_token_ms+gemini.first_audio_ms;
@@ -534,12 +546,15 @@ async function handleGeminiLiveBench(req:Request,env:Env):Promise<Response>{
  }
  const distribution=(values:number[])=>{if(!values.length)return null;const sorted=[...values].sort((a,b)=>a-b),pct=(p:number)=>sorted[Math.min(sorted.length-1,Math.max(0,Math.ceil(p*sorted.length)-1))];return {average:Math.round(sorted.reduce((a,b)=>a+b,0)/sorted.length),median:pct(.5),p90:pct(.9),worst:sorted[sorted.length-1]};};
  const fallbackCount=samples.filter(row=>row.fallback_used===true).length;
+ const glmOnlySamples:any[]=[];
+ if(!diagnosticsOnly&&input.include_glm_only!==false){for(let i=0;i<15;i++){try{glmOnlySamples.push({run:i+1,...await measureGlmOnlyFirstToken(env,prompt)});}catch(error:any){glmOnlySamples.push({run:i+1,status:"error",error:safeError(error,140),first_token_ms:null});}}}
+ const glmOnlyValues=glmOnlySamples.map(row=>Number(row.first_token_ms)).filter(Number.isFinite);
  const brainValues=samples.map(row=>Number(row.brain_first_token_ms)),totalValues=samples.filter(row=>Number.isFinite(Number(row.total_post_speech_to_audio_ms))).map(row=>Number(row.total_post_speech_to_audio_ms));
  const fallbackRows=samples.filter(row=>row.fallback_used===true),fallbackTotals=fallbackRows.map(row=>Number(row.total_post_speech_to_audio_ms)).filter(Number.isFinite);
  const connectValues=samples.map(row=>Number(row.gemini_cold_connect_ms)),setupValues=samples.map(row=>Number(row.gemini_setup_ms)),audioValues=samples.map(row=>Number(row.gemini_first_audio_ms));
  const gateDistribution=fallbackTotals.length?distribution(fallbackTotals):distribution(totalValues),gateP90=gateDistribution?.p90??null;
- const summary=diagnosticsOnly?{}:{stage_distribution_ms:{asr_final:distribution(samples.map(row=>Number(row.asr_final_ms)).filter(Number.isFinite)),brain_first_token:distribution(brainValues),gemini_cold_connect:distribution(connectValues),gemini_setup:distribution(setupValues),gemini_first_audio:distribution(audioValues),total_warm_session:distribution(totalValues),fallback_total:distribution(fallbackTotals)},fallback_fired_count:fallbackRows.length,fallback_run_numbers:fallbackRows.map(row=>row.run),gate_population:fallbackTotals.length?"fallback_runs":"all_runs_no_fallback",target_total_ms:2000,gate_p90_ms:gateP90,gate_passed:gateP90!==null&&gateP90<=2000};
- return json({status:"ok",diagnostics_only:diagnosticsOnly,slow_primary_test_mode:slowPrimaryTestMode,slow_primary_test_mode_release_default:false,fallback_count:fallbackCount,provider:"Cloudflare Workers AI + Gemini Live",language:"ta-IN",model:(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim(),voice:(env.JARVIS_GEMINI_VOICE_NAME||"Kore").trim(),endpoint_version:"v1beta",runs:samples.length,warmup,model_preflight:modelPreflight,setup_probes:setupProbes,samples,...summary,production_d1_writes:0,note:"Full Workers AI + Gemini Live warm-up is excluded from measured runs. Total warm-session latency is ASR + brain first token + Gemini first audio; cold WebSocket connect and setup are reported separately. Worker timings report request receipt, prompt/context assembly, Workers AI request start, selected model, fallback trigger, and first token. In this isolated prompt-only benchmark context_assembly_ms covers prompt assembly; the authenticated /v1/brain/ask/stream route logs full D1 context assembly separately."});
+ const summary=diagnosticsOnly?{}:{stage_distribution_ms:{asr_final:distribution(samples.map(row=>Number(row.asr_final_ms)).filter(Number.isFinite)),brain_first_token:distribution(brainValues),glm_only_first_token:distribution(glmOnlyValues),gemini_cold_connect:distribution(connectValues),gemini_setup:distribution(setupValues),gemini_first_audio:distribution(audioValues),total_warm_session:distribution(totalValues),fallback_total:distribution(fallbackTotals)},fallback_fired_count:fallbackRows.length,fallback_run_numbers:fallbackRows.map(row=>row.run),fallback_trigger_ms:distribution(fallbackRows.map(row=>Number(row.fallback_trigger_ms)).filter(Number.isFinite)),glm_only_runs:glmOnlySamples.length,glm_only_samples:glmOnlySamples,gate_population:fallbackTotals.length?"fallback_runs":"all_runs_no_fallback",target_total_ms:2000,gate_p90_ms:gateP90,gate_passed:gateP90!==null&&gateP90<=2000};
+ return json({status:"ok",diagnostics_only:diagnosticsOnly,slow_primary_test_mode:slowPrimaryTestMode,slow_primary_test_mode_release_default:false,fallback_threshold_ms:Math.max(100,Math.min(5000,Number(env.JARVIS_BRAIN_FALLBACK_AFTER_MS||600)||600)),fallback_count:fallbackCount,provider:"Cloudflare Workers AI + Gemini Live",language:"ta-IN",model:(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim(),voice:(env.JARVIS_GEMINI_VOICE_NAME||"Kore").trim(),endpoint_version:"v1beta",runs:samples.length,warmup,model_preflight:modelPreflight,setup_probes:setupProbes,samples,...summary,production_d1_writes:0,note:"GLM-only distribution is a separate 15-run diagnostic with fallback disabled. Full Workers AI + Gemini Live warm-up is excluded from measured runs. Total warm-session latency is ASR + brain first token + Gemini first audio; cold WebSocket connect and setup are reported separately. Worker timings report request receipt, prompt/context assembly, Workers AI request start, selected model, fallback trigger, and first token. In this isolated prompt-only benchmark context_assembly_ms covers prompt assembly; the authenticated /v1/brain/ask/stream route logs full D1 context assembly separately."});
 }
 
 async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{

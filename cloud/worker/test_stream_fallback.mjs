@@ -60,10 +60,11 @@ test('reasoning-only primary stream is not treated as a user-facing answer', asy
 });
 
 
-test('benchmark slow-primary simulation fires the production fallback after 1500ms', async () => {
+test('benchmark slow-primary simulation fires the production fallback after 600ms', async () => {
   const calls = [];
   const env = {
     JARVIS_BRAIN_FAST_FALLBACK: 'true',
+    JARVIS_BRAIN_FALLBACK_AFTER_MS: '600',
     AI: { async run(model) { calls.push(model); return textStream(model.includes('llama') ? 'Fallback answer' : 'Delayed primary answer'); } },
   };
   const started = Date.now();
@@ -71,9 +72,21 @@ test('benchmark slow-primary simulation fires the production fallback after 1500
   const elapsed = Date.now() - started;
   assert.equal(result.fallback, true);
   assert.equal(result.model, '@cf/meta/llama-3.1-8b-instruct-fast');
-  assert.ok(result.fallback_trigger_ms >= 1500, `fallback trigger was ${result.fallback_trigger_ms}ms`);
-  assert.ok(elapsed >= 1500, `simulation elapsed only ${elapsed}ms`);
+  assert.ok(result.fallback_trigger_ms >= 600 && result.fallback_trigger_ms < 750, `fallback trigger was ${result.fallback_trigger_ms}ms`);
+  assert.ok(elapsed >= 600, `simulation elapsed only ${elapsed}ms`);
   assert.match(await readAll(result.stream), /Fallback answer/);
   await new Promise(resolve => setTimeout(resolve, 250));
   assert.ok(calls.includes('@cf/meta/llama-3.1-8b-instruct-fast'));
+});
+
+
+test('GLM first non-empty token before 600ms prevents any Llama fallback request', async () => {
+  const calls = [];
+  const env = { JARVIS_BRAIN_FAST_FALLBACK: 'true', JARVIS_BRAIN_FALLBACK_AFTER_MS: '600', AI: { async run(model, inputs) { calls.push({model, inputs}); return textStream('Fast GLM answer'); } } };
+  const result = await runBrainStreamWithFallbackGuard(env, '@cf/zai-org/glm-4.7-flash', { messages: [{role:'system',content:'JARVIS persona'}], stream: true });
+  assert.equal(result.fallback, false);
+  assert.equal(result.model, '@cf/zai-org/glm-4.7-flash');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].inputs.messages[0].content, 'JARVIS persona');
+  assert.match(await readAll(result.stream), /Fast GLM answer/);
 });
