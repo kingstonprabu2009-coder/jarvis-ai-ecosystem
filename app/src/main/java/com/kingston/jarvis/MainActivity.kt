@@ -359,7 +359,7 @@ class MainActivity:ComponentActivity(){
         getSharedPreferences("jarvis_daily_commands_v1",MODE_PRIVATE).edit().remove("pending_action").remove("pending_number").remove("pending_text").remove("contact_candidates").apply()
         getSharedPreferences("jarvis_reference_style_library_v1",MODE_PRIVATE).edit().remove("pending_delete").apply()
         getSharedPreferences("jarvis_watch_learn_v1",MODE_PRIVATE).edit().putBoolean("discard_pending",false).putBoolean("learn_active",false).apply()
-        setContent{JarvisApp(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFolder={pickWorkspaceFolder.launch(null)},workspaceFolderRevision=workspaceFolderRevision,selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f})}}
+        setContent{JarvisApp(JarvisAppState(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFolder={pickWorkspaceFolder.launch(null)},workspaceFolderRevision=workspaceFolderRevision,selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f}))}}
 }
 
 @Composable private fun AttachmentThumbnail(uri: Uri, onClick: () -> Unit, large: Boolean = false) {
@@ -382,7 +382,23 @@ class MainActivity:ComponentActivity(){
     else if(!large) Text("PHOTO",color=cyan,fontSize=9.sp,modifier=Modifier.clickable(onClick=onClick).padding(8.dp))
 }
 
-@Composable private fun JarvisApp(onPickVideo:()->Unit,onPickOverlayVideo:()->Unit,onPickSfx:()->Unit,onPickWorkspaceFolder:()->Unit,workspaceFolderRevision:Int,selectedVideoUris:List<Uri>,selectedOverlayVideoUris:List<Uri>,onOverlayVideoConsumed:()->Unit,selectedSfxUris:List<Uri>,onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit){
+private data class JarvisAppState(
+ val onPickVideo:()->Unit,val onPickOverlayVideo:()->Unit,val onPickSfx:()->Unit,val onPickWorkspaceFolder:()->Unit,
+ val workspaceFolderRevision:Int,val selectedVideoUris:List<Uri>,val selectedOverlayVideoUris:List<Uri>,val onOverlayVideoConsumed:()->Unit,
+ val selectedSfxUris:List<Uri>,val onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,
+ val renderStatus:String,val onOrbCreated:(OrbView)->Unit,val onFrameMetrics:(Float,Int)->Unit)
+
+
+@Composable private fun LiveScreen(content: @Composable () -> Unit) { content() }
+@Composable private fun ChatScreen(content: @Composable () -> Unit) { content() }
+@Composable private fun VoiceScreen(content: @Composable () -> Unit) { content() }
+@Composable private fun WorkspaceScreen(content: @Composable () -> Unit) { content() }
+
+@Composable private fun JarvisApp(input:JarvisAppState){
+ val onPickVideo=input.onPickVideo; val onPickOverlayVideo=input.onPickOverlayVideo; val onPickSfx=input.onPickSfx; val onPickWorkspaceFolder=input.onPickWorkspaceFolder
+ val workspaceFolderRevision=input.workspaceFolderRevision; val selectedVideoUris=input.selectedVideoUris; val selectedOverlayVideoUris=input.selectedOverlayVideoUris; val onOverlayVideoConsumed=input.onOverlayVideoConsumed
+ val selectedSfxUris=input.selectedSfxUris; val onExportProject=input.onExportProject; val renderStatus=input.renderStatus; val onOrbCreated=input.onOrbCreated; val onFrameMetrics=input.onFrameMetrics
+
     val context=androidx.compose.ui.platform.LocalContext.current
     var backupStatus by remember{mutableStateOf("No local backup yet")}
     var pendingRestoreJson by remember{mutableStateOf<String?>(null)}
@@ -1863,7 +1879,7 @@ class MainActivity:ComponentActivity(){
                         Text(reply,color=if(reply.contains("failed",true)||reply.contains("incorrect",true)||reply.contains("invalid",true)||reply.contains("not enabled",true))Color(0xFFFFA6A6) else muted,fontSize=11.sp)
                         Spacer(Modifier.height(24.dp))
                     }
-                    "LIVE"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                    "LIVE"->LiveScreen { Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
                             AndroidView(factory={ctx->OrbView(ctx).also{view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->onFrameMetrics(ms,f);frameMs=ms;fps=f}}},modifier=Modifier.fillMaxSize(),update={view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->onFrameMetrics(ms,f);frameMs=ms;fps=f};view.setMode(mode);view.setQualityLevel(when(animationChoice){"Low"->0;"Balanced"->1;else->2})})
                         }
@@ -1907,8 +1923,8 @@ class MainActivity:ComponentActivity(){
                             confirmButton={TextButton(onClick={showMicExplanation=false;micPermissionAsked=true;permissionPrefs.edit().putBoolean("microphone_asked",true).apply();micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)}){Text("CONTINUE")}},
                             dismissButton={TextButton(onClick={showMicExplanation=false;stopVoiceSession()}){Text("CANCEL")}}
                         )
-                    }
-                    "CHAT"->Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    } }
+                    "CHAT"->ChatScreen { Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
                             Text("CHAT · TEXT + MEDIA",color=cyan,fontSize=18.sp)
                             TextButton(onClick={advancedSettingsOpen=true;tab="SET"}){Text("ADVANCED",color=cyan,fontSize=9.sp)}
@@ -2175,7 +2191,7 @@ class MainActivity:ComponentActivity(){
                             OutlinedButton(onClick={pendingEditExport=false;localEditSummary += "\nExport cancelled; project remains editable."},modifier=Modifier.fillMaxWidth()){Text("CANCEL EXPORT")}
                         }
                         if(chatBusy)Text(if(localEditInProgress)"JARVIS is analysing the reference and preparing CapCut steps locally…" else "JARVIS is processing the request and contacting the real cloud brain…",color=muted,fontSize=10.sp)
-                    }
+                    } }
                     "EDIT"->VideoEditorScreen(
                         editProject=editProject,
                         onUpdateProject={next->updateEditProject(next)},
@@ -2239,7 +2255,7 @@ class MainActivity:ComponentActivity(){
                             }
                         }
                     }
-                    "VOICE"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    "VOICE"->VoiceScreen { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("GEMINI LIVE VOICE",color=cyan,fontSize=18.sp)
                         Text("SELECTED · GEMINI LIVE · ta-IN",color=green,fontSize=12.sp)
                         Text("Tamil, Tanglish and English use the same authenticated Gemini Live voice session.",color=muted,fontSize=11.sp)
@@ -2253,7 +2269,7 @@ class MainActivity:ComponentActivity(){
                         Text("English words stay in English; Tamil and Tanglish are sent as written. No local voice fallback or second English-only voice is selected.",color=muted,fontSize=10.sp)
                         Text("Tamil STT: ${voice.tamilStt().message}",color=muted,fontSize=10.sp)
                         Text("Gemini Live needs an authenticated cloud session. Errors are shown; no local TTS fallback is used.",color=green,fontSize=10.sp)
-                    }
+                    } }
                     "TASKS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         TextButton(onClick={tab="WORKSPACE"}){Text("← WORKSPACE",color=cyan)}
                         Text("TASK CONTROL · OFFLINE LIST",color=cyan,fontSize=18.sp)
@@ -2278,7 +2294,7 @@ class MainActivity:ComponentActivity(){
                         }
                         Text("Tasks are stored locally and work offline. Planner output is a suggested checklist only; JARVIS does not claim to have executed the steps.",color=muted,fontSize=10.sp)
                     }
-                    "WORKSPACE"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    "WORKSPACE"->WorkspaceScreen { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("WORKSPACE",color=cyan,fontSize=20.sp,modifier=Modifier.testTag("workspace-screen-title"))
                         Text("Private files stored on this device.",color=muted,fontSize=11.sp)
                         Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -2291,7 +2307,7 @@ class MainActivity:ComponentActivity(){
                             Button(onClick=onPickWorkspaceFolder,modifier=Modifier.fillMaxWidth()){Text(if(workspaceFolderName.isBlank()&&pendingWorkspaceFolderName.isBlank())"CHOOSE FOLDER" else "CHANGE FOLDER")}
                             Button(onClick={tab="FILES"},modifier=Modifier.fillMaxWidth()){Text("OPEN FILES")}
                         }
-                    }
+                    } }
                     "FILES"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){
                         TextButton(onClick={tab="WORKSPACE"}){Text("← WORKSPACE",color=cyan)}
                         Text("WORKSPACE FILES · ON DEVICE",color=cyan,fontSize=18.sp)
