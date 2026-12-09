@@ -80,7 +80,7 @@ class JarvisUiSmokeTest {
             MainActivity.directAsrInjectionForTests = false
             val instrumentation = InstrumentationRegistry.getInstrumentation()
             val context = instrumentation.targetContext
-            val skipWizard = instrumentation.arguments.getString("skip_first_run_setup_wizard") == "true"
+            val skipWizard = InstrumentationRegistry.getArguments().getString("skip_first_run_setup_wizard") == "true"
             context.getSharedPreferences("jarvis_test_flags", android.content.Context.MODE_PRIVATE)
                 .edit().putBoolean("skip_first_run_setup_wizard", skipWizard).commit()
             check(skipWizard) { "CI must explicitly pass -e skip_first_run_setup_wizard true" }
