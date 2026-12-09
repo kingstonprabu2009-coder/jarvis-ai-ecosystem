@@ -1131,6 +1131,7 @@ class JarvisUiSmokeTest {
         val secondDone = CountDownLatch(1)
         val thirdDone = CountDownLatch(1)
         val fallbacks = CopyOnWriteArrayList<String>()
+        val serverSockets = CopyOnWriteArrayList<WebSocket>()
         fun audioAndComplete(socket: WebSocket) {
             socket.send(JSONObject().put("type", "audio_chunk").put("sample_rate_hz", 24000).put("channels", 1)
                 .put("encoding", "pcm_s16le").put("data", android.util.Base64.encodeToString(byteArrayOf(0, 0, 0, 0), android.util.Base64.NO_WRAP)).toString())
@@ -1138,6 +1139,7 @@ class JarvisUiSmokeTest {
         }
         fun mockConnection(index: Int) = MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                serverSockets += webSocket
                 webSocket.send("{\"type\":\"ready\"}")
                 if (index == 1) {
                     webSocket.send("{\"type\":\"connection_go_away\",\"time_left\":\"60s\"}")
@@ -1156,6 +1158,12 @@ class JarvisUiSmokeTest {
                     index == 3 && value == "Retry after Gemini error" -> audioAndComplete(webSocket)
                     index == 2 && value == "Continue after network drop" -> audioAndComplete(webSocket)
                 }
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                serverSockets.remove(webSocket)
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                serverSockets.remove(webSocket)
             }
         })
         server.enqueue(mockConnection(1))
@@ -1181,8 +1189,21 @@ class JarvisUiSmokeTest {
             check(server.requestCount == 3) { "Expected three WebSocket upgrades (initial, onClosed reconnect, active-turn retry), got ${server.requestCount}; events=$events" }
             client.stopSession()
         } finally {
+            client.stopSession()
             client.close()
-            server.shutdown()
+            // Release every server-side WebSocket before MockWebServer shuts down its dispatcher.
+            serverSockets.toList().forEach { it.close(1000, "TEST10 fixture cleanup") }
+            val cleanupDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (serverSockets.isNotEmpty() && System.nanoTime() < cleanupDeadline) {
+                Thread.sleep(25)
+            }
+            try {
+                check(serverSockets.isEmpty()) {
+                    "TEST10 cleanup left ${serverSockets.size} MockWebServer WebSocket connection(s) open"
+                }
+            } finally {
+                server.shutdown()
+            }
         }
     }
 
