@@ -336,7 +336,11 @@ class GeminiLiveVoiceClient(
         socket = null
         audioExecutor.execute {
             releaseTrack()
-            main.post { turn.onFallback(reason) }
+            if (reason == "superseded") {
+                android.util.Log.i("JarvisGeminiLive", "previous turn superseded by a newer reply; no user-visible error")
+            } else {
+                main.post { turn.onFallback(reason) }
+            }
         }
     }
 

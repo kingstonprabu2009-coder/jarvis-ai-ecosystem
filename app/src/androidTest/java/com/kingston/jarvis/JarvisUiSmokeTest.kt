@@ -1240,4 +1240,49 @@ class JarvisUiSmokeTest {
         }
     }
 
+
+    @Test fun test12SupersededGeminiTurnDoesNotSurfaceAsFallback() {
+        val fixture = createFakeGeminiWebSocketFixture()
+        val server = fixture.server
+        val oldFallback = AtomicReference("")
+        val newDone = CountDownLatch(1)
+        val serverSockets = CopyOnWriteArrayList<WebSocket>()
+        fun responseConnection(completeNewTurn: Boolean) = MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                serverSockets += webSocket
+                webSocket.send("{\"type\":\"ready\"}")
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val message = JSONObject(text)
+                if (completeNewTurn && message.optString("type") == "text" && message.optString("text") == "new reply") {
+                    webSocket.send(JSONObject().put("type", "audio_chunk").put("sample_rate_hz", 24000)
+                        .put("channels", 1).put("encoding", "pcm_s16le")
+                        .put("data", android.util.Base64.encodeToString(byteArrayOf(0, 0, 0, 0), android.util.Base64.NO_WRAP)).toString())
+                    webSocket.send("{\"type\":\"turn_complete\"}")
+                }
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { serverSockets.remove(webSocket) }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { serverSockets.remove(webSocket) }
+        })
+        server.enqueue(responseConnection(false))
+        server.enqueue(responseConnection(true))
+        val client = GeminiLiveVoiceClient(InstrumentationRegistry.getInstrumentation().targetContext,
+            { fixture.endpoint }, { "fake-gemini-ci-token" }, 10L, fixture.client)
+        try {
+            client.speak("old reply", { _ -> }, {}, { oldFallback.set(it) })
+            client.speak("new reply", { _ -> }, { newDone.countDown() }, { oldFallback.set("new:$it") })
+            check(newDone.await(15, TimeUnit.SECONDS)) { "Newer Gemini turn did not complete" }
+            check(oldFallback.get().isBlank()) { "Harmless supersede surfaced as a user-visible error: ${oldFallback.get()}" }
+        } finally {
+            client.close()
+            serverSockets.toList().forEach { it.close(1000, "supersede test cleanup") }
+            val cleanupDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (serverSockets.isNotEmpty() && System.nanoTime() < cleanupDeadline) Thread.sleep(25)
+            try {
+                check(serverSockets.isEmpty()) { "Supersede fixture cleanup left ${serverSockets.size} WebSocket connection(s) open" }
+            } finally {
+                server.shutdown()
+            }
+        }
+    }
 }

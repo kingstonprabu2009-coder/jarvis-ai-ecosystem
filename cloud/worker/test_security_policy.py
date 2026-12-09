@@ -222,3 +222,12 @@ def test_gemini_live_benchmark_gate_requires_median_2000_and_p90_2500():
     assert 'gate_median_ms:gateMedian,gate_p90_ms:gateP90' in section
     assert 'gateMedian<=2000&&gateP90<=2500' in section
     assert 'gateP90<=2000' not in section
+
+
+def test_gemini_live_uses_male_charon_voice_and_chennai_truthful_persona():
+    assert 'JARVIS_GEMINI_VOICE_NAME = "Charon"' in WRANGLER
+    assert '||"Charon"' in SOURCE
+    assert 'voice_name:(env.JARVIS_GEMINI_VOICE_NAME||"Charon").trim()' in SOURCE
+    assert 'natural Chennai Tamil' in SOURCE
+    assert 'Say “done/completed” only after the action actually succeeds and is verified' in SOURCE
+    assert 'Kore' not in SOURCE

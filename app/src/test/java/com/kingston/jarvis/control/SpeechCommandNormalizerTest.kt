@@ -80,6 +80,12 @@ class SpeechCommandNormalizerTest {
         assertEquals("இது கேக்குதா?", com.kingston.jarvis.voice.TamilSpeechText.normalizeAsrTranscript("இது கேக்குதா?"))
     }
 
+    @Test fun asrTranscriptPathPreservesMixedTamilEnglishContentAndDoesNotRewriteEmbeddedWakeAliases() {
+        assertEquals("ரதிமா songs", SpeechCommandNormalizer.correctAsrTranscript("ரதிமா songs"))
+        assertEquals("நான் Jarvi songs கேட்டேன்", SpeechCommandNormalizer.correctAsrTranscript("நான் Jarvi songs கேட்டேன்"))
+        assertEquals("Jarvi songs", SpeechCommandNormalizer.correctAsrTranscript("Jarvi songs"))
+    }
+
     @Test fun commandModeTamilPhoneticsCorrectOnlyHighConfidenceCandidates() {
         assertEquals("கீழப்போ", SpeechCommandNormalizer.normalizeCommand("கீழப்பம்"))
         assertEquals("YouTube open", SpeechCommandNormalizer.normalizeCommand("YouTube open பண்ணேன்"))

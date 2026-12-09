@@ -884,7 +884,7 @@ class MainActivity:ComponentActivity(){
         }
     }
     val submitTranscript:(Int,TranscriptCapture,String)->Unit = submit@{ sessionId, capture, detail ->
-        val transcript=SpeechCommandNormalizer.correctForDisplay(capture.text)
+        val transcript=SpeechCommandNormalizer.correctAsrTranscript(capture.text)
         val previousJarvisReply=liveTranscript.lastOrNull{it.second!="Listening…" && it.second!="thinking…" && it.second!="Thinking…"}?.second.orEmpty()
         val correctedCapture=capture.copy(text=transcript)
         val speechEndAtMs=capture.speechEndAtMs.takeIf{it>0L} ?: (SystemClock.elapsedRealtime()-capture.finalizationMs).coerceAtLeast(0L)
@@ -1326,6 +1326,9 @@ class MainActivity:ComponentActivity(){
                                 logVoiceEvent("tts_start","Gemini Live first PCM chunk ${latency}ms")
                                 logLiveAudioRoute("Gemini Live PCM active")
                                 turnTiming.markFirstAudio(SystemClock.elapsedRealtime())
+                                val phoneLatency=turnTiming.snapshot()
+                                logVoiceEvent("phone_latency", "mic_end_to_first_audio_ms=${phoneLatency.endSpeechToFirstAudioMs ?: "n/a"} end_speech_to_send_ms=${phoneLatency.endSpeechToSendMs ?: "n/a"} send_to_first_delta_ms=${phoneLatency.sendToFirstDeltaMs ?: "n/a"} first_delta_to_first_audio_ms=${phoneLatency.firstDeltaToFirstAudioMs ?: "n/a"}")
+                                liveStageTimings=(liveStageTimings+" · mic end → first audio ${phoneLatency.endSpeechToFirstAudioMs?.let{"${it}ms"}?:"n/a"}").take(700)
                                 voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
                                 logVoiceEvent("state","SPEAKING")
                                 ttsFirstAudioMs=latency
@@ -1593,7 +1596,7 @@ class MainActivity:ComponentActivity(){
                         if(liveSessionActive && liveSessionId==sessionId) captured.fold(
                             onSuccess={result->
                                 val joined=liveUtteranceJoiner.joinNext(result)
-                                val corrected=com.kingston.jarvis.control.SpeechCommandNormalizer.correctForDisplay(joined.text)
+                                val corrected=com.kingston.jarvis.control.SpeechCommandNormalizer.correctAsrTranscript(joined.text)
                                 val knownCommand=com.kingston.jarvis.control.DeviceCommandParser.parse(corrected)?.isNotEmpty()==true || com.kingston.jarvis.voice.LocalCommandRouter.answer(corrected)!=null
                                 if(com.kingston.jarvis.voice.TinyUtterancePolicy.shouldIgnore(corrected,knownCommand)){
                                     logVoiceEvent("ignored", "too short · chars=${corrected.trim().length}")
@@ -1628,7 +1631,7 @@ class MainActivity:ComponentActivity(){
                                 cloud.transcribeAudio(wav){ok,transcript,detail->main.post{
                                     if(liveSessionActive && liveSessionId==sessionId) {
                                         if(ok) {
-                                            val corrected=com.kingston.jarvis.control.SpeechCommandNormalizer.correctForDisplay(transcript)
+                                            val corrected=com.kingston.jarvis.control.SpeechCommandNormalizer.correctAsrTranscript(transcript)
                                             val knownCommand=com.kingston.jarvis.control.DeviceCommandParser.parse(corrected)?.isNotEmpty()==true || com.kingston.jarvis.voice.LocalCommandRouter.answer(corrected)!=null
                                             if(com.kingston.jarvis.voice.TinyUtterancePolicy.shouldIgnore(corrected,knownCommand)){
                                                 logVoiceEvent("ignored", "too short · chars=${corrected.trim().length}")
