@@ -885,6 +885,7 @@ class MainActivity:ComponentActivity(){
     }
     val submitTranscript:(Int,TranscriptCapture,String)->Unit = submit@{ sessionId, capture, detail ->
         val transcript=SpeechCommandNormalizer.correctAsrTranscript(capture.text)
+        if (BuildConfig.DEBUG) android.util.Log.i("JarvisAsrTrace", "final_normalized=${transcript.take(240)} source_chars=${capture.text.length}")
         val previousJarvisReply=liveTranscript.lastOrNull{it.second!="Listening…" && it.second!="thinking…" && it.second!="Thinking…"}?.second.orEmpty()
         val correctedCapture=capture.copy(text=transcript)
         val speechEndAtMs=capture.speechEndAtMs.takeIf{it>0L} ?: (SystemClock.elapsedRealtime()-capture.finalizationMs).coerceAtLeast(0L)
@@ -1312,22 +1313,30 @@ class MainActivity:ComponentActivity(){
                     logVoiceEvent("turn_timing", "end_speech_to_send_ms=${endSpeechToSendMs ?: "n/a"}")
                     logVoiceEvent("endpoint", "POST /v1/brain/ask/stream")
                     logVoiceEvent("send", "chars=${transcript.length}")
+                    if (BuildConfig.DEBUG) android.util.Log.i("JarvisAsrTrace", "brain_input=${brainPrompt.take(320)}")
                     var firstModelTokenMs=-1L
                     val streamedReply=StringBuilder()
                     // No spoken filler acknowledgement: the first model sentence is the reply.
                     logVoiceEvent("tts_start", "stream queued")
                     val thinkingWatchdogRef=java.util.concurrent.atomic.AtomicReference<Runnable?>(null)
                     val geminiRetryCount=java.util.concurrent.atomic.AtomicInteger(0)
+                    val firstSentenceText=java.util.concurrent.atomic.AtomicReference("")
+                    val firstSentenceFinished=java.util.concurrent.atomic.AtomicBoolean(false)
+                    val brainFinished=java.util.concurrent.atomic.AtomicBoolean(false)
+                    val finalAnswer=java.util.concurrent.atomic.AtomicReference("")
+                    val remainderStarted=java.util.concurrent.atomic.AtomicBoolean(false)
+                    val maybeSpeakRemainder=java.util.concurrent.atomic.AtomicReference<() -> Unit>({})
                     val onGeminiFirstAudio:(Long)->Unit = {latency->
                         main.post{
                             if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
-                                thinkingWatchdogRef.get()?.let{main.removeCallbacks(it)}
+                                if (brainFinished.get()) thinkingWatchdogRef.get()?.let{main.removeCallbacks(it)}
                                 ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,SystemClock.elapsedRealtime(),streamedReply.toString()))
                                 logVoiceEvent("tts_start","Gemini Live first PCM chunk ${latency}ms")
                                 logLiveAudioRoute("Gemini Live PCM active")
                                 turnTiming.markFirstAudio(SystemClock.elapsedRealtime())
                                 val phoneLatency=turnTiming.snapshot()
                                 logVoiceEvent("phone_latency", "mic_end_to_first_audio_ms=${phoneLatency.endSpeechToFirstAudioMs ?: "n/a"} end_speech_to_send_ms=${phoneLatency.endSpeechToSendMs ?: "n/a"} send_to_first_delta_ms=${phoneLatency.sendToFirstDeltaMs ?: "n/a"} first_delta_to_first_audio_ms=${phoneLatency.firstDeltaToFirstAudioMs ?: "n/a"}")
+                                if (BuildConfig.DEBUG) android.util.Log.i("JarvisPhoneLatency", "mic_end_to_first_audio_ms=${phoneLatency.endSpeechToFirstAudioMs ?: "n/a"} end_speech_to_send_ms=${phoneLatency.endSpeechToSendMs ?: "n/a"} send_to_first_delta_ms=${phoneLatency.sendToFirstDeltaMs ?: "n/a"} first_delta_to_first_audio_ms=${phoneLatency.firstDeltaToFirstAudioMs ?: "n/a"}")
                                 liveStageTimings=(liveStageTimings+" · mic end → first audio ${phoneLatency.endSpeechToFirstAudioMs?.let{"${it}ms"}?:"n/a"}").take(700)
                                 voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
                                 logVoiceEvent("state","SPEAKING")
@@ -1357,6 +1366,10 @@ class MainActivity:ComponentActivity(){
                             }
                         }
                     }
+                    val onFirstSentenceComplete:()->Unit = {
+                        firstSentenceFinished.set(true)
+                        maybeSpeakRemainder.get().invoke()
+                    }
                     lateinit var onGeminiFallback:(String)->Unit
                     onGeminiFallback = {reason->
                         main.post{
@@ -1365,10 +1378,13 @@ class MainActivity:ComponentActivity(){
                                 logVoiceEvent("gemini_error","reason=$reason · retry=$attempt/1")
                                 voiceOutputStatus="GEMINI LIVE ERROR: $reason · ${if(attempt<=1)"retrying" else "retry failed"}"
                                 audioOutputStatus="AUDIO OUTPUT: Gemini Live unavailable"
-                                if(attempt<=1 && streamedReply.isNotBlank()) {
+                                val firstSentence=firstSentenceText.get()
+                                val retryText=if(remainderStarted.get()) com.kingston.jarvis.voice.VoiceReplyChunker.remainder(finalAnswer.get(),firstSentence) else firstSentence.ifBlank{streamedReply.toString()}
+                                val retryComplete=if(firstSentence.isNotBlank() && !remainderStarted.get()) onFirstSentenceComplete else onGeminiComplete
+                                if(attempt<=1 && retryText.isNotBlank()) {
                                     main.postDelayed({
                                         if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get())
-                                            geminiLive.speak(streamedReply.toString(),onGeminiFirstAudio,onGeminiComplete,onGeminiFallback)
+                                            geminiLive.speak(retryText,onGeminiFirstAudio,retryComplete,onGeminiFallback)
                                     },700L)
                                 } else {
                                     showLiveReplyFailure(transcript,"Gemini Live audio failed: $reason")
@@ -1377,6 +1393,20 @@ class MainActivity:ComponentActivity(){
                                     liveUtteranceJoiner.finishReply()
                                     retryListening(sessionId,1200L)
                                 }
+                            }
+                        }
+                    }
+                    maybeSpeakRemainder.set {
+                        if (brainFinished.get() && firstSentenceFinished.get() && remainderStarted.compareAndSet(false,true)) {
+                            val full=finalAnswer.get()
+                            val first=firstSentenceText.get()
+                            val remainder=if(full.startsWith(first)) com.kingston.jarvis.voice.VoiceReplyChunker.remainder(full,first) else ""
+                            if (remainder.isNotBlank()) {
+                                logVoiceEvent("tts_queue", "remaining reply chars=${remainder.length}")
+                                if (BuildConfig.DEBUG) android.util.Log.i("JarvisAsrTrace", "gemini_live_text=${remainder.take(320)}")
+                                geminiLive.speak(remainder,onGeminiFirstAudio,onGeminiComplete,onGeminiFallback)
+                            } else {
+                                onGeminiComplete()
                             }
                         }
                     }
@@ -1431,6 +1461,18 @@ class MainActivity:ComponentActivity(){
                                 val index=items.indexOfLast{it.first==transcript && it.second!="Listening…"}
                                 if(index>=0) items[index]=transcript to streamedReply.toString() else items.add(transcript to streamedReply.toString())
                                 liveTranscript=items.takeLast(100)
+                                if (firstSentenceText.get().isBlank()) {
+                                    val firstSentence=com.kingston.jarvis.voice.VoiceReplyChunker.firstCompleteSentence(streamedReply.toString())
+                                    if (firstSentence!=null && firstSentenceText.compareAndSet("",firstSentence)) {
+                                        val sentenceReadyMs=SystemClock.elapsedRealtime()-cloudStarted
+                                        logVoiceEvent("tts_queue", "first complete sentence ready ${sentenceReadyMs}ms · chars=${firstSentence.length}")
+                                        if (BuildConfig.DEBUG) {
+                                            android.util.Log.i("JarvisPhoneLatency", "brain_first_sentence_ready_ms=$sentenceReadyMs")
+                                            android.util.Log.i("JarvisAsrTrace", "gemini_live_text=${firstSentence.take(320)}")
+                                        }
+                                        geminiLive.speak(firstSentence,onGeminiFirstAudio,onFirstSentenceComplete,onGeminiFallback)
+                                    }
+                                }
                             }
                         }
                         }
@@ -1473,16 +1515,16 @@ class MainActivity:ComponentActivity(){
                                     if(replyEpoch==liveReplyGeneration.get()) activeSpeechText=answer
                                     streamedReply.setLength(0)
                                     streamedReply.append(answer)
-                                    if(streamedReply.isBlank()) {
-                                        streamedReply.append(answer)
-                                        val items=liveTranscript.toMutableList()
-                                        val index=items.indexOfLast{it.first==transcript && it.second!="Listening…"}
-                                        if(index>=0) items[index]=transcript to answer else items.add(transcript to answer)
-                                        liveTranscript=items.takeLast(100)
-                                    }
+                                    finalAnswer.set(answer)
+                                    brainFinished.set(true)
                                     if(replyEpoch==liveReplyGeneration.get()) {
                                         mode=3
-                                        geminiLive.speak(answer,onGeminiFirstAudio,onGeminiComplete,onGeminiFallback)
+                                        if (firstSentenceText.get().isNotBlank()) {
+                                            maybeSpeakRemainder.get().invoke()
+                                        } else {
+                                            if (BuildConfig.DEBUG) android.util.Log.i("JarvisAsrTrace", "gemini_live_text=${answer.take(320)}")
+                                            geminiLive.speak(answer,onGeminiFirstAudio,onGeminiComplete,onGeminiFallback)
+                                        }
                                     }
                                 }
                             }
@@ -1863,6 +1905,7 @@ class MainActivity:ComponentActivity(){
                                     liveSessionId=voiceSessionGate.start()
                                     liveSessionActive=true
                                     ownsLiveSession=true
+                                    geminiLive.prepare()
                                     LiveSessionRuntime.activate(
                                         stop={stopVoiceSession()},
                                         releaseWhenDisposed={geminiLive.close();micCapture.shutdown();sherpaAsr.release()}

@@ -145,9 +145,10 @@ class SherpaTamilAsr(context: Context) {
             "JarvisSherpaAsr", "Per-chunk decode budget reached; iterations=${result.iterations}"
         )
     }
-    fun text(stream: OnlineStream): String = TamilSpeechText.normalizeAsrTranscript(
+    fun rawText(stream: OnlineStream): String =
         nativeCall("recognizer.getResult") { requireNotNull(recognizer).getResult(stream).text }
-    )
+
+    fun text(stream: OnlineStream): String = TamilSpeechText.normalizeAsrTranscript(rawText(stream))
     fun isEndpoint(stream: OnlineStream): Boolean = nativeCall("recognizer.isEndpoint") {
         requireNotNull(recognizer).isEndpoint(stream)
     }
@@ -186,7 +187,10 @@ class SherpaTamilAsr(context: Context) {
                     if (frameElapsed < 20L) android.os.SystemClock.sleep(20L - frameElapsed)
                 }
             }
-            decodedText = runCatching { text(stream).trim() }.getOrDefault("")
+            decodedText = runCatching { rawText(stream).trim() }.getOrDefault("")
+            if (appContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+                android.util.Log.i("JarvisAsrTrace", "raw_final=${decodedText.take(240)}")
+            }
         } catch (error: Exception) {
             android.util.Log.w("JarvisSherpaAsr", "Finalization stopped; retaining partial transcript", error)
         } finally {

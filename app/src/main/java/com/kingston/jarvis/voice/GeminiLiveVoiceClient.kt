@@ -53,6 +53,7 @@ class GeminiLiveVoiceClient(
     private var reconnectTask: Runnable? = null
     private val contextTurns = ArrayDeque<String>()
     private var reconnectStartedAt = 0L
+    private var socketConnectStartedAt = 0L
 
     private data class Turn(
         val epoch: Long,
@@ -66,6 +67,14 @@ class GeminiLiveVoiceClient(
         var timeout: Runnable? = null,
         var reconnectAttempts: Int = 0,
     )
+
+    override fun prepare() {
+        synchronized(lock) {
+            if (closed || ready || socket != null) return
+            android.util.Log.i("JarvisGeminiLive", "preconnect_started before first voice reply")
+            connectLocked()
+        }
+    }
 
     override fun speak(
         text: String,
@@ -114,6 +123,7 @@ class GeminiLiveVoiceClient(
             active?.let { finishFallbackLocked(it, "invalid_worker_endpoint") }
             return
         }
+        socketConnectStartedAt = android.os.SystemClock.elapsedRealtime()
         val ws = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 synchronized(lock) {
@@ -132,6 +142,7 @@ class GeminiLiveVoiceClient(
                     "ready" -> synchronized(lock) {
                         if (closed || socket !== webSocket) return@synchronized
                         ready = true
+                        android.util.Log.i("JarvisGeminiLive", "worker_socket_ready handshake_ms=${(android.os.SystemClock.elapsedRealtime()-socketConnectStartedAt).coerceAtLeast(0L)}")
                         connectTimeout?.let(main::removeCallbacks); connectTimeout = null
                         val turn = pending
                         pending = null
