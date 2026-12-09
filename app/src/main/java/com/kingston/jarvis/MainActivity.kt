@@ -27,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -49,6 +51,8 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
@@ -129,8 +133,8 @@ import com.kingston.jarvis.voice.VoiceEngine
 import com.kingston.jarvis.voice.LiveVoiceForegroundService
 import com.kingston.jarvis.voice.LiveSessionRuntime
 import com.kingston.jarvis.voice.MicrophoneCapture
-import com.kingston.jarvis.voice.TranscriptCapture
 import com.kingston.jarvis.voice.SherpaTamilAsr
+import com.kingston.jarvis.voice.TranscriptCapture
 import com.kingston.jarvis.voice.LocalCommandRouter
 import com.kingston.jarvis.voice.VoiceSessionGate
 import com.kingston.jarvis.voice.VoiceStage
@@ -138,6 +142,8 @@ import com.kingston.jarvis.voice.LiveDiagnosticsLog
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 
 private val bg=Color(0xFF030811)
 private val panel=Color(0xFF0A1728)
@@ -353,10 +359,30 @@ class MainActivity:ComponentActivity(){
         getSharedPreferences("jarvis_daily_commands_v1",MODE_PRIVATE).edit().remove("pending_action").remove("pending_number").remove("pending_text").remove("contact_candidates").apply()
         getSharedPreferences("jarvis_reference_style_library_v1",MODE_PRIVATE).edit().remove("pending_delete").apply()
         getSharedPreferences("jarvis_watch_learn_v1",MODE_PRIVATE).edit().putBoolean("discard_pending",false).putBoolean("learn_active",false).apply()
-        setContent{JarvisApp(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFolder={pickWorkspaceFolder.launch(null)},workspaceFolderRevision=workspaceFolderRevision,selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f},onAsrCreated={debugSherpaAsr=it})}}
+        setContent{JarvisApp(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFolder={pickWorkspaceFolder.launch(null)},workspaceFolderRevision=workspaceFolderRevision,selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f})}}
 }
 
-@Composable private fun JarvisApp(onPickVideo:()->Unit,onPickOverlayVideo:()->Unit,onPickSfx:()->Unit,onPickWorkspaceFolder:()->Unit,workspaceFolderRevision:Int,selectedVideoUris:List<Uri>,selectedOverlayVideoUris:List<Uri>,onOverlayVideoConsumed:()->Unit,selectedSfxUris:List<Uri>,onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit,onAsrCreated:(SherpaTamilAsr)->Unit){
+@Composable private fun AttachmentThumbnail(uri: Uri, onClick: () -> Unit, large: Boolean = false) {
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val bitmap by produceState<Bitmap?>(initialValue=null,key1=uri) {
+        value=withContext(Dispatchers.IO) {
+            runCatching {
+                val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                context.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,bounds)}
+                val longest=maxOf(bounds.outWidth,bounds.outHeight).coerceAtLeast(1)
+                val sample=generateSequence(1){it*2}.takeWhile{longest/it>1024}.lastOrNull() ?: 1
+                val options=BitmapFactory.Options().apply{inSampleSize=sample.coerceAtLeast(1)}
+                context.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,options)}
+            }.getOrNull()
+        }
+    }
+    if(bitmap!=null) Image(bitmap=bitmap!!.asImageBitmap(),contentDescription="Attached photo preview",
+        modifier=Modifier.size(if(large) 300.dp else 56.dp).clickable(onClick=onClick),
+        contentScale=ContentScale.Fit)
+    else if(!large) Text("PHOTO",color=cyan,fontSize=9.sp,modifier=Modifier.clickable(onClick=onClick).padding(8.dp))
+}
+
+@Composable private fun JarvisApp(onPickVideo:()->Unit,onPickOverlayVideo:()->Unit,onPickSfx:()->Unit,onPickWorkspaceFolder:()->Unit,workspaceFolderRevision:Int,selectedVideoUris:List<Uri>,selectedOverlayVideoUris:List<Uri>,onOverlayVideoConsumed:()->Unit,selectedSfxUris:List<Uri>,onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,renderStatus:String,onOrbCreated:(OrbView)->Unit,onFrameMetrics:(Float,Int)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     var backupStatus by remember{mutableStateOf("No local backup yet")}
     var pendingRestoreJson by remember{mutableStateOf<String?>(null)}
@@ -512,7 +538,8 @@ class MainActivity:ComponentActivity(){
     var localEditInProgress by remember{mutableStateOf(false)}
     var chatAttachmentStatus by remember{mutableStateOf("")}
     var chatAttachmentMenu by remember{mutableStateOf(false)}
-    var chatAttachmentConsent by remember{mutableStateOf(false)}
+    var previewAttachmentUri by remember{mutableStateOf<Uri?>(null)}
+    val chatImageAttachments=remember{mutableStateMapOf<String,List<Uri>>()}
     var chatSources by remember{mutableStateOf(emptyList<KnowledgeSource>())}
     val chatScope=rememberCoroutineScope()
     var memoryDrafts by remember{mutableStateOf(emptyMap<Int,String>())}
@@ -585,7 +612,7 @@ class MainActivity:ComponentActivity(){
     var writeSettingsGranted by remember{mutableStateOf(android.provider.Settings.System.canWrite(context))}
     var showMicExplanation by remember{mutableStateOf(false)}
     var micStepStatus by remember{mutableStateOf(if(micPermissionGranted)"MIC: Permission granted · waiting for capture" else "MIC: Permission not granted")}
-    var sttStepStatus by remember{mutableStateOf("STT: On-device sherpa-onnx Tamil streaming")}
+    var sttStepStatus by remember{mutableStateOf("STT: Gemini Live cloud input transcription")}
     var brainStepStatus by remember{mutableStateOf("CLOUD BRAIN: Waiting for transcript")}
     var voiceOutputStatus by remember{mutableStateOf("GEMINI LIVE: Voice output idle") }
     var audioOutputStatus by remember{mutableStateOf("AUDIO OUTPUT: Idle")}
@@ -601,11 +628,6 @@ class MainActivity:ComponentActivity(){
     var liveSessionId by remember{mutableIntStateOf(0)}
     val micCapture=remember{MicrophoneCapture()}
     val voiceSessionGate=remember{VoiceSessionGate()}
-    val sherpaAsr=remember{SherpaTamilAsr(context).also(onAsrCreated)}
-    var sherpaAsrReady by remember{mutableStateOf(false)}
-    var sherpaPrepareStarted by remember{mutableStateOf(false)}
-    var sherpaPrepareComplete by remember{mutableStateOf(false)}
-    var sherpaAsrStatus by remember{mutableStateOf("Idle · initializes only when LIVE starts")}
     var taskSource by remember{mutableStateOf("None")}
     var taskStatus by remember{mutableStateOf("No task submitted")}
     var taskPlan by remember{mutableStateOf(emptyList<String>())}
@@ -718,10 +740,10 @@ class MainActivity:ComponentActivity(){
             }}
             .build()
     }
-    DisposableEffect(micCapture,sherpaAsr,audioManager,audioFocusRequest,geminiLive){onDispose{
+    DisposableEffect(micCapture,audioManager,audioFocusRequest,geminiLive){onDispose{
         setupWizardActive=false
         if(LiveSessionRuntime.isActive && ownsLiveSessionState) LiveSessionRuntime.markActivityDisposed()
-        else { geminiLive.close();audioManager.abandonAudioFocusRequest(audioFocusRequest);micCapture.shutdown();sherpaAsr.release() }
+        else { geminiLive.close();audioManager.abandonAudioFocusRequest(audioFocusRequest);micCapture.shutdown() }
     }}
     val keyboard=LocalSoftwareKeyboardController.current
     val stopVoiceSession:()->Unit = {
@@ -804,7 +826,7 @@ class MainActivity:ComponentActivity(){
             sttStepStatus="STT: Waiting for injected transcript"
             return
         }
-        if (sherpaAsrReady && micCapture.isLiveSessionRunning) {
+        if (micCapture.isLiveSessionRunning) {
             voiceSessionGate.transition(sessionId, VoiceStage.LISTENING)
             logVoiceEvent("state", "LISTENING")
             mode=1
@@ -856,6 +878,7 @@ class MainActivity:ComponentActivity(){
                 }
             }},onFallback={reason->main.post{
                 if(liveSessionActive && liveSessionId==sessionId && (replyEpoch==null || replyEpoch==liveReplyGeneration.get())){
+                    if(reason.equals("superseded",true)) return@post
                     ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
                     retryCount++
                     val retryDelay=(700L shl (retryCount-1).coerceAtMost(4)).coerceAtMost(11_200L)
@@ -1539,6 +1562,34 @@ class MainActivity:ComponentActivity(){
             }
         }
     }
+    DisposableEffect(geminiLive, liveSessionActive, liveSessionId) {
+        if(liveSessionActive) {
+            val inputSession=liveSessionId
+            geminiLive.setInputTranscriptListener { raw -> main.post {
+                val transcript=raw.trim()
+                if(transcript.isNotBlank() && liveSessionActive && liveSessionId==inputSession) {
+                    logVoiceEvent("gemini_input_transcription", "chars=${transcript.length}")
+                    val parsed=com.kingston.jarvis.control.DeviceCommandParser.parse(transcript)?.singleOrNull()
+                    val simplePhoneCommand=(parsed!=null && parsed.type!=com.kingston.jarvis.control.DeviceCommandType.CLARIFY) || com.kingston.jarvis.control.DeviceCommandParser.youtubeSongQuery(transcript)!=null
+                    if(!simplePhoneCommand) {
+                        liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"}+(transcript to "Thinking…")).takeLast(100)
+                        submitTranscript(inputSession, TranscriptCapture(transcript,0.0,-1L,0L,0L,SystemClock.elapsedRealtime()), "Gemini Live input transcription · 16 kHz PCM")
+                    }
+                }
+            } }
+            geminiLive.setFunctionCallListener { id, name, args -> main.post {
+                if(name!="execute_device_command" || id.isBlank()) return@post
+                val spokenCommand=args.optString("command").trim()
+                val song=com.kingston.jarvis.control.DeviceCommandParser.youtubeSongQuery(spokenCommand)
+                val executable=if(song!=null) "search on youtube $song" else spokenCommand
+                val result=runCatching { DeviceActionExecutor.execute(context,executable) }.getOrNull()
+                val message=result?.message ?: "Could not execute that command safely."
+                logVoiceEvent("gemini_function_call", "name=$name · accepted=${result!=null} · result_chars=${message.length}")
+                geminiLive.sendFunctionResponse(id,name,message)
+            } }
+        }
+        onDispose { geminiLive.setInputTranscriptListener {}; geminiLive.setFunctionCallListener { _, _, _ -> } }
+    }
     DisposableEffect(hostActivity, liveSessionActive, liveSessionId, MainActivity.isDirectAsrInjectionEnabled()) {
         if (hostActivity != null && MainActivity.isDirectAsrInjectionEnabled() && liveSessionActive) {
             val injectionSessionId=liveSessionId
@@ -1580,135 +1631,63 @@ class MainActivity:ComponentActivity(){
             if(!granted) {
                 micStepStatus="MIC BLOCKED: Android RECORD_AUDIO permission is not granted."
             } else {
-                if(!MainActivity.isDirectAsrInjectionEnabled() && !sherpaPrepareStarted){
-                    sherpaPrepareStarted=true
-                    val initStartedAt=SystemClock.elapsedRealtime()
-                    sherpaAsrStatus="Preparing · LIVE requested"
-                    android.util.Log.i("JarvisStartup","sherpa_init_start source=live_activation elapsed_since_activity_ms=${initStartedAt-MainActivity.activityCreatedAtMs}")
-                    sherpaAsr.prepare{result->main.post{
-                        val initElapsed=SystemClock.elapsedRealtime()-initStartedAt
-                        sherpaAsrReady=result.isSuccess
-                        sherpaPrepareComplete=true
-                        sherpaAsrStatus=if(result.isSuccess)"Ready · sherpa-onnx Tamil/Tanglish streaming · 320 ms chunks" else "Unavailable · ${result.exceptionOrNull()?.message?:"model load failed"} · Cloud Whisper fallback"
-                        android.util.Log.i("JarvisStartup","sherpa_init_complete success=${result.isSuccess} elapsed_ms=$initElapsed fallback=${!result.isSuccess}")
-                        if(liveSessionActive) startVoiceCapture()
-                    }}
-                    return@capture
-                }
-                if(!MainActivity.isDirectAsrInjectionEnabled() && sherpaPrepareStarted && !sherpaPrepareComplete){
-                    sherpaAsrStatus="Preparing · LIVE requested"
-                    return@capture
-                }
                 mode=1
-                micStepStatus="MIC: Listening · 16 kHz mono"
-                sttStepStatus=if(sherpaAsrReady)"STT: Local sherpa-onnx streaming" else "STT: Preparing · Cloud Whisper fallback available"
-                brainStepStatus="CLOUD BRAIN: Waiting for transcript"
-                voiceOutputStatus="GEMINI LIVE: Waiting for cloud answer"
+                micStepStatus="MIC: Direct 16 kHz PCM stream to Gemini Live"
+                sttStepStatus="STT: Gemini Live input transcription"
+                brainStepStatus="CLOUD BRAIN: Waiting for Gemini transcription"
+                voiceOutputStatus="GEMINI LIVE: Listening for audio input"
                 audioOutputStatus="AUDIO OUTPUT: Idle"
-                liveTranscript=liveTranscript+("Listening…" to "Listening…")
-                if(sherpaAsrReady) {
-                    if (!micCapture.isLiveSessionRunning) micCapture.startLiveSession(
-                        asr=sherpaAsr,
-                        configuredSilenceMs={livePauseMs.get()},
-                        ttsCaptureSnapshot={ttsCaptureState.get()},
-                        onBargeInDecision={decision->main.post{logVoiceEvent("barge_in", "ms_since_tts=${decision.msSinceTtsStart} voiced_ms=${decision.voicedMs} partial_chars=${decision.partialChars} matches_own_tts=${decision.matchesOwnTts} decision=${decision.reason}")}},
-                        onSpeechStarted={main.post{
-                            if(liveSessionActive && liveSessionId==sessionId){
-                                liveTurnStartedMs=SystemClock.elapsedRealtime()
-                                voiceSessionGate.transition(sessionId,VoiceStage.LISTENING)
-                                mode=1
-                                micStepStatus="MIC: Listening · 16 kHz persistent session"
-                                if(responseInFlight){
-                                    geminiLive.cancelTurn()
-                                    ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
-                                    logVoiceEvent("tts_end", "audio interrupted by sustained user speech; reply text stream continues")
-                                    activeSpeechText=null
-                                    micStepStatus="MIC: Sustained user speech · TTS audio interrupted; reply text continues"
-                                    voiceOutputStatus="GEMINI LIVE: Audio interrupted by user; text reply remains active"
-                                    audioOutputStatus="AUDIO OUTPUT: Listening; reply text continues"
-                                    mode=1
-                                }
-                            }
-                        }},
-                        onPartialTranscript={partial->main.post{
-                            logVoiceEvent("partial", "chars=${partial.length}")
-                            if(liveSessionActive && liveSessionId==sessionId) {
-                                val base=if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript.dropLast(1) else liveTranscript
-                                liveTranscript=base+(partial to "Listening…")
-                            }
-                        }},
-                        onAmplitude={amp->main.post{if(liveSessionActive && liveSessionId==sessionId)orbView?.setVoiceAmplitude(amp)}}
-                    ){captured->main.post{
-                        if(liveSessionActive && liveSessionId==sessionId) captured.fold(
-                            onSuccess={result->
-                                val joined=liveUtteranceJoiner.joinNext(result)
-                                val corrected=com.kingston.jarvis.control.SpeechCommandNormalizer.correctAsrTranscript(joined.text)
-                                val knownCommand=com.kingston.jarvis.control.DeviceCommandParser.parse(corrected)?.isNotEmpty()==true || com.kingston.jarvis.voice.LocalCommandRouter.answer(corrected)!=null
-                                if(com.kingston.jarvis.voice.TinyUtterancePolicy.shouldIgnore(corrected,knownCommand)){
-                                    logVoiceEvent("ignored", "too short · chars=${corrected.trim().length}")
-                                    if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
-                                    retryListening(sessionId,250L)
-                                }else{
-                                    micStepStatus="MIC: Captured ${(joined.audioSeconds*10).toInt()/10.0}s · persistent session stream"
-                                    submitTranscript(sessionId,joined,"sherpa-onnx persistent Live stream · 16 kHz")
-                                }
-                            },
-                            onFailure={error->
-                                responseInFlight=false
-                                liveUtteranceJoiner.finishReply()
-                                micStepStatus="MIC/ASR FAILED: ${error.message?:error.javaClass.simpleName}"
-                                sttStepStatus="STT FAILED: local recognizer stopped"
-                                brainStepStatus="CLOUD BRAIN: Not started"
-                                voiceOutputStatus="GEMINI LIVE: Not started"
-                                audioOutputStatus="AUDIO OUTPUT: Not started"
-                                if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
-                                mode=5
-                                retryListening(sessionId, 900L)
-                            }
-                        )
-                    }}
-                } else {
-                    micStepStatus="MIC: Capturing for temporary cloud STT fallback"
-                    micCapture.captureWav(onAmplitude={amp->main.post{if(liveSessionActive && liveSessionId==sessionId)orbView?.setVoiceAmplitude(amp)}}){captured->main.post{
-                        if(liveSessionActive && liveSessionId==sessionId) captured.fold(
-                            onSuccess={wav->
-                                micStepStatus="MIC: Captured ${wav.size} WAV bytes · 16 kHz mono"
-                                sttStepStatus="STT: Cloudflare Whisper fallback"
-                                cloud.transcribeAudio(wav){ok,transcript,detail->main.post{
+                if (!micCapture.isLiveSessionRunning) {
+                    micCapture.startPcmLiveSession(
+                        configuredSilenceMs={livePauseMs.get().coerceAtLeast(1500L)},
+                        onSpeechStarted={
+                            geminiLive.startAudioInput(
+                                onFirstAudio={latency->main.post {
                                     if(liveSessionActive && liveSessionId==sessionId) {
-                                        if(ok) {
-                                            val corrected=com.kingston.jarvis.control.SpeechCommandNormalizer.correctAsrTranscript(transcript)
-                                            val knownCommand=com.kingston.jarvis.control.DeviceCommandParser.parse(corrected)?.isNotEmpty()==true || com.kingston.jarvis.voice.LocalCommandRouter.answer(corrected)!=null
-                                            if(com.kingston.jarvis.voice.TinyUtterancePolicy.shouldIgnore(corrected,knownCommand)){
-                                                logVoiceEvent("ignored", "too short · chars=${corrected.trim().length}")
-                                                if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
-                                                retryListening(sessionId,250L)
-                                            }else submitTranscript(sessionId,TranscriptCapture(transcript,0.0,-1L,0L,0L),detail)
-                                        } else {
-                                            sttStepStatus="STT FAILED: $detail"
-                                            brainStepStatus="CLOUD BRAIN: Not started"
-                                            voiceOutputStatus="GEMINI LIVE: Not started"
-                                            audioOutputStatus="AUDIO OUTPUT: Not started"
-                                            if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
-                                            mode=5
-                                            retryListening(sessionId, 1400L)
-                                        }
+                                        voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                                        voiceOutputStatus="GEMINI LIVE: Speaking · direct audio response"
+                                        audioOutputStatus="AUDIO OUTPUT: Gemini Live PCM playing"
+                                        ttsFirstAudioMs=latency
+                                        ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot(true,SystemClock.elapsedRealtime(),""))
+                                    }
+                                }},
+                                onComplete={main.post {
+                                    if(liveSessionActive && liveSessionId==sessionId) {
+                                        ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
+                                        retryListening(sessionId,250L)
+                                    }
+                                }},
+                                onFallback={reason->main.post {
+                                    if(liveSessionActive && liveSessionId==sessionId) {
+                                        voiceOutputStatus="GEMINI LIVE ERROR: $reason · reconnecting"
+                                        logVoiceEvent("gemini_audio_input_error", reason)
                                     }
                                 }}
-                            },
-                            onFailure={error->
-                                micStepStatus="MIC CAPTURE FAILED: ${error.message?:error.javaClass.simpleName}"
-                                sttStepStatus="STT: Not started"
-                                brainStepStatus="CLOUD BRAIN: Not started"
-                                voiceOutputStatus="GEMINI LIVE: Not started"
-                                audioOutputStatus="AUDIO OUTPUT: Not started"
-                                if(liveTranscript.lastOrNull()?.second=="Listening…")liveTranscript=liveTranscript.dropLast(1)
-                                mode=5
-                                retryListening(sessionId, 1000L)
+                            )
+                            main.post {
+                                if(liveSessionActive && liveSessionId==sessionId) {
+                                    if(responseInFlight) {
+                                        ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
+                                        activeSpeechText=null
+                                        logVoiceEvent("barge_in", "direct PCM input resumed")
+                                    }
+                                    voiceSessionGate.transition(sessionId,VoiceStage.LISTENING)
+                                }
                             }
-                        )
-                    }}
+                        }},
+                        onPcm={pcm->geminiLive.sendAudioPcm16k(pcm)},
+                        onAudioEnd={geminiLive.endAudioInput()},
+                        onAmplitude={amp->main.post{if(liveSessionActive && liveSessionId==sessionId)orbView?.setVoiceAmplitude(amp)}},
+                        onFailure={error->main.post {
+                            if(liveSessionActive && liveSessionId==sessionId) {
+                                micStepStatus="MIC STREAM FAILED: ${error.message?:error.javaClass.simpleName}"
+                                logVoiceEvent("mic_stream_error", error.javaClass.simpleName)
+                                retryListening(sessionId,1200L)
+                            }
+                        }}
+                    )
                 }
+
             }
         }
     }
@@ -1768,7 +1747,7 @@ class MainActivity:ComponentActivity(){
     val chatAttachmentPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){selected->
         selected.forEach{uri->runCatching{context.contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)}}
         chatAttachments=(chatAttachments+selected).distinct().take(4)
-        if(selected.isNotEmpty())chatAttachmentConsent=false
+
         chatAttachmentStatus=if(selected.isEmpty())"" else "${chatAttachments.size} file(s) selected locally"
     }
     LaunchedEffect(tab,authenticated){
@@ -1912,7 +1891,7 @@ class MainActivity:ComponentActivity(){
                                     geminiLive.prepare()
                                     LiveSessionRuntime.activate(
                                         stop={stopVoiceSession()},
-                                        releaseWhenDisposed={geminiLive.close();micCapture.shutdown();sherpaAsr.release()}
+                                        releaseWhenDisposed={geminiLive.close();micCapture.shutdown()}
                                     )
                                     if(MainActivity.isDirectAsrInjectionEnabled() || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) requestNotificationPermissionThenStart()
                                     else if(micPermissionAsked) { stopVoiceSession();micStepStatus="MIC BLOCKED: Open App info → Permissions → Microphone to allow access." }
@@ -1924,7 +1903,7 @@ class MainActivity:ComponentActivity(){
                         if(showMicExplanation) AlertDialog(
                             onDismissRequest={showMicExplanation=false;stopVoiceSession()},
                             title={Text("Microphone permission")},
-                            text={Text("JARVIS listens while Live is active, recognizes speech on-device when the local Tamil model is ready, and sends only the recognized transcript to your configured cloud brain. Silence and background noise are ignored. Allow microphone access to continue.")},
+                            text={Text("JARVIS streams microphone audio directly to Gemini Live for Tamil/Tanglish input transcription while Live is active. Allow microphone access to continue.")},
                             confirmButton={TextButton(onClick={showMicExplanation=false;micPermissionAsked=true;permissionPrefs.edit().putBoolean("microphone_asked",true).apply();micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)}){Text("CONTINUE")}},
                             dismissButton={TextButton(onClick={showMicExplanation=false;stopVoiceSession()}){Text("CANCEL")}}
                         )
@@ -1941,6 +1920,9 @@ class MainActivity:ComponentActivity(){
                                 Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.End){
                                     Text("YOU",color=cyan,fontSize=9.sp)
                                     Text(pair.first,color=Color.White,fontSize=12.sp,modifier=Modifier.fillMaxWidth(.9f).background(Color(0xFF123047),RoundedCornerShape(12.dp)).padding(10.dp))
+                                    chatImageAttachments[pair.first].orEmpty().forEach { imageUri ->
+                                        AttachmentThumbnail(uri=imageUri,onClick={previewAttachmentUri=imageUri})
+                                    }
                                 }
                                 Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.Start){
                                     Text("JARVIS",color=green,fontSize=9.sp)
@@ -1961,7 +1943,7 @@ class MainActivity:ComponentActivity(){
                                                         if(index>=0)updated[index]=retryPrompt to if(ok)answer else "Cloud error: ${if(answer.contains("HTTP 503",true))"Cloud AI is temporarily unavailable (HTTP 503). No answer was generated; please retry." else answer}"
                                                         chatMessages=updated
                                                         if(!privateMode)saveChatHistory(context,chatMessages)
-                                                        if(ok){chatAttachments=emptyList();chatAttachmentStatus="";chatAttachmentConsent=false;reply=answer;modelLabel="CLOUD · $model";taskStatus="Completed · real cloud response received";mode=3}
+                                                        if(ok){chatAttachments=emptyList();chatAttachmentStatus="";reply=answer;modelLabel="CLOUD · $model";taskStatus="Completed · real cloud response received";mode=3}
                                                         else{chatDraft=retryPrompt;chatAttachmentStatus="Cloud request failed again. Your message and selected files remain here; tap RETRY again when ready."}
                                                     }}
                                                 }catch(error:Exception){
@@ -1987,15 +1969,27 @@ class MainActivity:ComponentActivity(){
                                 Text("SELECTED ATTACHMENTS",color=cyan,fontSize=9.sp)
                                 chatAttachments.forEach{uri->
                                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+                                        if(context.contentResolver.getType(uri)?.startsWith("image/")==true){
+                                            AttachmentThumbnail(uri=uri,onClick={previewAttachmentUri=uri})
+                                        }
                                         Text(ChatAttachmentProcessor.displayName(context,uri),color=Color.White,fontSize=10.sp,modifier=Modifier.weight(1f),maxLines=1)
-                                        TextButton(onClick={chatAttachments=chatAttachments.filterNot{it==uri};chatAttachmentConsent=false;chatAttachmentStatus="${chatAttachments.size} file(s) selected locally"}){Text("REMOVE",fontSize=9.sp)}
+                                        TextButton(onClick={chatAttachments=chatAttachments.filterNot{it==uri};chatAttachmentStatus="${chatAttachments.size} file(s) selected locally"}){Text("REMOVE",fontSize=9.sp)}
                                     }
                                 }
                                 if(VideoEditChatIntent.isRequest(chatDraft)||localEditInProgress){
                                     Text("LOCAL VIDEO EDIT MODE · selected videos and Workspace clips stay on this device; no cloud AI or upload is used.",color=green,fontSize=9.sp)
                                 }else{
                                     Text("On SEND, selected content is sent to Cloudflare Workers AI. Videos are analyzed as up to 3 still frames (no audio); PDFs are rendered as up to 3 page previews. TXT, MD, CSV and JSON are supported. Do not attach passwords, OTPs, banking or other private data.",color=muted,fontSize=9.sp)
-                                    Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=chatAttachmentConsent,onCheckedChange={chatAttachmentConsent=it});Text("I understand these selected files will be sent to cloud for analysis.",color=Color.White,fontSize=9.sp)}
+                                }
+                            }
+                        }
+                        previewAttachmentUri?.let { previewUri ->
+                            Dialog(onDismissRequest={previewAttachmentUri=null}) {
+                                Surface(shape=RoundedCornerShape(16.dp),color=panel) {
+                                    Column(Modifier.fillMaxWidth().padding(10.dp),horizontalAlignment=Alignment.End) {
+                                        TextButton(onClick={previewAttachmentUri=null}) { Text("CLOSE") }
+                                        AttachmentThumbnail(uri=previewUri,onClick={},large=true)
+                                    }
                                 }
                             }
                         }
@@ -2015,6 +2009,8 @@ class MainActivity:ComponentActivity(){
                                 val selectedUris=chatAttachments.toList()
                                 val prompt=typedPrompt.ifBlank{"Please inspect and summarize the attached media or file."}
                                 val displayPrompt=prompt+(if(selectedUris.isNotEmpty())"\nAttachments: "+selectedUris.joinToString{ChatAttachmentProcessor.displayName(context,it)} else "")
+                                val selectedImages=selectedUris.filter{context.contentResolver.getType(it)?.startsWith("image/")==true}
+                                if(selectedImages.isNotEmpty())chatImageAttachments[displayPrompt]=selectedImages
                                 if((typedPrompt.isNotEmpty()||selectedUris.isNotEmpty())&&!chatBusy){
                                     val localDeviceCommand=if(selectedUris.isEmpty())com.kingston.jarvis.control.DeviceCommandParser.parse(prompt)?.singleOrNull() else null
                                     val dashboardRequest=localDeviceCommand?.takeIf{it.type==com.kingston.jarvis.control.DeviceCommandType.SHOW_APP_DASHBOARD}
@@ -2100,7 +2096,7 @@ class MainActivity:ComponentActivity(){
                                                     if(!privateMode)saveChatHistory(context,chatMessages)
                                                     taskStatus="CapCut plan prepared · no JARVIS editor export"
                                                     taskPlan=listOf("Open CapCut manually; JARVIS will only use visible, verified CapCut accessibility controls.")+plan.editPlan.steps.map{it.instruction}
-                                                    chatBusy=false;localEditInProgress=false;chatAttachments=emptyList();chatAttachmentConsent=false
+                                                    chatBusy=false;localEditInProgress=false;chatAttachments=emptyList()
                                                     chatAttachmentStatus="Reference analysis and CapCut plan saved locally · no cloud AI or upload used"
                                                 }
                                             }catch(error:Exception){
@@ -2143,7 +2139,7 @@ class MainActivity:ComponentActivity(){
                                                     chatMessages=updated
                                                     if(!privateMode)saveChatHistory(context,chatMessages)
                                                     if(ok){
-                                                        chatAttachments=emptyList();chatAttachmentStatus="";chatAttachmentConsent=false
+                                                        chatAttachments=emptyList();chatAttachmentStatus=""
                                                         val steps=plan?.optJSONArray("steps")
                                                         taskPlan=if(steps!=null)buildList{for(i in 0 until steps.length()){val step=steps.optJSONObject(i)?:continue;add(step.optString("description").ifBlank{"Step ${i+1}"})}}else listOf("Understand request","Send to shared Cloud Brain","Check the real response")
                                                         reply=answer
@@ -2162,7 +2158,7 @@ class MainActivity:ComponentActivity(){
                                         }
                                     }
                                 }
-                            },enabled=!chatBusy&&(chatDraft.isNotBlank()||chatAttachments.isNotEmpty())&&(VideoEditChatIntent.isRequest(chatDraft)||chatAttachments.isEmpty()||chatAttachmentConsent)){
+                            },enabled=!chatBusy&&(chatDraft.isNotBlank()||chatAttachments.isNotEmpty())){
                                 if(chatBusy)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp) else Text("SEND")
                             }
                         }
@@ -2357,7 +2353,7 @@ class MainActivity:ComponentActivity(){
                         Text("Test connection: $testConnectionStatus",color=muted,fontSize=10.sp)
                         TextButton(onClick={val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS voice diagnostics",LiveDiagnosticsLog.snapshot()))}){Text("COPY LAST 200 EVENTS",color=cyan,fontSize=10.sp)}
                         Text(diagnosticsText.takeLast(6000).ifBlank{"No voice events recorded yet."},color=muted,fontSize=8.sp)
-                        Text("Connection: $connectionStatus\nLocal ASR: $sherpaAsrStatus\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $voiceOutputStatus\nAudio: $audioOutputStatus\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker model: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nRender: $renderStatus",color=muted,fontSize=9.sp)
+                        Text("Connection: $connectionStatus\nSpeech recognition: Gemini Live input transcription\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $voiceOutputStatus\nAudio: $audioOutputStatus\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker model: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nRender: $renderStatus",color=muted,fontSize=9.sp)
                         Text("LIVE device performance · NEEDS-USER-TEST",color=cyan,fontSize=11.sp)
                         Text("Orb FPS: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "waiting for live render"}\nGemini first audio: ${ttsFirstAudioMs?.let{"$it ms"}?:"not measured on this device"}\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLIVE stages: $liveStageTimings",color=muted,fontSize=9.sp)
                         TextButton(onClick={orbView?.resetFrameSamples()}){Text("RESET FPS SAMPLE RECORDING",color=cyan,fontSize=9.sp)}

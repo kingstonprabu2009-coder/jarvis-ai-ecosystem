@@ -52,6 +52,8 @@ class GeminiLiveVoiceClient(
     private var connectTimeout: Runnable? = null
     private var reconnectTask: Runnable? = null
     private val contextTurns = ArrayDeque<String>()
+    @Volatile private var inputTranscriptListener: (String) -> Unit = {}
+    @Volatile private var functionCallListener: (String, String, JSONObject) -> Unit = { _, _, _ -> }
     private var reconnectStartedAt = 0L
     private var socketConnectStartedAt = 0L
 
@@ -100,6 +102,38 @@ class GeminiLiveVoiceClient(
         }
     }
 
+    override fun setInputTranscriptListener(listener: (String) -> Unit) { inputTranscriptListener = listener }
+    override fun setFunctionCallListener(listener: (String, String, JSONObject) -> Unit) { functionCallListener = listener }
+    override fun sendFunctionResponse(id: String, name: String, result: String) {
+        synchronized(lock) { if (!closed && ready) socket?.send(JSONObject().put("type", "function_response").put("id", id).put("name", name).put("result", result).toString()) }
+    }
+
+    override fun startAudioInput(onFirstAudio: (Long) -> Unit, onComplete: () -> Unit, onFallback: (String) -> Unit) {
+        val turn = Turn(generation.incrementAndGet(), "", onFirstAudio, onComplete, onFallback)
+        synchronized(lock) {
+            if (closed) { onFallback("voice_session_closed"); return }
+            active?.let { finishFallbackLocked(it, "superseded") }
+            active = turn
+            reconnectStartedAt = 0L
+            if (ready) armTurnTimeout(turn)
+            else if (socket == null) connectLocked()
+            else armConnectTimeout(turn)
+        }
+    }
+
+    override fun sendAudioPcm16k(pcm: ByteArray) {
+        if (pcm.isEmpty() || pcm.size > 60_000 || pcm.size % 2 != 0) return
+        synchronized(lock) {
+            if (!closed && ready) socket?.send(JSONObject().put("type", "audio_chunk")
+                .put("sample_rate_hz", 16000).put("encoding", "pcm_s16le")
+                .put("data", Base64.encodeToString(pcm, Base64.NO_WRAP)).toString())
+        }
+    }
+
+    override fun endAudioInput() {
+        synchronized(lock) { if (!closed && ready) socket?.send(JSONObject().put("type", "audio_end").toString()) }
+    }
+
     private fun workerWebSocketUrl(): String {
         val base = endpoint().trimEnd('/')
         val scheme = when {
@@ -139,21 +173,25 @@ class GeminiLiveVoiceClient(
                 if (socket !== webSocket) return
                 val message = runCatching { JSONObject(text) }.getOrNull() ?: return
                 when (message.optString("type")) {
+                    "input_transcription" -> message.optString("text").takeIf { it.isNotBlank() }?.let { inputTranscriptListener(it) }
+                    "function_call" -> functionCallListener(message.optString("id"), message.optString("name"), runCatching { message.optJSONObject("args") ?: JSONObject() }.getOrDefault(JSONObject()))
                     "ready" -> synchronized(lock) {
                         if (closed || socket !== webSocket) return@synchronized
                         ready = true
+                        active?.takeIf { pending !== it }?.let(::armTurnTimeout)
                         android.util.Log.i("JarvisGeminiLive", "worker_socket_ready handshake_ms=${(android.os.SystemClock.elapsedRealtime()-socketConnectStartedAt).coerceAtLeast(0L)}")
                         connectTimeout?.let(main::removeCallbacks); connectTimeout = null
                         val turn = pending
                         pending = null
                         if (turn != null && active === turn) {
-                            if (turn.reconnectAttempts > 0) {
+                            if (turn.reconnectAttempts > 0 && turn.text.isNotBlank()) {
                                 contextTurns.takeLast(12).forEach { prior ->
                                     webSocket.send(JSONObject().put("type", "context").put("text", prior).toString())
                                 }
                                 android.util.Log.i("JarvisGeminiLive", "reconnected context_turns=${contextTurns.size} reconnect_ms=${android.os.SystemClock.elapsedRealtime()-reconnectStartedAt} attempts=${turn.reconnectAttempts}")
                             }
-                            if (webSocket.send(JSONObject().put("type", "text").put("text", turn.text).toString())) armTurnTimeout(turn)
+                            if (turn.text.isBlank()) armTurnTimeout(turn)
+                            else if (webSocket.send(JSONObject().put("type", "text").put("text", turn.text).toString())) armTurnTimeout(turn)
                             else scheduleReconnectLocked(turn, "send_failed")
                         }
                     }
@@ -320,7 +358,7 @@ class GeminiLiveVoiceClient(
                     turn.finished = true
                     turn.timeout?.let(main::removeCallbacks)
                     active = null
-                    contextTurns.addLast(turn.text)
+                    if (turn.text.isNotBlank()) contextTurns.addLast(turn.text)
                     while (contextTurns.size > 12) contextTurns.removeFirst()
                     reconnectStartedAt = 0L
                     releaseTrack()

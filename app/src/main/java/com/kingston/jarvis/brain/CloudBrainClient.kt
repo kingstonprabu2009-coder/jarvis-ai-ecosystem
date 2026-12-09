@@ -558,7 +558,11 @@ class CloudBrainClient(context: Context) {
             val stream=if(code in 200..299)c.inputStream else c.errorStream
             val text=stream?.bufferedReader()?.use{it.readText()}?: "{}"
             val obj=JSONObject(text)
-            if(code !in 200..299)throw IllegalStateException("HTTP $code: "+obj.optString("limit_message").ifBlank{obj.optString("error").ifBlank{obj.optString("answer","Cloud request failed")}})
+            if(code !in 200..299){
+                val message=obj.optString("limit_message").ifBlank{obj.optString("error").ifBlank{obj.optString("answer","Cloud request failed")}}
+                val providerDetail=obj.optString("provider_error_detail").takeIf{it.isNotBlank()}
+                throw IllegalStateException("HTTP $code: "+message+(providerDetail?.let{" · provider detail: $it"}?:""))
+            }
             if(path=="/v1/brain/ask")logDashboardUsage("brain_ask",0,obj.optInt("used_neurons",-1),"ok")
             return obj
         }catch(error:Exception){
