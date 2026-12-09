@@ -367,10 +367,11 @@ export async function runWorkersAiStreamWithFirstTokenFallback(env:Env,model:str
  let primary:ReadableStream<Uint8Array>|null=null,creationTimer:any=null;
  await Promise.race([primaryPromise.then(stream=>{primary=stream;}),new Promise<void>(resolve=>{creationTimer=setTimeout(resolve,Math.max(1,1500-(Date.now()-started)));})]).finally(()=>{if(creationTimer!==null)clearTimeout(creationTimer);});
  const fallback=async(triggerMs:number):Promise<BrainStreamSelection>=>{
-  const fallbackModel=fallbackModelFor(env,model);
+  const fallbackModel=(env.JARVIS_FAST_FALLBACK_MODEL||FALLBACK_MODEL_DEFAULT).trim();
   if(!fallbackModel||fallbackModel===model)throw new Error("BRAIN_FAST_FALLBACK_MODEL_INVALID");
+  const fallbackInputs={...inputs};delete fallbackInputs.reasoning_effort;delete fallbackInputs.chat_template_kwargs;
   console.warn("JARVIS_BRAIN_FAST_FALLBACK",JSON.stringify({primary_model:model,fallback_model:fallbackModel,threshold_ms:1500,fallback_trigger_ms:triggerMs}));
-  return {stream:await runWorkersAiStream(env,fallbackModel,fallbackInputsFor(inputs)),model:fallbackModel,fallback:true,fallback_trigger_ms:triggerMs,first_token_ms:null};
+  return {stream:await runWorkersAiStream(env,fallbackModel,fallbackInputs),model:fallbackModel,fallback:true,fallback_trigger_ms:triggerMs,first_token_ms:null};
  };
  const activePrimary=primary as ReadableStream<Uint8Array>|null;
  if(!activePrimary){
