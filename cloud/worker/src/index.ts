@@ -283,7 +283,7 @@ function geminiLiveSetup(env:Env,handle:string|null){
   generationConfig:{responseModalities:["AUDIO"],speechConfig:{languageCode:"ta-IN",voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}},
   inputAudioTranscription:{},
   tools:[{functionDeclarations:[{name:"execute_device_command",description:"Execute one simple, safe phone command through JARVIS on-device command parser and accessibility controls. Use for opening an installed app such as CapCut, opening YouTube and searching/playing a named song, back, home, scroll, swipe, tap a visible label, or type into a normal focused field. Never claim success without the returned result.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"A concise explicit command, e.g. open CapCut; play <song> song on YouTube; go back; scroll down; tap Settings; type hello"}},required:["command"]}}]}],
-  systemInstruction:{parts:[{text:"You are JARVIS. For simple phone actions, call execute_device_command and wait for its result before speaking. For questions or complex work, answer naturally. Speak friendly Chennai Tamil/Tanglish and preserve English words in Latin script."}]}
+  systemInstruction:{parts:[{text:"You are JARVIS. For simple phone actions, call execute_device_command and wait for its result before speaking. For questions or complex work, answer naturally. Speak natural Chennai Tamil or Tanglish with a friendly conversational delivery, and preserve English words in Latin script."}]}
  };
  if(handle)setup.sessionResumption={handle};
  return {setup};
@@ -293,7 +293,7 @@ function geminiLiveSetupVariant(env:Env,variant:number){
  const voice=(env.JARVIS_GEMINI_VOICE_NAME||"Achird").trim();
  const setup:any={model:"models/"+model,generationConfig:{responseModalities:["AUDIO"]}};
  if(variant>=1)setup.generationConfig.speechConfig={languageCode:"ta-IN",voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}};
- if(variant>=2)setup.systemInstruction={parts:[{text:"You are JARVIS. For simple phone actions, call execute_device_command and wait for its result before speaking. For questions or complex work, answer naturally. Speak friendly Chennai Tamil/Tanglish and preserve English words in Latin script."}]};
+ if(variant>=2)setup.systemInstruction={parts:[{text:"You are JARVIS. For simple phone actions, call execute_device_command and wait for its result before speaking. For questions or complex work, answer naturally. Speak natural Chennai Tamil or Tanglish with a friendly conversational delivery, and preserve English words in Latin script."}]};
  if(variant>=3)setup.sessionResumption={};
  if(variant>=4)setup.inputAudioTranscription={};
  setup.tools=[{functionDeclarations:[{name:"execute_device_command",description:"Execute one simple, safe phone command through JARVIS on-device command parser and accessibility controls.",parameters:{type:"OBJECT",properties:{command:{type:"STRING"}},required:["command"]}}]}];
