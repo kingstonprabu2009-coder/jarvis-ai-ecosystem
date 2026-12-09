@@ -1674,7 +1674,7 @@ class MainActivity:ComponentActivity(){
                                     voiceSessionGate.transition(sessionId,VoiceStage.LISTENING)
                                 }
                             }
-                        }},
+                        },
                         onPcm={pcm->geminiLive.sendAudioPcm16k(pcm)},
                         onAudioEnd={geminiLive.endAudioInput()},
                         onAmplitude={amp->main.post{if(liveSessionActive && liveSessionId==sessionId)orbView?.setVoiceAmplitude(amp)}},
