@@ -282,7 +282,8 @@ function geminiLiveSetup(env:Env,handle:string|null){
   model:"models/"+model,
   generationConfig:{responseModalities:["AUDIO"],speechConfig:{languageCode:"ta-IN",voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}},
   inputAudioTranscription:{},
-  systemInstruction:{parts:[{text:"You are JARVIS voice output. Speak the exact text supplied by the user turn faithfully, in natural Chennai Tamil or Tanglish matching its script and wording, with a friendly conversational delivery; preserve English words in Latin script. Do not add greetings, explanations, translations, or extra words. Output speech only."}]}
+  tools:[{functionDeclarations:[{name:"execute_device_command",description:"Execute one simple, safe phone command through JARVIS on-device command parser and accessibility controls. Use for opening an installed app such as CapCut, opening YouTube and searching/playing a named song, back, home, scroll, swipe, tap a visible label, or type into a normal focused field. Never claim success without the returned result.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"A concise explicit command, e.g. open CapCut; play <song> song on YouTube; go back; scroll down; tap Settings; type hello"}},required:["command"]}}]}],
+  systemInstruction:{parts:[{text:"You are JARVIS. For simple phone actions, call execute_device_command and wait for its result before speaking. For questions or complex work, answer naturally. Speak friendly Chennai Tamil/Tanglish and preserve English words in Latin script."}]}
  };
  if(handle)setup.sessionResumption={handle};
  return {setup};
@@ -292,9 +293,10 @@ function geminiLiveSetupVariant(env:Env,variant:number){
  const voice=(env.JARVIS_GEMINI_VOICE_NAME||"Achird").trim();
  const setup:any={model:"models/"+model,generationConfig:{responseModalities:["AUDIO"]}};
  if(variant>=1)setup.generationConfig.speechConfig={languageCode:"ta-IN",voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}};
- if(variant>=2)setup.systemInstruction={parts:[{text:"You are JARVIS voice output. Speak the exact text supplied by the user turn faithfully, in natural Chennai Tamil or Tanglish matching its script and wording, with a friendly conversational delivery; preserve English words in Latin script. Do not add greetings, explanations, translations, or extra words. Output speech only."}]};
+ if(variant>=2)setup.systemInstruction={parts:[{text:"You are JARVIS. For simple phone actions, call execute_device_command and wait for its result before speaking. For questions or complex work, answer naturally. Speak friendly Chennai Tamil/Tanglish and preserve English words in Latin script."}]};
  if(variant>=3)setup.sessionResumption={};
  if(variant>=4)setup.inputAudioTranscription={};
+ setup.tools=[{functionDeclarations:[{name:"execute_device_command",description:"Execute one simple, safe phone command through JARVIS on-device command parser and accessibility controls.",parameters:{type:"OBJECT",properties:{command:{type:"STRING"}},required:["command"]}}]}];
  return {setup};
 }
 async function parseGeminiWebSocketMessage(data:any):Promise<any>{
@@ -624,6 +626,8 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
   const parts=message?.serverContent?.modelTurn?.parts;
   if(Array.isArray(parts)){
    for(const part of parts){
+    const call=part?.functionCall||part?.function_call;
+    if(call&&typeof call.name==="string")sendClient({type:"function_call",id:String(call.id||""),name:call.name,args:call.args||{}});
     const audio=part?.inlineData||part?.inline_data;
     if(typeof audio?.data==="string"&&audio.data){
      // Forward each upstream PCM payload immediately; do not aggregate or wait for turnComplete.
@@ -638,6 +642,15 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
   if(typeof event.data!=="string"){sendClient({type:"error",code:"TEXT_FRAME_REQUIRED"});return;}
   let message:any;try{message=JSON.parse(event.data);}catch{sendClient({type:"error",code:"INVALID_JSON"});return;}
   if(message?.type==="close"){server.close(1000,"client requested close");return;}
+  if(message?.type==="function_response"){
+   const id=typeof message.id==="string"?message.id:"";
+   const name=typeof message.name==="string"?message.name:"";
+   const result=typeof message.result==="string"?message.result.slice(0,1200):"Action result unavailable";
+   if(!id||name!=="execute_device_command"){sendClient({type:"error",code:"INVALID_FUNCTION_RESPONSE"});return;}
+   try{if(upstream&&upstream.readyState===WebSocket.OPEN)upstream.send(JSON.stringify({toolResponse:{functionResponses:[{id,name,response:{result}}]}}));}
+   catch{sendClient({type:"fallback",reason:"gemini_function_response_failed"});}
+   return;
+  }
   if(message?.type==="audio_end"){
    try{if(upstream&&upstream.readyState===WebSocket.OPEN)upstream.send(JSON.stringify({realtimeInput:{audioStreamEnd:true}}));}
    catch{sendClient({type:"fallback",reason:"gemini_audio_end_failed"});}
