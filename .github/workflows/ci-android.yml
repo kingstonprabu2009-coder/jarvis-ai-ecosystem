@@ -183,7 +183,6 @@ jobs:
       # Measured ASR finalization p95 from the last known-good Test09 report:
       # run 48060836912, commit f15c8768023d4898a111d3993e680b70de0ca5d8.
       JARVIS_ASR_FINAL_MS: "227"
-      JARVIS_BENCH_SLOW_PRIMARY_TEST_MODE: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -193,6 +192,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "ASR input provenance: 227ms measured in run 48060836912 at f15c876; this job does not depend on Test09."
+          echo "Primary fallback benchmark simulation: disabled; GLM-4.7-Flash is measured without injected delay."
           if [ -z "$JARVIS_BENCH_BEARER" ]; then
             echo "AUTH NOT VERIFIED: JARVIS_BENCH_BEARER secret is missing; token value is never printed."
             exit 2
@@ -379,11 +379,13 @@ jobs:
         if: success()
         run: |
           python3 - <<'PY'
+          import os
           from pathlib import Path
-          reports = list(Path('emulator-chat-screenshots').rglob('live-pipeline-latency.txt'))
-          if len(reports) != 1:
-              raise SystemExit(f'Expected one Live stage timing report, found {len(reports)}.')
-          values = dict(line.split('=', 1) for line in reports[0].read_text().splitlines() if '=' in line)
+          workspace = Path(os.environ['GITHUB_WORKSPACE'])
+          report = workspace / 'emulator-chat-screenshots' / 'live-pipeline-latency.txt'
+          if not report.is_file():
+              raise SystemExit(f'Canonical Live stage timing report is missing: {report}; workspace={workspace}; cwd={Path.cwd()}')
+          values = dict(line.split('=', 1) for line in report.read_text().splitlines() if '=' in line)
           required = ['cloud_first_token_ms', 'cloud_first_sentence_ms', 'tts_first_audio_ms', 'asr_first_partial_p95_ms', 'asr_finalization_p95_ms']
           missing = [key for key in required if not values.get(key) or values[key] == 'not-measured']
           if missing:

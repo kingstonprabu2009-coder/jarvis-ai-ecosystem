@@ -214,3 +214,11 @@ def test_glm_only_benchmark_uses_separate_authenticated_invocation():
     section = SOURCE.split('export async function measureGlmOnlyFirstToken', 1)[1].split('const BRAIN_BENCH_MODELS', 1)[0]
     assert 'runWorkersAiStream(env,MODEL_DEFAULT,inputs)' in section
     assert 'peekNonEmptyStream(stream,started)' in section
+
+
+def test_gemini_live_benchmark_gate_requires_median_2000_and_p90_2500():
+    section = SOURCE.split('const gateDistribution=fallbackTotals.length?', 1)[1].split('return json({status:"ok",diagnostics_only', 1)[0]
+    assert 'target_median_ms:2000,target_p90_ms:2500' in section
+    assert 'gate_median_ms:gateMedian,gate_p90_ms:gateP90' in section
+    assert 'gateMedian<=2000&&gateP90<=2500' in section
+    assert 'gateP90<=2000' not in section

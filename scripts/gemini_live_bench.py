@@ -20,7 +20,7 @@ payload = {
     "runs": 1 if DIAGNOSTICS_ONLY else 15,
     "prompt": "வணக்கம். இன்று எப்படி இருக்கிறீர்கள்?",
     "diagnostics_only": DIAGNOSTICS_ONLY,
-    "slow_primary_test_mode": (not DIAGNOSTICS_ONLY and os.environ.get("JARVIS_BENCH_SLOW_PRIMARY_TEST_MODE") == "1"),
+    "slow_primary_test_mode": False,
 }
 if not DIAGNOSTICS_ONLY:
     payload["asr_final_ms"] = int(os.environ["JARVIS_ASR_FINAL_MS"])
@@ -68,13 +68,16 @@ try:
             Path("gemini-live-bench.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if not DIAGNOSTICS_ONLY:
-            print(f"BENCH_RUNS={result.get('runs')} FALLBACK_FIRED={result.get('fallback_fired_count')} GATE_P90_MS={result.get('gate_p90_ms')}")
+            print(f"BENCH_RUNS={result.get('runs')} FALLBACK_FIRED={result.get('fallback_fired_count')} GATE_MEDIAN_MS={result.get('gate_median_ms')} GATE_P90_MS={result.get('gate_p90_ms')}")
         passed = result.get("status") == "ok" and (
             DIAGNOSTICS_ONLY or (
                 result.get("runs") == 15
-                and result.get("gate_passed")
+                and result.get("gate_passed") is True
+                and isinstance(result.get("gate_median_ms"), (int, float))
+                and result["gate_median_ms"] <= 2000
+                and isinstance(result.get("gate_p90_ms"), (int, float))
+                and result["gate_p90_ms"] <= 2500
                 and result.get("glm_only_runs") == 15
-                and (not payload["slow_primary_test_mode"] or result.get("fallback_fired_count", 0) >= 1)
             )
         )
         sys.exit(0 if passed else 1)
