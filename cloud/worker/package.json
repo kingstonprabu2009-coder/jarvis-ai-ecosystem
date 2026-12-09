@@ -2,7 +2,10 @@
   "name": "jarvis-cloud-brain",
   "private": true,
   "version": "0.1.0",
-  "scripts": {"typecheck":"tsc --noEmit"},
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test test_stream_fallback.mjs"
+  },
   "devDependencies": {
     "@cloudflare/workers-types": "*",
     "typescript": "^5.7.2",

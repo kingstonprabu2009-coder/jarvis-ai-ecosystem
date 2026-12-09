@@ -83,6 +83,7 @@ jobs:
           cache-dependency-path: cloud/worker/package-lock.json
       - run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- npm install --no-audit --no-fund
       - run: npm run typecheck
+      - run: npm test
   deploy-cloud-brain:
     needs: [brain-tests, cloud-worker-check]
     outputs:
