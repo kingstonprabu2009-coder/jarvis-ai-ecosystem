@@ -127,20 +127,44 @@ class MicrophoneCapture {
                 val rate = 16000
                 val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 check(min > 0) { "AudioRecord unsupported: $min" }
-                recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT, maxOf(min, rate * 2))
-                activeRecorder = recorder
-                check(recorder.state == AudioRecord.STATE_INITIALIZED) { "Microphone initialization failed" }
-                echoCanceler = runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(recorder.audioSessionId)?.also { it.enabled = true } else null }.getOrNull()
-                noiseSuppressor = runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(recorder.audioSessionId)?.also { it.enabled = true } else null }.getOrNull()
+                // Some OEM audio HALs reject VOICE_COMMUNICATION at 16 kHz while
+                // supporting the same PCM format through MIC. Try the preferred
+                // communication source first, then fall back without changing format.
+                var selectedSource: Int? = null
+                var initializationFailure: Exception? = null
+                for (source in intArrayOf(MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.MIC)) {
+                    val candidate = try {
+                        AudioRecord(source, rate, AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT, maxOf(min, rate * 2))
+                    } catch (security: SecurityException) {
+                        throw security
+                    } catch (error: Exception) {
+                        initializationFailure = error
+                        null
+                    }
+                    if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+                        recorder = candidate
+                        selectedSource = source
+                        break
+                    }
+                    runCatching { candidate?.release() }
+                }
+                val initializedRecorder = checkNotNull(recorder) {
+                    "Microphone initialization failed for VOICE_COMMUNICATION and MIC at 16 kHz; last_error=${initializationFailure?.javaClass?.simpleName ?: "AudioRecord.STATE_UNINITIALIZED"}"
+                }
+                recorder = initializedRecorder
+                activeRecorder = initializedRecorder
+                android.util.Log.i("JarvisLiveMic", "AudioRecord initialized · source=$selectedSource · sample_rate=$rate · channel=mono · pcm_s16le")
+                echoCanceler = runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(initializedRecorder.audioSessionId)?.also { it.enabled = true } else null }.getOrNull()
+                noiseSuppressor = runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(initializedRecorder.audioSessionId)?.also { it.enabled = true } else null }.getOrNull()
                 val frame = ShortArray(320) // 20 ms @ 16 kHz
                 val preRoll = ArrayDeque<ByteArray>()
-                recorder.startRecording()
-                check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone did not enter recording state" }
+                initializedRecorder.startRecording()
+                check(initializedRecorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone did not enter recording state" }
                 isLiveSessionRunning = true
                 android.util.Log.i("JarvisLiveMic", "Direct Gemini PCM input active · 16 kHz mono · no local ASR")
                 while (requestId == generation.get()) {
-                    val count = recorder.read(frame, 0, frame.size)
+                    val count = initializedRecorder.read(frame, 0, frame.size)
                     if (requestId != generation.get()) break
                     if (count < 0) error("Microphone read failed: $count")
                     if (count == 0) continue
