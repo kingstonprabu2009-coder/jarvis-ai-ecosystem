@@ -175,12 +175,22 @@ class GeminiLiveVoiceClient(
                 }
             }
 
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                synchronized(lock) {
+                    // Complete the peer-initiated close handshake. OkHttp does not invoke
+                    // onClosed until this side replies; without the echo, reconnect never starts.
+                    if (socket !== webSocket || closed || active == null) return
+                    android.util.Log.w("JarvisGeminiLive", "websocket_closing code=$code reason=${reason.take(100)}")
+                    webSocket.close(code, reason)
+                }
+            }
+
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 synchronized(lock) {
                     if (socket !== webSocket) return
                     socket = null; ready = false
                     android.util.Log.w("JarvisGeminiLive", "websocket_closed code=$code reason=${reason.take(100)}")
-                    active?.let { scheduleReconnectLocked(it, "websocket_closed") }
+                    active?.let { scheduleReconnectLocked(it, "websocket_closed_$code") }
                 }
             }
         })

@@ -153,6 +153,14 @@ jobs:
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
+      - name: Upload debug APK for private phone testing (not a release)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload_artifacts }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-debug-test-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.upload_artifacts) }}
         with:
