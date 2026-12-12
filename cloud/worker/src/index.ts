@@ -569,12 +569,25 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
  await userId(req,env);
  if(req.headers.has("Origin")&&!allowedCorsOrigin(req,env))return json({error:"Origin is not allowed"},403);
  if(req.headers.get("Upgrade")?.toLowerCase()!=="websocket")return json({error:"WebSocket upgrade required"},426);
- if(!env.GEMINI_API_KEY?.trim())return json({error:"Gemini Live is not configured on the Worker."},503);
+ if(!env.GEMINI_API_KEY?.trim()){
+  console.warn("[gemini_live.proxy]",{event:"http_rejected",status:503,stage:"configuration",reason:"gemini_api_key_missing"});
+  return json({error:"Gemini Live is not configured on the Worker."},503);
+ }
  const [client,server]=Object.values(new WebSocketPair());
  server.accept();
+ const sessionStartedAt=Date.now();
  let upstream:WebSocket|null=null,latestHandle:string|null=null,resumeInFlight:Promise<void>|null=null,closed=false;
+ let upstreamConnectMs:number|null=null,upstreamSetupMs:number|null=null,readyAt:number|null=null;
+ let audioChunksReceived=0,audioChunksForwarded=0,geminiAudioChunks=0,firstAudioMs:number|null=null;
+ const logSession=(event:string,extra:Record<string,unknown>={})=>console.info("[gemini_live.proxy]",{
+  event,elapsed_ms:Date.now()-sessionStartedAt,connect_ms:upstreamConnectMs,setup_ms:upstreamSetupMs,
+  pcm_chunks_received:audioChunksReceived,pcm_chunks_forwarded:audioChunksForwarded,
+  gemini_audio_chunks:geminiAudioChunks,first_audio_ms:firstAudioMs,...extra
+ });
  const sendClient=(value:unknown)=>{if(server.readyState===WebSocket.OPEN)server.send(JSON.stringify(value));};
  const openGemini=async(handle:string|null):Promise<WebSocket>=>{
+  const connectStartedAt=Date.now();
+  let socketOpenedAt:number|null=null;
   const url=new URL(GEMINI_LIVE_WS);url.searchParams.set("key",env.GEMINI_API_KEY!.trim());
   const socket=new WebSocket(url.toString());
   await new Promise<void>((resolve,reject)=>{
@@ -582,20 +595,27 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
    const finish=(error?:Error)=>{if(settled)return;settled=true;clearTimeout(timer);if(error)reject(error);else resolve();};
    const timer=setTimeout(()=>finish(new Error("Gemini Live setup timeout")),12000);
    socket.addEventListener("open",()=>{
-    opened=true;
+    opened=true;socketOpenedAt=Date.now();
+    if(handle===null&&readyAt===null)upstreamConnectMs=socketOpenedAt-connectStartedAt;
     try{socket.send(JSON.stringify(geminiLiveSetup(env,handle)));}
     catch{finish(new Error("Gemini Live setup send failed"));}
    });
    socket.addEventListener("message",async(event:MessageEvent)=>{
     let message:any;try{message=await parseGeminiWebSocketMessage(event.data);}catch{return;}
-    if(message?.setupComplete)finish();
+    if(message?.setupComplete){
+     if(handle===null&&readyAt===null){
+      readyAt=Date.now();upstreamSetupMs=readyAt-(socketOpenedAt??connectStartedAt);
+      logSession("upstream_ready",{total_handshake_ms:readyAt-sessionStartedAt});
+     }
+     finish();
+    }
     onGeminiMessage(socket,message);
    });
    socket.addEventListener("error",()=>finish(new Error("Gemini Live connection failed")));
    socket.addEventListener("close",()=>{if(!settled)finish(new Error(opened?"Gemini Live closed during setup":"Gemini Live connection closed"));});
   });
-  socket.addEventListener("close",()=>{if(socket===upstream&&!resumeInFlight&&!closed)sendClient({type:"fallback",reason:"gemini_connection_closed"});});
-  socket.addEventListener("error",()=>{if(socket===upstream&&!resumeInFlight&&!closed)sendClient({type:"fallback",reason:"gemini_connection_error"});});
+  socket.addEventListener("close",(event:any)=>{if(socket===upstream&&!resumeInFlight&&!closed){logSession("upstream_closed",{close_code:event?.code??null,close_reason:safeError(event?.reason||"",120)});sendClient({type:"fallback",reason:"gemini_connection_closed"});}});
+  socket.addEventListener("error",()=>{if(socket===upstream&&!resumeInFlight&&!closed){logSession("upstream_error");sendClient({type:"fallback",reason:"gemini_connection_error"});}});
   return socket;
  };
  const onGeminiMessage=(socket:WebSocket,message:any)=>{
@@ -631,6 +651,12 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
     const audio=part?.inlineData||part?.inline_data;
     if(typeof audio?.data==="string"&&audio.data){
      // Forward each upstream PCM payload immediately; do not aggregate or wait for turnComplete.
+     geminiAudioChunks++;
+     if(firstAudioMs===null){
+      firstAudioMs=Date.now()-(readyAt??sessionStartedAt);
+      logSession("first_audio",{first_audio_since_connect_ms:Date.now()-sessionStartedAt});
+     }
+     if(geminiAudioChunks===1||geminiAudioChunks%50===0)logSession("gemini_audio_chunk",{chunk_count:geminiAudioChunks});
      sendClient({type:"audio_chunk",mime_type:audio.mimeType||audio.mime_type||"audio/pcm;rate=24000",sample_rate_hz:24000,channels:1,encoding:"pcm_s16le",data:audio.data});
     }
    }
@@ -662,11 +688,15 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
    if(!data||data.length>180000||rate!==16000||message.encoding!=="pcm_s16le"){
     sendClient({type:"error",code:"INVALID_PCM_AUDIO_CHUNK"});return;
    }
+   audioChunksReceived++;
+   if(audioChunksReceived===1||audioChunksReceived%50===0)logSession("pcm_received",{chunk_count:audioChunksReceived});
    try{
     if(resumeInFlight)await resumeInFlight;
-    if(!upstream||upstream.readyState!==WebSocket.OPEN){sendClient({type:"fallback",reason:"gemini_connection_unavailable"});return;}
+    if(!upstream||upstream.readyState!==WebSocket.OPEN){logSession("pcm_forward_unavailable");sendClient({type:"fallback",reason:"gemini_connection_unavailable"});return;}
     upstream.send(JSON.stringify({realtimeInput:{mediaChunks:[{mimeType:"audio/pcm;rate=16000",data}]}}));
-   }catch{sendClient({type:"fallback",reason:"gemini_audio_send_failed"});}
+    audioChunksForwarded++;
+    if(audioChunksReceived===1||audioChunksReceived%50===0)logSession("pcm_forward_progress",{chunk_count:audioChunksReceived});
+   }catch(error:any){logSession("pcm_forward_error",{error:safeError(error,180)});sendClient({type:"fallback",reason:"gemini_audio_send_failed"});}
    return;
   }
   if((message?.type!=="text"&&message?.type!=="context")||typeof message.text!=="string"||!message.text.trim()||message.text.length>8000){
@@ -678,13 +708,14 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
    upstream.send(JSON.stringify({clientContent:{turns:[{role:message.type==="context"?"model":"user",parts:[{text:message.text.trim()}]}],turnComplete:message.type==="text"}}));
   }catch{sendClient({type:"fallback",reason:"gemini_send_failed"});}
  });
- server.addEventListener("close",()=>{closed=true;if(upstream&&upstream.readyState<WebSocket.CLOSING)upstream.close(1000,"client disconnected");});
- server.addEventListener("error",()=>{closed=true;if(upstream&&upstream.readyState<WebSocket.CLOSING)upstream.close(1011,"client socket error");});
+ server.addEventListener("close",()=>{closed=true;logSession("client_closed");if(upstream&&upstream.readyState<WebSocket.CLOSING)upstream.close(1000,"client disconnected");});
+ server.addEventListener("error",()=>{closed=true;logSession("client_error");if(upstream&&upstream.readyState<WebSocket.CLOSING)upstream.close(1011,"client socket error");});
  try{
   upstream=await openGemini(null);
   if(closed){upstream.close(1000,"client closed during setup");}
   else sendClient({type:"ready",provider:"gemini-live",language:"ta-IN",sample_rate_hz:24000,channels:1,voice_name:(env.JARVIS_GEMINI_VOICE_NAME||"Achird").trim()});
- }catch{
+ }catch(error:any){
+  logSession("upstream_setup_failed",{error:safeError(error,220)});
   sendClient({type:"fallback",reason:"gemini_setup_failed"});
   if(server.readyState===WebSocket.OPEN)server.close(1011,"Gemini Live unavailable");
  }

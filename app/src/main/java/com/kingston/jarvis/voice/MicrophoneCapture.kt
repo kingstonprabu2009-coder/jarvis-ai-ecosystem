@@ -123,6 +123,14 @@ class MicrophoneCapture {
             var noiseSuppressor: NoiseSuppressor? = null
             var detector = VoiceActivityGate.EndOfSpeechDetector(configuredSilenceMs)
             var streaming = false
+            var pcmChunkCount = 0L
+            fun emitPcm(packet: ByteArray) {
+                onPcm(packet)
+                pcmChunkCount++
+                if (pcmChunkCount == 1L || pcmChunkCount % 50L == 0L) {
+                    android.util.Log.i("JarvisLiveMic", "mic_pcm_chunk count=${pcmChunkCount} bytes=${packet.size} sample_rate=16000")
+                }
+            }
             try {
                 val rate = 16000
                 val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -181,8 +189,8 @@ class MicrophoneCapture {
                     if (!wasSpeech && detector.hasSpeech) {
                         streaming = true
                         onSpeechStarted()
-                        while (preRoll.isNotEmpty()) onPcm(preRoll.removeFirst())
-                    } else if (streaming && wasSpeech) onPcm(packet)
+                        while (preRoll.isNotEmpty()) emitPcm(preRoll.removeFirst())
+                    } else if (streaming && wasSpeech) emitPcm(packet)
                     if (ended && streaming) {
                         onAudioEnd()
                         streaming = false

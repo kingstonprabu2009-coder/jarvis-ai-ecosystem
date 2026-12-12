@@ -42,6 +42,9 @@ class GeminiLiveVoiceClient(
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private val generation = AtomicLong(0L)
+    private val micPcmInputChunks = AtomicLong(0L)
+    private val micPcmSentChunks = AtomicLong(0L)
+    private val micPcmDroppedChunks = AtomicLong(0L)
     private val lock = Any()
     @Volatile private var socket: WebSocket? = null
     @Volatile private var ready = false
@@ -56,6 +59,10 @@ class GeminiLiveVoiceClient(
     @Volatile private var functionCallListener: (String, String, JSONObject) -> Unit = { _, _, _ -> }
     private var reconnectStartedAt = 0L
     private var socketConnectStartedAt = 0L
+
+    private data class PendingMicMessage(val pcm: ByteArray?)
+    private val pendingMicMessages = ArrayDeque<PendingMicMessage>()
+    private val maxPendingMicMessages = 250
 
     private data class Turn(
         val epoch: Long,
@@ -123,15 +130,63 @@ class GeminiLiveVoiceClient(
 
     override fun sendAudioPcm16k(pcm: ByteArray) {
         if (pcm.isEmpty() || pcm.size > 60_000 || pcm.size % 2 != 0) return
+        val inputCount = micPcmInputChunks.incrementAndGet()
+        if (inputCount == 1L || inputCount % 50L == 0L) {
+            android.util.Log.i("JarvisLiveMic", "pcm_chunk count=$inputCount bytes=${pcm.size} sample_rate=16000")
+        }
         synchronized(lock) {
-            if (!closed && ready) socket?.send(JSONObject().put("type", "audio_chunk")
-                .put("sample_rate_hz", 16000).put("encoding", "pcm_s16le")
-                .put("data", Base64.encodeToString(pcm, Base64.NO_WRAP)).toString())
+            if (closed) return
+            if (ready && pendingMicMessages.isEmpty() && sendMicMessageLocked(PendingMicMessage(pcm))) return
+            enqueueMicMessageLocked(PendingMicMessage(pcm.copyOf()))
+            flushPendingMicMessagesLocked()
         }
     }
 
     override fun endAudioInput() {
-        synchronized(lock) { if (!closed && ready) socket?.send(JSONObject().put("type", "audio_end").toString()) }
+        synchronized(lock) {
+            if (closed) return
+            if (ready && pendingMicMessages.isEmpty() && sendMicMessageLocked(PendingMicMessage(null))) return
+            enqueueMicMessageLocked(PendingMicMessage(null))
+            flushPendingMicMessagesLocked()
+        }
+    }
+
+    private fun enqueueMicMessageLocked(message: PendingMicMessage) {
+        while (pendingMicMessages.size >= maxPendingMicMessages) {
+            val dropped = pendingMicMessages.removeFirst()
+            if (dropped.pcm != null) {
+                val count = micPcmDroppedChunks.incrementAndGet()
+                if (count == 1L || count % 25L == 0L) android.util.Log.w("JarvisLiveMic", "pcm_queue_overflow dropped_chunks=$count")
+            }
+        }
+        pendingMicMessages.addLast(message)
+    }
+
+    private fun sendMicMessageLocked(message: PendingMicMessage): Boolean {
+        val ws = socket ?: return false
+        val payload = if (message.pcm == null) JSONObject().put("type", "audio_end").toString()
+        else JSONObject().put("type", "audio_chunk").put("sample_rate_hz", 16000)
+            .put("encoding", "pcm_s16le").put("data", Base64.encodeToString(message.pcm, Base64.NO_WRAP)).toString()
+        val sent = ws.send(payload)
+        if (sent && message.pcm != null) {
+            val count = micPcmSentChunks.incrementAndGet()
+            if (count == 1L || count % 50L == 0L) android.util.Log.i("JarvisLiveMic", "pcm_chunk_sent count=$count bytes=${message.pcm.size}")
+        }
+        return sent
+    }
+
+    private fun flushPendingMicMessagesLocked() {
+        if (!ready || pendingMicMessages.isEmpty()) return
+        var flushed = 0
+        while (pendingMicMessages.isNotEmpty()) {
+            val message = pendingMicMessages.removeFirst()
+            if (!sendMicMessageLocked(message)) {
+                pendingMicMessages.addFirst(message)
+                break
+            }
+            flushed++
+        }
+        if (flushed > 0) android.util.Log.i("JarvisLiveMic", "pcm_queue_flushed messages=$flushed remaining=${pendingMicMessages.size}")
     }
 
     private fun workerWebSocketUrl(): String {
@@ -178,6 +233,7 @@ class GeminiLiveVoiceClient(
                     "ready" -> synchronized(lock) {
                         if (closed || socket !== webSocket) return@synchronized
                         ready = true
+                        flushPendingMicMessagesLocked()
                         active?.takeIf { pending !== it }?.let(::armTurnTimeout)
                         android.util.Log.i("JarvisGeminiLive", "worker_socket_ready handshake_ms=${(android.os.SystemClock.elapsedRealtime()-socketConnectStartedAt).coerceAtLeast(0L)}")
                         connectTimeout?.let(main::removeCallbacks); connectTimeout = null
@@ -409,6 +465,7 @@ class GeminiLiveVoiceClient(
             generation.incrementAndGet()
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             active = null; pending = null; ready = false
+            pendingMicMessages.clear()
             socket?.close(1000, "turn cancelled"); socket = null
             connectTimeout?.let(main::removeCallbacks); connectTimeout = null
         }
@@ -424,6 +481,7 @@ class GeminiLiveVoiceClient(
             reconnectTask?.let(main::removeCallbacks); reconnectTask = null
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             active = null; pending = null; ready = false
+            pendingMicMessages.clear()
             socket?.close(1000, "Live session ended"); socket = null
         }
         audioExecutor.execute { releaseTrack() }
@@ -440,6 +498,7 @@ class GeminiLiveVoiceClient(
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             active = null; pending = null; ready = false
             contextTurns.clear()
+            pendingMicMessages.clear()
             socket?.close(1000, "voice client disposed"); socket = null
         }
         audioExecutor.execute { releaseTrack() }

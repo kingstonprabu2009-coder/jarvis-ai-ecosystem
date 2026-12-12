@@ -641,6 +641,15 @@ private data class JarvisAppState(
         withContext(Dispatchers.IO){DeviceActionExecutor.preloadInstalledAppLabels(context)}
     }
     LaunchedEffect(Unit){LiveSessionRuntime.activeState.collect{liveSessionActive=it}}
+    LaunchedEffect(tab, authenticated, liveSessionActive) {
+        if (authenticated && tab == "LIVE" && !liveSessionActive) {
+            // Warm the authenticated Gemini session while the Live screen is open,
+            // before the user presses START and begins speaking.
+            geminiLive.prepare()
+        } else if (tab != "LIVE" && !liveSessionActive) {
+            geminiLive.stopSession()
+        }
+    }
     var liveSessionId by remember{mutableIntStateOf(0)}
     val micCapture=remember{MicrophoneCapture()}
     val voiceSessionGate=remember{VoiceSessionGate()}

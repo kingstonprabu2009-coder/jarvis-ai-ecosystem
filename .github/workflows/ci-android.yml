@@ -113,20 +113,46 @@ jobs:
         run: bash ./deploy.sh
   gemini-live-preflight:
     needs: [deploy-cloud-brain]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.run_gemini_live_bench && needs.deploy-cloud-brain.result == 'success' }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.deploy_cloud && needs.deploy-cloud-brain.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     env:
       JARVIS_WORKER_URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev
       JARVIS_BENCH_BEARER: ${{ secrets.JARVIS_BENCH_BEARER }}
-      JARVIS_GEMINI_DIAGNOSTICS_ONLY: "1"
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Run one live Gemini setup and audio diagnostic in parallel with emulator
-        run: python3 scripts/gemini_live_bench.py
+      - name: Install real PCM and Worker log tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y espeak-ng ffmpeg
+          python3 -m pip install --user websocket-client==1.8.0
+      - name: Capture Cloudflare logs and test real 16 kHz PCM through the deployed Worker
+        run: |
+          set -euo pipefail
+          cd cloud/worker
+          npm install --no-save --no-audit --no-fund wrangler@4.50.0
+          LOG="$RUNNER_TEMP/jarvis-worker-tail.jsonl"
+          npx wrangler tail jarvis-cloud-brain-v2-20261129 --format json >"$LOG" 2>&1 &
+          TAIL_PID=$!
+          trap 'kill "$TAIL_PID" 2>/dev/null || true' EXIT
+          sleep 8
+          cd "$GITHUB_WORKSPACE"
+          python3 scripts/gemini_live_pcm_smoke.py
+          sleep 2
+          kill "$TAIL_PID" 2>/dev/null || true
+          wait "$TAIL_PID" 2>/dev/null || true
+          if grep -q 'gemini_live.proxy' "$LOG"; then
+            echo "=== Cloudflare Worker Gemini Live telemetry ==="
+            grep 'gemini_live.proxy' "$LOG" | tail -30
+          else
+            echo "Cloudflare tail output did not contain Gemini Live telemetry; check token Workers Logs/Tail permission."
+            tail -20 "$LOG" || true
+          fi
 
   android-build:
     if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
