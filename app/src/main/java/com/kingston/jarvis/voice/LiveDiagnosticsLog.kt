@@ -33,7 +33,7 @@ object LiveDiagnosticsLog {
         val safeDetail = detail
             .replace(Regex("(?i)(bearer\\s+)[^\\s]+"), "\\$1[redacted]")
             .replace(Regex("(?i)(token|password|secret|authorization)[=: ]+[^\\s,;]+"), "\\$1=[redacted]")
-            .replace(Regex("[\\r\\n\\t]"), " ").take(40)
+            .replace(Regex("[\\r\\n\\t]"), " ").take(180)
         val line = "${SystemClock.elapsedRealtime()}ms $safeEvent${if (safeDetail.isBlank()) "" else " · $safeDetail"}"
         synchronized(lock) {
             events.addLast(line)

@@ -1796,6 +1796,12 @@ private data class JarvisAppState(
         }
     }
     LaunchedEffect(tab){while(tab=="SET"){localModelStatus=localModel.status();useLocalModel=localModel.enabled();delay(1000)}}
+    LaunchedEffect(tab){
+        while(tab=="DEBUGLOG"){
+            diagnosticsText=LiveDiagnosticsLog.snapshot()
+            delay(500)
+        }
+    }
     LaunchedEffect(tab,authenticated,advancedSettingsOpen){
         if(tab=="SET" && advancedSettingsOpen && authenticated){
             neuronUsageSummary="Loading shared daily Neuron budget…"
@@ -2383,11 +2389,22 @@ private data class JarvisAppState(
                         Text("Orb FPS: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "waiting for live render"}\nGemini first audio: ${ttsFirstAudioMs?.let{"$it ms"}?:"not measured on this device"}\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLIVE stages: $liveStageTimings",color=muted,fontSize=9.sp)
                         TextButton(onClick={orbView?.resetFrameSamples()}){Text("RESET FPS SAMPLE RECORDING",color=cyan,fontSize=9.sp)}
                     }
+                    "DEBUGLOG"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                        TextButton(onClick={tab="SET"}){Text("← SETTINGS",color=cyan)}
+                        Text("DEBUG LOG",color=cyan,fontSize=20.sp)
+                        Text("On-device Live voice events · newest events appear automatically. No ADB required.",color=muted,fontSize=10.sp)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            OutlinedButton(onClick={diagnosticsText=LiveDiagnosticsLog.snapshot()},modifier=Modifier.weight(1f)){Text("REFRESH")}
+                            OutlinedButton(onClick={val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS Debug log",LiveDiagnosticsLog.snapshot()))},modifier=Modifier.weight(1f)){Text("COPY LOG")}
+                        }
+                        Text(diagnosticsText.takeLast(12000).ifBlank{"No voice events recorded yet. Start Live microphone to capture events."},color=Color.White,fontSize=10.sp)
+                    }
                     "SET"->{
                         if(!advancedSettingsOpen) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
                             Text("SETTINGS",color=cyan,fontSize=22.sp)
                             Text("VOICE · GEMINI LIVE · ta-IN",color=cyan,fontSize=13.sp)
                             Text("Status: $voiceEngineStatus",color=muted,fontSize=10.sp)
+                            OutlinedButton(onClick={tab="DEBUGLOG"},modifier=Modifier.fillMaxWidth()){Text("DEBUG LOG  →")}
                             Text("THEME",color=cyan,fontSize=13.sp)
                             SettingChoice("Appearance",themeChoice){themeChoice=if(themeChoice=="Dark")"Deep Space" else "Dark";settingsPrefs.edit().putString("theme",themeChoice).apply()}
                             Text("ANIMATION",color=cyan,fontSize=13.sp)
@@ -2400,6 +2417,7 @@ private data class JarvisAppState(
                             TextButton(onClick={advancedSettingsOpen=false}){Text("← SETTINGS",color=cyan)}
                         Text("ADVANCED SETTINGS",color=cyan,fontSize=20.sp)
                         OutlinedButton(onClick={tab="DIAGNOSTICS"},modifier=Modifier.fillMaxWidth()){Text("OPEN DIAGNOSTICS  →")}
+                        OutlinedButton(onClick={tab="DEBUGLOG"},modifier=Modifier.fillMaxWidth()){Text("OPEN DEBUG LOG  →")}
                         Text("Workspace",color=cyan,fontSize=14.sp)
                         OutlinedButton(onClick={tab="WORKSPACE"},modifier=Modifier.fillMaxWidth()){Text("OPEN WORKSPACE FILES")}
                         OutlinedButton(onClick={tab="PERMISSIONS"},modifier=Modifier.fillMaxWidth()){Text("MANAGE ALL APP PERMISSIONS") }

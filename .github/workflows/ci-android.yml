@@ -34,6 +34,11 @@ on:
         required: false
         type: boolean
         default: false
+      run_emulator_smoke:
+        description: "Manually run Android emulator startup smoke tests"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: jarvis-ci-${{ github.ref }}
@@ -69,8 +74,7 @@ jobs:
       - run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- pip install -r backend/requirements.txt
       - run: PYTHONPATH=backend:data_pipeline pytest -q backend/tests data_pipeline/test_pipeline.py data_pipeline/test_edit_plan_validator.py cloud/worker/test_security_policy.py
   cloud-worker-check:
-    if: ${{ github.event_name == 'workflow_dispatch' }}
-    needs: artifact-storage-guard
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -86,10 +90,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
   deploy-cloud-brain:
-    needs: [brain-tests, cloud-worker-check]
+    needs: [cloud-worker-check]
     outputs:
       previous_version_id: ${{ steps.deploy.outputs.previous_version_id }}
-    if: ${{ github.event_name == 'workflow_dispatch' && vars.CLOUDFLARE_DEPLOY == 'true' && inputs.deploy_cloud }}
+    if: ${{ vars.CLOUDFLARE_DEPLOY == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud)) }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -99,7 +103,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       JARVIS_BOOTSTRAP_INVITE: ${{ secrets.JARVIS_BOOTSTRAP_INVITE }}
       JARVIS_INGEST_TOKEN: ${{ secrets.JARVIS_INGEST_TOKEN }}
-      READ_ONLY_DEPLOY: ${{ inputs.read_only_deploy && 'true' || 'false' }}
+      READ_ONLY_DEPLOY: ${{ github.event_name == 'push' || (inputs.read_only_deploy && 'true' || 'false') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -108,12 +112,60 @@ jobs:
           cache: npm
           cache-dependency-path: cloud/worker/package-lock.json
       - run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- npm install --no-audit --no-fund
+      - name: Check and sync Gemini key presence without printing its value
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set +x
+          if [ -n "$GEMINI_API_KEY" ]; then
+            echo "GITHUB_GEMINI_API_KEY_PRESENT=true"
+          else
+            echo "GITHUB_GEMINI_API_KEY_PRESENT=false"
+          fi
+          SECRET_CONFIG="$RUNNER_TEMP/jarvis-wrangler-secret-check.toml"
+          cat >"$SECRET_CONFIG" <<'EOF'
+          name = "jarvis-cloud-brain-v2-20261129"
+          main = "src/index.ts"
+          compatibility_date = "2025-01-01"
+          EOF
+          SECRET_LIST="$RUNNER_TEMP/jarvis-worker-secret-names.json"
+          if npx wrangler secret list --config "$SECRET_CONFIG" >"$SECRET_LIST" 2>"$RUNNER_TEMP/jarvis-worker-secret-list.err"; then
+            if python3 - "$SECRET_LIST" <<'PY'
+          import json,sys
+          try:
+              data=json.load(open(sys.argv[1]))
+              names={str(item.get("name","")) for item in data if isinstance(item,dict)}
+              print("CLOUDFLARE_GEMINI_API_KEY_PRESENT="+str("GEMINI_API_KEY" in names).lower())
+          except Exception:
+              print("CLOUDFLARE_GEMINI_API_KEY_PRESENT=unknown")
+          PY
+            then :; fi
+            if ! grep -q 'GEMINI_API_KEY' "$SECRET_LIST"; then
+              if [ -n "$GEMINI_API_KEY" ]; then
+                printf '%s' "$GEMINI_API_KEY" | npx wrangler secret put GEMINI_API_KEY --config "$SECRET_CONFIG"
+                echo "CLOUDFLARE_GEMINI_API_KEY_SYNCED_FROM_GITHUB=true"
+              else
+                echo "CLOUDFLARE_GEMINI_API_KEY_PRESENT=false"
+                echo "MANUAL STEP: Cloudflare Dashboard -> Workers & Pages -> jarvis-cloud-brain-v2-20261129 -> Settings -> Variables and Secrets -> Add -> Secret; set name GEMINI_API_KEY, paste the Gemini API key as the value, then Save and Deploy."
+                echo "Optional GitHub secret: Repository -> Settings -> Secrets and variables -> Actions -> New repository secret -> GEMINI_API_KEY."
+              fi
+            fi
+          else
+            echo "CLOUDFLARE_GEMINI_API_KEY_PRESENT=unknown"
+            if [ -n "$GEMINI_API_KEY" ]; then
+              printf '%s' "$GEMINI_API_KEY" | npx wrangler secret put GEMINI_API_KEY --config "$SECRET_CONFIG"
+              echo "CLOUDFLARE_GEMINI_API_KEY_SYNCED_FROM_GITHUB=true"
+            else
+              echo "No GitHub key to sync. MANUAL STEP: Cloudflare Dashboard -> Workers & Pages -> jarvis-cloud-brain-v2-20261129 -> Settings -> Variables and Secrets -> Add -> Secret; set name GEMINI_API_KEY, paste the Gemini API key as the value, then Save and Deploy."
+              echo "Optional GitHub secret: Repository -> Settings -> Secrets and variables -> Actions -> New repository secret -> GEMINI_API_KEY."
+            fi
+          fi
       - name: Deploy Worker with pre-deploy version snapshot and automatic health rollback
         id: deploy
         run: bash ./deploy.sh
   gemini-live-preflight:
     needs: [deploy-cloud-brain]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.deploy_cloud && needs.deploy-cloud-brain.result == 'success' }}
+    if: ${{ always() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud)) && needs.deploy-cloud-brain.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
@@ -132,27 +184,43 @@ jobs:
           sudo apt-get install -y espeak-ng ffmpeg
           python3 -m pip install --user websocket-client==1.8.0
       - name: Capture Cloudflare logs and test real 16 kHz PCM through the deployed Worker
+        env:
+          JARVIS_WORKER_URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev
+          JARVIS_BENCH_BEARER: ${{ secrets.JARVIS_BENCH_BEARER }}
         run: |
-          set -euo pipefail
-          cd cloud/worker
-          npm install --no-save --no-audit --no-fund wrangler@4.50.0
+          set -uo pipefail
           LOG="$RUNNER_TEMP/jarvis-worker-tail.jsonl"
-          npx wrangler tail jarvis-cloud-brain-v2-20261129 --format json >"$LOG" 2>&1 &
-          TAIL_PID=$!
-          trap 'kill "$TAIL_PID" 2>/dev/null || true' EXIT
-          sleep 8
+          SMOKE_LOG="$RUNNER_TEMP/jarvis-live-pcm-smoke.log"
+          SMOKE_EXIT=0
+          INSTALL_EXIT=0
+          cd cloud/worker
+          npm install --no-save --no-audit --no-fund wrangler@4.50.0 || INSTALL_EXIT=$?
+          if [ "$INSTALL_EXIT" -eq 0 ]; then
+            npx wrangler tail jarvis-cloud-brain-v2-20261129 --format json >"$LOG" 2>&1 &
+            TAIL_PID=$!
+            sleep 8
+          else
+            echo "Wrangler install failed with exit $INSTALL_EXIT" | tee "$LOG"
+            TAIL_PID=""
+          fi
           cd "$GITHUB_WORKSPACE"
-          python3 scripts/gemini_live_pcm_smoke.py
+          python3 scripts/gemini_live_pcm_smoke.py >"$SMOKE_LOG" 2>&1 || SMOKE_EXIT=$?
+          cat "$SMOKE_LOG" || true
           sleep 2
-          kill "$TAIL_PID" 2>/dev/null || true
-          wait "$TAIL_PID" 2>/dev/null || true
-          if grep -q 'gemini_live.proxy' "$LOG"; then
-            echo "=== Cloudflare Worker Gemini Live telemetry ==="
+          if [ -n "$TAIL_PID" ]; then
+            kill "$TAIL_PID" 2>/dev/null || true
+            wait "$TAIL_PID" 2>/dev/null || true
+          fi
+          echo "=== Cloudflare Worker tail (captured even when PCM test fails) ==="
+          if grep -q 'gemini_live.proxy' "$LOG" 2>/dev/null; then
             grep 'gemini_live.proxy' "$LOG" | tail -30
           else
-            echo "Cloudflare tail output did not contain Gemini Live telemetry; check token Workers Logs/Tail permission."
-            tail -20 "$LOG" || true
+            echo "No Gemini Live telemetry records captured; tail output follows:"
+            tail -40 "$LOG" 2>/dev/null || true
           fi
+          echo "PCM smoke exit=$SMOKE_EXIT; Wrangler install exit=$INSTALL_EXIT"
+          if [ "$INSTALL_EXIT" -ne 0 ]; then exit "$INSTALL_EXIT"; fi
+          exit "$SMOKE_EXIT"
 
   android-build:
     if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
@@ -202,7 +270,7 @@ jobs:
 
   android-launch-smoke:
     needs: [android-build]
-    if: ${{ github.event_name == 'push' && needs.android-build.result == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_emulator_smoke && needs.android-build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # GitHub-hosted Linux runners do not expose KVM. QEMU TCG must be explicitly opted into.

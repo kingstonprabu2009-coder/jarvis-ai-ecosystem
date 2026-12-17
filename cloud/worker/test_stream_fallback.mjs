@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runBrainStreamWithFallbackGuard, measureGlmOnlyFirstToken } from './src/index.ts';
+import { runBrainStreamWithFallbackGuard, measureGlmOnlyFirstToken, json } from './src/index.ts';
 
 const encoder = new TextEncoder();
 const emptyStream = () => new ReadableStream({ start(controller) { controller.close(); } });
@@ -98,4 +98,27 @@ test('GLM-only benchmark samples primary directly with fallback disabled', async
   assert.equal(result.status, 'ok');
   assert.ok(Number.isFinite(result.first_token_ms));
   assert.deepEqual(calls, ['@cf/zai-org/glm-4.7-flash']);
+});
+
+
+test('every Worker 503 JSON response includes a bounded stage and reason', async () => {
+  const specific = json({ error: 'Gemini upstream timed out', stage: 'upstream_connect', reason: 'upstream_timeout' }, 503);
+  assert.equal(specific.status, 503);
+  assert.equal(specific.headers.get('x-jarvis-error-stage'), 'upstream_connect');
+  assert.equal(specific.headers.get('x-jarvis-error-reason'), 'upstream_timeout');
+  assert.deepEqual(await specific.json(), {
+    error: 'Gemini upstream timed out',
+    stage: 'upstream_connect',
+    reason: 'upstream_timeout',
+  });
+
+  const generic = json({ error: 'Temporary unavailable' }, 503);
+  const body = await generic.json();
+  assert.equal(body.stage, 'worker_request');
+  assert.equal(body.reason, 'temporary_unavailable');
+  assert.ok(body.reason.length <= 80);
+
+  const secretBearing = json({ error: 'Upstream failed with Bearer SUPER_SECRET_VALUE' }, 503);
+  const safeBody = await secretBearing.json();
+  assert.doesNotMatch(JSON.stringify(safeBody), /SUPER_SECRET_VALUE/);
 });

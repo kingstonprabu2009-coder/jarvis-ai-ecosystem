@@ -45,6 +45,7 @@ class GeminiLiveVoiceClient(
     private val micPcmInputChunks = AtomicLong(0L)
     private val micPcmSentChunks = AtomicLong(0L)
     private val micPcmDroppedChunks = AtomicLong(0L)
+    private val audioReplyChunks = AtomicLong(0L)
     private val lock = Any()
     @Volatile private var socket: WebSocket? = null
     @Volatile private var ready = false
@@ -117,6 +118,7 @@ class GeminiLiveVoiceClient(
 
     override fun startAudioInput(onFirstAudio: (Long) -> Unit, onComplete: () -> Unit, onFallback: (String) -> Unit) {
         val turn = Turn(generation.incrementAndGet(), "", onFirstAudio, onComplete, onFallback)
+        LiveDiagnosticsLog.record("live_mic_start", "socket_ready=$ready")
         synchronized(lock) {
             if (closed) { onFallback("voice_session_closed"); return }
             active?.let { finishFallbackLocked(it, "superseded") }
@@ -133,6 +135,7 @@ class GeminiLiveVoiceClient(
         val inputCount = micPcmInputChunks.incrementAndGet()
         if (inputCount == 1L || inputCount % 50L == 0L) {
             android.util.Log.i("JarvisLiveMic", "pcm_chunk count=$inputCount bytes=${pcm.size} sample_rate=16000")
+            LiveDiagnosticsLog.record("pcm_chunks", "input=$inputCount bytes=${pcm.size} rate=16000")
         }
         synchronized(lock) {
             if (closed) return
@@ -170,7 +173,10 @@ class GeminiLiveVoiceClient(
         val sent = ws.send(payload)
         if (sent && message.pcm != null) {
             val count = micPcmSentChunks.incrementAndGet()
-            if (count == 1L || count % 50L == 0L) android.util.Log.i("JarvisLiveMic", "pcm_chunk_sent count=$count bytes=${message.pcm.size}")
+            if (count == 1L || count % 50L == 0L) {
+                android.util.Log.i("JarvisLiveMic", "pcm_chunk_sent count=$count bytes=${message.pcm.size}")
+                LiveDiagnosticsLog.record("pcm_sent", "count=$count bytes=${message.pcm.size}")
+            }
         }
         return sent
     }
@@ -235,7 +241,9 @@ class GeminiLiveVoiceClient(
                         ready = true
                         flushPendingMicMessagesLocked()
                         active?.takeIf { pending !== it }?.let(::armTurnTimeout)
-                        android.util.Log.i("JarvisGeminiLive", "worker_socket_ready handshake_ms=${(android.os.SystemClock.elapsedRealtime()-socketConnectStartedAt).coerceAtLeast(0L)}")
+                        val readyMs=(android.os.SystemClock.elapsedRealtime()-socketConnectStartedAt).coerceAtLeast(0L)
+                        android.util.Log.i("JarvisGeminiLive", "worker_socket_ready handshake_ms=$readyMs")
+                        LiveDiagnosticsLog.record("socket_ready", "handshake_ms=$readyMs")
                         connectTimeout?.let(main::removeCallbacks); connectTimeout = null
                         val turn = pending
                         pending = null
@@ -261,10 +269,19 @@ class GeminiLiveVoiceClient(
                         if (pcm == null || pcm.size == 0) { failActive("empty_audio_chunk"); return }
                         if (pcm.size % 2 != 0) { failActive("invalid_pcm_chunk"); return }
                         android.util.Log.i("JarvisGeminiAudio", "audio_chunk_received bytes=${pcm.size} sample_rate=24000 turn=${generation.get()}")
+                        val receivedAudioChunks=audioReplyChunks.incrementAndGet()
+                        if (receivedAudioChunks == 1L || receivedAudioChunks % 50L == 0L) {
+                            LiveDiagnosticsLog.record("audio_chunks", "received=$receivedAudioChunks bytes=${pcm.size} rate=24000")
+                        }
                         writeChunk(pcm)
                     }
                     "turn_complete" -> completeAfterQueuedAudio()
-                    "fallback", "error" -> retryActive(message.optString("reason", message.optString("code", "gemini_error")))
+                    "fallback", "error" -> {
+                        val reason=message.optString("reason", message.optString("code", "gemini_error"))
+                        val stage=message.optString("stage", "live_proxy")
+                        LiveDiagnosticsLog.record("worker_error", "stage=$stage reason=$reason")
+                        retryActive("$stage:$reason")
+                    }
                     "connection_go_away" -> android.util.Log.w("JarvisGeminiLive", "Worker upstream requested session resumption; keeping client Live")
                     "session_resumed" -> android.util.Log.i("JarvisGeminiLive", "Worker resumed Gemini Live session")
                     "interrupted" -> android.util.Log.w("JarvisGeminiLive", "Gemini Live reported an interrupted turn")
@@ -275,8 +292,13 @@ class GeminiLiveVoiceClient(
                 synchronized(lock) {
                     if (socket !== webSocket) return
                     socket = null; ready = false
-                    android.util.Log.w("JarvisGeminiLive", "websocket_failure http=${response?.code ?: "none"} error=${t.javaClass.simpleName}")
-                    active?.let { scheduleReconnectLocked(it, "websocket_failure") }
+                    val httpCode=response?.code
+                    val body=runCatching { response?.peekBody(2048L)?.string().orEmpty() }.getOrDefault("")
+                    val stage=response?.header("x-jarvis-error-stage") ?: runCatching { JSONObject(body).optString("stage") }.getOrDefault("")
+                    val reason=response?.header("x-jarvis-error-reason") ?: runCatching { JSONObject(body).optString("reason") }.getOrDefault("")
+                    android.util.Log.w("JarvisGeminiLive", "websocket_failure http=${httpCode ?: "none"} stage=$stage reason=$reason error=${t.javaClass.simpleName}")
+                    if(httpCode==503 || stage.isNotBlank() || reason.isNotBlank()) LiveDiagnosticsLog.record("http_503", "stage=${stage.ifBlank{"unknown"}} reason=${reason.ifBlank{"unknown"}} code=${httpCode ?: 0}")
+                    active?.let { scheduleReconnectLocked(it, if(httpCode==503) "http_503:${stage.ifBlank{"unknown"}}:${reason.ifBlank{"unknown"}}" else "websocket_failure") }
                 }
             }
 
@@ -344,7 +366,11 @@ class GeminiLiveVoiceClient(
         turn.timeout?.let(main::removeCallbacks)
         val timeout = Runnable {
             synchronized(lock) {
-                if (active === turn && !turn.finished) scheduleReconnectLocked(turn, if (turn.gotAudio) "reply_timeout" else "audio_timeout")
+                if (active === turn && !turn.finished) {
+                    val reason=if (turn.gotAudio) "reply_timeout" else "audio_timeout"
+                    if(reason=="audio_timeout") LiveDiagnosticsLog.record("audio_timeout", "turn_epoch=${turn.epoch}")
+                    scheduleReconnectLocked(turn, reason)
+                }
             }
         }
         turn.timeout = timeout

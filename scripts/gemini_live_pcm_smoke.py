@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real authenticated PCM smoke test against the deployed JARVIS Worker WebSocket."""
-import base64, json, os, shutil, subprocess, tempfile, time
+import base64, json, os, shutil, subprocess, tempfile, time, urllib.error, urllib.request
 import websocket
 
 BASE = os.environ.get("JARVIS_WORKER_URL", "https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev").rstrip("/")
@@ -22,9 +22,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-live-pcm-") as tmp:
 if len(pcm) < 640 or len(pcm) % 2:
     raise SystemExit("PCM generation failed validation.")
 
+diag_request = urllib.request.Request(
+    BASE + "/v1/voice/gemini/diag",
+    headers={"Authorization": f"Bearer {TOKEN}", "Accept": "application/json"},
+    method="GET",
+)
+try:
+    with urllib.request.urlopen(diag_request, timeout=50) as response:
+        diagnostics = json.loads(response.read().decode("utf-8"))
+except urllib.error.HTTPError as exc:
+    try:
+        detail = json.loads(exc.read().decode("utf-8"))
+    except Exception:
+        detail = {"error": "diagnostics_http_error"}
+    print(json.dumps({"test": "authenticated_gemini_live_diagnostics", "http_status": exc.code, **detail}, indent=2))
+    raise SystemExit(f"Authenticated /diag request failed with HTTP {exc.code}; response body contains only redacted stage/reason metadata.")
+print(json.dumps({"test": "authenticated_gemini_live_diagnostics", **diagnostics}, indent=2))
 ws_url = BASE.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/v1/voice/gemini/live"
 ws = websocket.create_connection(ws_url, header=[f"Authorization: Bearer {TOKEN}"],
-                                 timeout=20, enable_multithread=True)
+                                 timeout=20, enable_multithread=True, suppress_origin=True)
 started = time.monotonic()
 ready_ms = first_audio_ms = None
 sent_chunks = audio_chunks = audio_bytes = 0
