@@ -24,7 +24,7 @@ if len(pcm) < 640 or len(pcm) % 2:
 
 diag_request = urllib.request.Request(
     BASE + "/v1/voice/gemini/diag",
-    headers={"Authorization": f"Bearer {TOKEN}", "Accept": "application/json"},
+    headers={"Authorization": f"Bearer {TOKEN}", "Accept": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
     method="GET",
 )
 try:
@@ -39,7 +39,7 @@ except urllib.error.HTTPError as exc:
     raise SystemExit(f"Authenticated /diag request failed with HTTP {exc.code}; response body contains only redacted stage/reason metadata.")
 print(json.dumps({"test": "authenticated_gemini_live_diagnostics", **diagnostics}, indent=2))
 ws_url = BASE.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/v1/voice/gemini/live"
-ws = websocket.create_connection(ws_url, header=[f"Authorization: Bearer {TOKEN}"],
+ws = websocket.create_connection(ws_url, header=[f"Authorization: Bearer {TOKEN}", "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"],
                                  timeout=20, enable_multithread=True, suppress_origin=True)
 started = time.monotonic()
 ready_ms = first_audio_ms = None
