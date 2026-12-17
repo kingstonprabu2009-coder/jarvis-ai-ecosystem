@@ -63,6 +63,10 @@ function tokenNeuronRates(model:string){
  if(model==="@cf/moondream/moondream3.1-9B-A2B")return {input:27273,output:90909};
  return {input:5500,output:36400};
 }
+export function geminiRealtimeAudioPayload(data: string) {
+ return { realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data } } };
+}
+
 export const json = (data: unknown, status=200, headers: HeadersInit={}) => {
  const h=new Headers(headers);h.set("content-type","application/json; charset=utf-8");h.set("cache-control","no-store");
  let payload:any=data;
@@ -590,11 +594,11 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
  let upstream:WebSocket|null=null,latestHandle:string|null=null,resumeInFlight:Promise<void>|null=null,closed=false;
  let upstreamConnectMs:number|null=null,upstreamSetupMs:number|null=null,readyAt:number|null=null;
  let audioChunksReceived=0,audioChunksForwarded=0,geminiAudioChunks=0,firstAudioMs:number|null=null;
- const logSession=(event:string,extra:Record<string,unknown>={})=>console.info("[gemini_live.proxy]",{
+ const logSession=(event:string,extra:Record<string,unknown>={})=>console.info(JSON.stringify({
   event,elapsed_ms:Date.now()-sessionStartedAt,connect_ms:upstreamConnectMs,setup_ms:upstreamSetupMs,
   pcm_chunks_received:audioChunksReceived,pcm_chunks_forwarded:audioChunksForwarded,
   gemini_audio_chunks:geminiAudioChunks,first_audio_ms:firstAudioMs,...extra
- });
+ }));
  const sendClient=(value:unknown)=>{if(server.readyState===WebSocket.OPEN)server.send(JSON.stringify(value));};
  const openGemini=async(handle:string|null):Promise<WebSocket>=>{
   const connectStartedAt=Date.now();
@@ -704,7 +708,7 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
    try{
     if(resumeInFlight)await resumeInFlight;
     if(!upstream||upstream.readyState!==WebSocket.OPEN){logSession("pcm_forward_unavailable");sendClient({type:"fallback",reason:"gemini_connection_unavailable"});return;}
-    upstream.send(JSON.stringify({realtimeInput:{mediaChunks:[{mimeType:"audio/pcm;rate=16000",data}]}}));
+    upstream.send(JSON.stringify(geminiRealtimeAudioPayload(data)));
     audioChunksForwarded++;
     if(audioChunksReceived===1||audioChunksReceived%50===0)logSession("pcm_forward_progress",{chunk_count:audioChunksReceived});
    }catch(error:any){logSession("pcm_forward_error",{error:safeError(error,180)});sendClient({type:"fallback",reason:"gemini_audio_send_failed"});}

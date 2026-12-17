@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runBrainStreamWithFallbackGuard, measureGlmOnlyFirstToken, json } from './src/index.ts';
+import { runBrainStreamWithFallbackGuard, measureGlmOnlyFirstToken, json, geminiRealtimeAudioPayload } from './src/index.ts';
 
 const encoder = new TextEncoder();
 const emptyStream = () => new ReadableStream({ start(controller) { controller.close(); } });
@@ -121,4 +121,11 @@ test('every Worker 503 JSON response includes a bounded stage and reason', async
   const secretBearing = json({ error: 'Upstream failed with Bearer SUPER_SECRET_VALUE' }, 503);
   const safeBody = await secretBearing.json();
   assert.doesNotMatch(JSON.stringify(safeBody), /SUPER_SECRET_VALUE/);
+});
+
+
+test('Gemini Live PCM uses the current realtimeInput.audio field', () => {
+  assert.deepEqual(geminiRealtimeAudioPayload("AQID"), {
+    realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: "AQID" } },
+  });
 });
