@@ -73,6 +73,7 @@ try:
     if setup_ms is None:
         raise TimeoutError("Direct Gemini setupComplete not received within 25 seconds.")
 
+    ws.send(json.dumps({"realtimeInput": {"activityStart": {}}}, separators=(",", ":")))
     for offset in range(0, len(pcm), 640):
         chunk = pcm[offset:offset + 640]
         if len(chunk) % 2: chunk = chunk[:-1]
@@ -82,7 +83,7 @@ try:
         sent_chunks += 1
         time.sleep(0.020)
     mic_end = time.monotonic()
-    ws.send(json.dumps({"realtimeInput": {"audioStreamEnd": True}}, separators=(",", ":")))
+    ws.send(json.dumps({"realtimeInput": {"activityEnd": {}}}, separators=(",", ":")))
 
     wait_started = time.monotonic()
     while time.monotonic() - wait_started < 35:

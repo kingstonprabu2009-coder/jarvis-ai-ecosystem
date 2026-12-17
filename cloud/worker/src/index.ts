@@ -297,6 +297,7 @@ function geminiLiveSetup(env:Env,handle:string|null){
   model:"models/"+model,
   generationConfig:{responseModalities:["AUDIO"],speechConfig:{languageCode:"ta-IN",voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}},
   inputAudioTranscription:{},
+  realtimeInputConfig:{automaticActivityDetection:{disabled:true}},
   tools:[{functionDeclarations:[{name:"execute_device_command",description:"Execute one simple, safe phone command through JARVIS on-device command parser and accessibility controls. Use for opening an installed app such as CapCut, opening YouTube and searching/playing a named song, back, home, scroll, swipe, tap a visible label, or type into a normal focused field. Never claim success without the returned result.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"A concise explicit command, e.g. open CapCut; play <song> song on YouTube; go back; scroll down; tap Settings; type hello"}},required:["command"]}}]}],
   systemInstruction:{parts:[{text:"You are JARVIS. For simple phone actions, call execute_device_command and wait for its result before speaking. For questions or complex work, answer naturally. Speak natural Chennai Tamil or Tanglish with a friendly conversational delivery, and preserve English words in Latin script."}]},
   sessionResumption:{}
@@ -621,7 +622,7 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
  const [client,server]=Object.values(new WebSocketPair());
  server.accept();
  const sessionStartedAt=Date.now();
- let upstream:WebSocket|null=null,latestHandle:string|null=null,resumeInFlight:Promise<void>|null=null,closed=false;
+ let upstream:WebSocket|null=null,latestHandle:string|null=null,resumeInFlight:Promise<void>|null=null,closed=false,proxyActivityStarted=false;
  let upstreamConnectMs:number|null=null,upstreamSetupMs:number|null=null,readyAt:number|null=null;
  let audioChunksReceived=0,audioChunksForwarded=0,geminiAudioChunks=0,firstAudioMs:number|null=null;
  const logSession=(event:string,extra:Record<string,unknown>={})=>console.info(JSON.stringify({
@@ -723,8 +724,24 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
    return;
   }
   if(message?.type==="audio_end"){
-   try{if(upstream&&upstream.readyState===WebSocket.OPEN)upstream.send(JSON.stringify({realtimeInput:{audioStreamEnd:true}}));}
+   try{if(upstream&&upstream.readyState===WebSocket.OPEN&&proxyActivityStarted){upstream.send(JSON.stringify({realtimeInput:{activityEnd:{}}}));proxyActivityStarted=false;}}
    catch{sendClient({type:"fallback",reason:"gemini_audio_end_failed"});}
+   return;
+  }
+  if(message?.realtimeInput?.audioStreamEnd){
+   try{if(upstream&&upstream.readyState===WebSocket.OPEN&&proxyActivityStarted){upstream.send(JSON.stringify({realtimeInput:{activityEnd:{}}}));proxyActivityStarted=false;}}
+   catch{sendClient({type:"fallback",reason:"gemini_audio_end_failed"});}
+   return;
+  }
+  if(message?.realtimeInput?.activityStart){proxyActivityStarted=true;try{if(upstream&&upstream.readyState===WebSocket.OPEN)upstream.send(JSON.stringify(message));}catch{sendClient({type:"fallback",reason:"gemini_activity_start_failed"});}return;}
+  if(message?.realtimeInput?.activityEnd){proxyActivityStarted=false;try{if(upstream&&upstream.readyState===WebSocket.OPEN)upstream.send(JSON.stringify(message));}catch{sendClient({type:"fallback",reason:"gemini_activity_end_failed"});}return;}
+  if(message?.realtimeInput?.audio){
+   try{
+    if(resumeInFlight)await resumeInFlight;
+    if(!upstream||upstream.readyState!==WebSocket.OPEN){sendClient({type:"fallback",reason:"gemini_connection_unavailable"});return;}
+    if(!proxyActivityStarted){upstream.send(JSON.stringify({realtimeInput:{activityStart:{}}}));proxyActivityStarted=true;}
+    upstream.send(JSON.stringify(message));
+   }catch{sendClient({type:"fallback",reason:"gemini_audio_send_failed"});}
    return;
   }
   if(message?.type==="audio_chunk"){
@@ -738,6 +755,7 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
    try{
     if(resumeInFlight)await resumeInFlight;
     if(!upstream||upstream.readyState!==WebSocket.OPEN){logSession("pcm_forward_unavailable");sendClient({type:"fallback",reason:"gemini_connection_unavailable"});return;}
+    if(!proxyActivityStarted){upstream.send(JSON.stringify({realtimeInput:{activityStart:{}}}));proxyActivityStarted=true;}
     upstream.send(JSON.stringify(geminiRealtimeAudioPayload(data)));
     audioChunksForwarded++;
     if(audioChunksReceived===1||audioChunksReceived%50===0)logSession("pcm_forward_progress",{chunk_count:audioChunksReceived});

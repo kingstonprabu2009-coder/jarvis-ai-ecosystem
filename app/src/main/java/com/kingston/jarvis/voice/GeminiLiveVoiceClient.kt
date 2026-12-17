@@ -68,6 +68,7 @@ class GeminiLiveVoiceClient(
     private var socketConnectStartedAt = 0L
     private var tokenCall: Call? = null
     private var tokenRequestInFlight = false
+    private var pendingActivityStart = false
     private var latestSessionHandle: String? = null
     @Volatile private var discardAudioUntilInterrupted = false
 
@@ -146,9 +147,21 @@ class GeminiLiveVoiceClient(
             active = turn
             reconnectStartedAt = 0L
             audioExecutor.execute { releaseTrack() }
-            if (ready) armTurnTimeout(turn)
-            else if (socket == null) connectLocked()
-            else armConnectTimeout(turn)
+            if (ready) {
+                if (socket?.send(JSONObject().put("realtimeInput", JSONObject().put("activityStart", JSONObject())).toString()) == true) {
+                    pendingActivityStart = false
+                    LiveDiagnosticsLog.record("activity_start_sent", "vad=on_device transport=direct_gemini")
+                } else {
+                    pendingActivityStart = true
+                    pending = turn
+                    scheduleReconnectLocked(turn, "activity_start_send_failed")
+                    return
+                }
+                armTurnTimeout(turn)
+            } else {
+                pendingActivityStart = true
+                if (socket == null) connectLocked() else armConnectTimeout(turn)
+            }
         }
     }
 
@@ -197,11 +210,14 @@ class GeminiLiveVoiceClient(
 
     private fun sendMicMessageLocked(message: PendingMicMessage): Boolean {
         val ws = socket ?: return false
-        val payload = if (message.pcm == null) JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true)).toString()
+        val payload = if (message.pcm == null) JSONObject().put("realtimeInput", JSONObject().put("activityEnd", JSONObject())).toString()
         else JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject()
             .put("mimeType", "audio/pcm;rate=16000")
             .put("data", Base64.encodeToString(message.pcm, Base64.NO_WRAP)))).toString()
         val sent = ws.send(payload)
+        if (sent && message.pcm == null) {
+            LiveDiagnosticsLog.record("activity_end_sent", "vad=on_device transport=direct_gemini buffered=true")
+        }
         if (sent && message.pcm != null) {
             val count = micPcmSentChunks.incrementAndGet()
             if (count == 1L || count % 50L == 0L) {
@@ -213,7 +229,12 @@ class GeminiLiveVoiceClient(
     }
 
     private fun flushPendingMicMessagesLocked() {
-        if (!ready || pendingMicMessages.isEmpty()) return
+        if (!ready || (pendingMicMessages.isEmpty() && !pendingActivityStart)) return
+        if (pendingActivityStart) {
+            if (socket?.send(JSONObject().put("realtimeInput", JSONObject().put("activityStart", JSONObject())).toString()) != true) return
+            pendingActivityStart = false
+            LiveDiagnosticsLog.record("activity_start_sent", "vad=on_device transport=direct_gemini buffered=true")
+        }
         var flushed = 0
         while (pendingMicMessages.isNotEmpty()) {
             val message = pendingMicMessages.removeFirst()
@@ -343,7 +364,11 @@ class GeminiLiveVoiceClient(
                                 LiveDiagnosticsLog.record("gemini_interrupted", "server_vad=true old_audio_discarded=true")
                             }
                             serverContent?.optJSONObject("inputTranscription")?.optString("text")
-                                ?.takeIf { it.isNotBlank() }?.let(inputTranscriptListener)
+                                ?.takeIf { it.isNotBlank() }?.let { transcript ->
+                                    discardAudioUntilInterrupted = false
+                                    LiveDiagnosticsLog.record("gemini_input_transcribed", "characters=${transcript.length} barge_in_gate_released=true")
+                                    inputTranscriptListener(transcript)
+                                }
                             val toolCalls = message.optJSONObject("toolCall")?.optJSONArray("functionCalls")
                             if (toolCalls != null) for (index in 0 until toolCalls.length()) {
                                 val call = toolCalls.optJSONObject(index) ?: continue
@@ -592,17 +617,19 @@ class GeminiLiveVoiceClient(
         track = null
     }
 
-    /** Cancels the current provider turn (for barge-in/watchdog) without delivering fallback. */
+    /** Stops local playback without tearing down the warm socket; new mic PCM triggers Gemini VAD interruption. */
     override fun cancelTurn() {
         synchronized(lock) {
             if (closed) return
             generation.incrementAndGet()
+            val micTurnStillOpen = active?.let { it.text.isBlank() && it.micEndedAt == null } == true
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             active = null; pending = null
             discardAudioUntilInterrupted = false
+            pendingActivityStart = false
             pendingMicMessages.clear()
             connectTimeout?.let(main::removeCallbacks); connectTimeout = null
-            if (ready) socket?.send(JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true)).toString())
+            if (ready && micTurnStillOpen) socket?.send(JSONObject().put("realtimeInput", JSONObject().put("activityEnd", JSONObject())).toString())
             LiveDiagnosticsLog.record("turn_cancelled", "socket_kept_warm=true")
         }
         audioExecutor.execute { releaseTrack() }
@@ -618,6 +645,8 @@ class GeminiLiveVoiceClient(
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             active = null; pending = null; ready = false
             discardAudioUntilInterrupted = false
+            latestSessionHandle = null
+            pendingActivityStart = false
             pendingMicMessages.clear()
             tokenCall?.cancel(); tokenCall = null; tokenRequestInFlight = false
             socket?.close(1000, "Live session ended"); socket = null

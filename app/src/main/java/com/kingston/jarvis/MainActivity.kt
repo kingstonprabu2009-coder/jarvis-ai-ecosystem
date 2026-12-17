@@ -635,6 +635,7 @@ private data class JarvisAppState(
     var audioOutputStatus by remember{mutableStateOf("AUDIO OUTPUT: Idle")}
     var neuronUsageSummary by remember{mutableStateOf("Daily budget not loaded")}
     var liveSessionActive by remember{mutableStateOf(LiveSessionRuntime.isActive)}
+    var liveStoppedByUser by remember{mutableStateOf(false)}
     var ownsLiveSession by remember{mutableStateOf(false)}
     val ownsLiveSessionState by rememberUpdatedState(ownsLiveSession)
     LaunchedEffect(Unit){
@@ -642,8 +643,8 @@ private data class JarvisAppState(
         withContext(Dispatchers.IO){DeviceActionExecutor.preloadInstalledAppLabels(context)}
     }
     LaunchedEffect(Unit){LiveSessionRuntime.activeState.collect{liveSessionActive=it}}
-    LaunchedEffect(tab, authenticated, liveSessionActive) {
-        if (authenticated && tab == "LIVE" && !liveSessionActive) {
+    LaunchedEffect(tab, authenticated, liveSessionActive, liveStoppedByUser) {
+        if (authenticated && tab == "LIVE" && !liveSessionActive && !liveStoppedByUser) {
             // Warm the authenticated Gemini session while the Live screen is open,
             // before the user presses START and begins speaking.
             geminiLive.prepare()
@@ -780,6 +781,7 @@ private data class JarvisAppState(
         searchBusy=false
         DeviceActionExecutor.cancelPendingActions()
         logVoiceEvent("state", "STOPPED")
+        liveStoppedByUser=true
         voiceSessionGate.stop()
         liveSessionId += 1
         liveSessionActive=false
@@ -1917,6 +1919,7 @@ private data class JarvisAppState(
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             Button(onClick={
                                 if(!liveSessionActive){
+                                    liveStoppedByUser=false
                                     liveSessionId=voiceSessionGate.start()
                                     liveSessionActive=true
                                     ownsLiveSession=true
