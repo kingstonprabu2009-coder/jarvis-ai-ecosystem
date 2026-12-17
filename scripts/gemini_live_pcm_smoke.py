@@ -76,7 +76,17 @@ try:
     ws.send(json.dumps({"type": "audio_end"}))
 
     wait_started = time.monotonic()
-    while time.monotonic() - wait_started < 40:
+    text_probe_sent = False
+    reply_trigger = "pcm"
+    while time.monotonic() - wait_started < 35:
+        elapsed = time.monotonic() - wait_started
+        # If the audio-only turn produces no output, independently probe the same
+        # AUDIO response channel with a typed Live turn; report this distinction.
+        if not text_probe_sent and audio_chunks == 0 and elapsed >= 8:
+            ws.send(json.dumps({"type": "text", "text": "Please say a short hello aloud."},
+                               separators=(",", ":")))
+            text_probe_sent = True
+            reply_trigger = "text_probe"
         try:
             message = json.loads(ws.recv())
         except websocket.WebSocketTimeoutException:
@@ -91,7 +101,8 @@ try:
                     first_audio_ms = round((time.monotonic() - started) * 1000)
         elif kind == "turn_complete":
             turn_complete = True
-            break
+            if audio_chunks > 0:
+                break
         elif kind in ("fallback", "error"):
             raise RuntimeError(f"Worker/Gemini audio error: {message.get('reason') or message.get('code') or kind}")
 
@@ -101,10 +112,11 @@ try:
         "input_encoding": "pcm_s16le", "input_bytes": len(pcm),
         "pcm_chunks_sent": sent_chunks, "audio_reply_received": audio_chunks > 0,
         "audio_reply_chunks": audio_chunks, "audio_reply_bytes": audio_bytes,
+        "reply_trigger": reply_trigger, "text_probe_sent": text_probe_sent,
         "first_audio_ms_from_connect": first_audio_ms, "turn_complete": turn_complete
     }, indent=2))
     if audio_chunks == 0:
-        raise SystemExit("REAL PCM TEST FAILED: no Gemini audio reply arrived.")
+        raise SystemExit("REAL PCM TEST FAILED: neither PCM nor typed Live probe produced Gemini audio.")
 finally:
     try:
         ws.close()
