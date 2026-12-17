@@ -65,7 +65,7 @@ class JarvisStartupSmokeTest {
             capture.startPcmLiveSession(
                 configuredSilenceMs = { 1200L },
                 onPcm = {},
-                onAudioEnd = {},
+                onAudioEnd = { _ -> },
                 onFailure = { failure.set(it) },
             )
             val deadline = SystemClock.elapsedRealtime() + 10_000L

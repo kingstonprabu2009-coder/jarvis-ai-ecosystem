@@ -212,8 +212,8 @@ jobs:
             wait "$TAIL_PID" 2>/dev/null || true
           fi
           echo "=== Cloudflare Worker tail (captured even when PCM test fails) ==="
-          if grep -q 'gemini_live.proxy' "$LOG" 2>/dev/null; then
-            grep 'gemini_live.proxy' "$LOG" | tail -30
+          if grep -Eq 'gemini_live\.(token|proxy)' "$LOG" 2>/dev/null; then
+            grep -E 'gemini_live\.(token|proxy)' "$LOG" | tail -30
           else
             echo "No Gemini Live telemetry records captured; tail output follows:"
             tail -40 "$LOG" 2>/dev/null || true

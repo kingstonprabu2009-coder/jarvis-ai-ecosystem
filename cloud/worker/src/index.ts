@@ -298,7 +298,8 @@ function geminiLiveSetup(env:Env,handle:string|null){
   generationConfig:{responseModalities:["AUDIO"],speechConfig:{languageCode:"ta-IN",voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}},
   inputAudioTranscription:{},
   tools:[{functionDeclarations:[{name:"execute_device_command",description:"Execute one simple, safe phone command through JARVIS on-device command parser and accessibility controls. Use for opening an installed app such as CapCut, opening YouTube and searching/playing a named song, back, home, scroll, swipe, tap a visible label, or type into a normal focused field. Never claim success without the returned result.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"A concise explicit command, e.g. open CapCut; play <song> song on YouTube; go back; scroll down; tap Settings; type hello"}},required:["command"]}}]}],
-  systemInstruction:{parts:[{text:"You are JARVIS. For simple phone actions, call execute_device_command and wait for its result before speaking. For questions or complex work, answer naturally. Speak natural Chennai Tamil or Tanglish with a friendly conversational delivery, and preserve English words in Latin script."}]}
+  systemInstruction:{parts:[{text:"You are JARVIS. For simple phone actions, call execute_device_command and wait for its result before speaking. For questions or complex work, answer naturally. Speak natural Chennai Tamil or Tanglish with a friendly conversational delivery, and preserve English words in Latin script."}]},
+  sessionResumption:{}
  };
  if(handle)setup.sessionResumption={handle};
  return {setup};
@@ -580,6 +581,35 @@ async function handleGeminiLiveBench(req:Request,env:Env):Promise<Response>{
  return json({status:"ok",diagnostics_only:diagnosticsOnly,slow_primary_test_mode:slowPrimaryTestMode,slow_primary_test_mode_release_default:false,fallback_threshold_ms:Math.max(100,Math.min(5000,Number(env.JARVIS_BRAIN_FALLBACK_AFTER_MS||600)||600)),fallback_count:fallbackCount,provider:"Cloudflare Workers AI + Gemini Live",language:"ta-IN",model:(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim(),voice:(env.JARVIS_GEMINI_VOICE_NAME||"Achird").trim(),endpoint_version:"v1beta",runs:samples.length,warmup,model_preflight:modelPreflight,setup_probes:setupProbes,samples,...summary,production_d1_writes:0,note:"GLM-only distribution is collected separately in fifteen authenticated Worker invocations with fallback disabled. Full Workers AI + Gemini Live warm-up is excluded from measured runs. Total warm-session latency is ASR + brain first token + Gemini first audio; cold WebSocket connect and setup are reported separately. Worker timings report request receipt, prompt/context assembly, Workers AI request start, selected model, fallback trigger, and first token. In this isolated prompt-only benchmark context_assembly_ms covers prompt assembly; the authenticated /v1/brain/ask/stream route logs full D1 context assembly separately."});
 }
 
+async function handleGeminiLiveToken(req:Request,env:Env):Promise<Response>{
+ await userId(req,env);
+ if(req.method!=="POST")return json({error:"POST required"},405);
+ if(!env.GEMINI_API_KEY?.trim())return json({error:"Gemini Live is not configured.",stage:"configuration",reason:"gemini_key_missing"},503);
+ const now=Date.now(),mintStartedAt=Date.now(),expiresAt=new Date(now+15*60*1000).toISOString(),newSessionExpiresAt=new Date(now+60*1000).toISOString();
+ const requestBody:any=await req.json().catch(()=>({}));
+ const resumeHandle=typeof requestBody?.session_resumption_handle==="string"?requestBody.session_resumption_handle.slice(0,2048):"";
+ const setup=geminiLiveSetup(env,resumeHandle||null).setup;
+ try{
+  const response=await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens",{
+   method:"POST",
+   headers:{"content-type":"application/json","x-goog-api-key":env.GEMINI_API_KEY.trim()},
+   body:JSON.stringify({uses:1,expireTime:expiresAt,newSessionExpireTime:newSessionExpiresAt})
+  });
+  const payload:any=await response.json().catch(()=>({}));
+  const token=typeof payload?.name==="string"?payload.name:"";
+  if(!response.ok||!token){
+   const reason=response.status===400?"ephemeral_token_request_rejected":response.status===401||response.status===403?"gemini_auth_rejected":"ephemeral_token_unavailable";
+   console.warn("[gemini_live.token]",{status:response.status,stage:"token_mint",reason});
+   return json({error:"Gemini Live direct token could not be issued.",stage:"token_mint",reason},503);
+  }
+  console.info("[gemini_live.token]",{event:"issued",model:(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim(),expires_in_ms:15*60*1000});
+  return json({token,expires_at:expiresAt,token_mint_ms:Date.now()-mintStartedAt,setup:{setup},transport:"direct_gemini_websocket"});
+ }catch(error:any){
+  console.warn("[gemini_live.token]",{stage:"token_mint",reason:"upstream_unavailable",error:safeError(error,120)});
+  return json({error:"Gemini Live token service unavailable.",stage:"token_mint",reason:"upstream_unavailable"},503);
+ }
+}
+
 async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
  await userId(req,env);
  if(req.headers.has("Origin")&&!allowedCorsOrigin(req,env))return json({error:"Origin is not allowed"},403);
@@ -762,6 +792,7 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
  if(path==="/internal/glm-only-first-token"&&method==="POST")return await handleGlmOnlyFirstToken(req,env);
  if(path==="/internal/brain-model-bench"&&method==="POST")return await handleBrainModelBench(req,env);
  if((path==="/diag"||path==="/v1/voice/gemini/diag")&&method==="GET")return await handleGeminiLiveDiagnostics(req,env);
+ if(path==="/v1/voice/gemini/token"&&method==="POST")return await handleGeminiLiveToken(req,env);
  if(path==="/v1/voice/gemini/live"&&method==="GET")return await handleGeminiLiveProxy(req,env);
  if((path==="/health"||path==="/")&&method==="GET")return json({status:"ok",service:"jarvis-cloud-brain-v2-20261129",provider:"cloudflare_workers_ai",model:env.JARVIS_MODEL||MODEL_DEFAULT,mode:"cloud"});
  if(path==="/v1/app/update"&&method==="GET"){

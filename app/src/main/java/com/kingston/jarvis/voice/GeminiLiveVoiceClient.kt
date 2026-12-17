@@ -11,6 +11,10 @@ import android.os.Looper
 import android.util.Base64
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -18,11 +22,12 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.net.URLEncoder
 
 /**
- * Reuses one authenticated Worker WebSocket for the lifetime of a Live session.
- * PCM frames are decoded and written to AudioTrack as each frame arrives; no full-turn
- * audio buffer is assembled. A monotonically increasing epoch rejects stale callbacks.
+ * Worker mints a short-lived Gemini token; phone audio then streams directly to Gemini.
+ * PCM frames are written to AudioTrack as they arrive; no full-turn audio buffer is assembled.
+ * A monotonically increasing epoch rejects stale callbacks and preserves warm-session barge-in.
  */
 class GeminiLiveVoiceClient(
     private val context: Context,
@@ -30,6 +35,7 @@ class GeminiLiveVoiceClient(
     private val token: () -> String,
     reconnectDelayOverrideMs: Long? = null,
     httpClientOverride: OkHttpClient? = null,
+    private val directWebSocketUrlOverride: ((String) -> String)? = null,
 ) : VoiceEngine {
     // Instrumentation-only speed-up; release APKs always use the production backoff schedule.
     private val testReconnectDelayOverrideMs = reconnectDelayOverrideMs?.takeIf {
@@ -60,6 +66,10 @@ class GeminiLiveVoiceClient(
     @Volatile private var functionCallListener: (String, String, JSONObject) -> Unit = { _, _, _ -> }
     private var reconnectStartedAt = 0L
     private var socketConnectStartedAt = 0L
+    private var tokenCall: Call? = null
+    private var tokenRequestInFlight = false
+    private var latestSessionHandle: String? = null
+    @Volatile private var discardAudioUntilInterrupted = false
 
     private data class PendingMicMessage(val pcm: ByteArray?)
     private val pendingMicMessages = ArrayDeque<PendingMicMessage>()
@@ -76,6 +86,10 @@ class GeminiLiveVoiceClient(
         var finished: Boolean = false,
         var timeout: Runnable? = null,
         var reconnectAttempts: Int = 0,
+        var speechEndAt: Long? = null,
+        var micEndedAt: Long? = null,
+        var firstAudioReceivedAt: Long? = null,
+        var lastAudioChunkReceivedAt: Long? = null,
     )
 
     override fun prepare() {
@@ -97,15 +111,17 @@ class GeminiLiveVoiceClient(
         val turn = Turn(generation.incrementAndGet(), clean, onFirstAudio, onComplete, onFallback)
         synchronized(lock) {
             if (closed) { onFallback("voice_session_closed"); return }
-            active?.let { finishFallbackLocked(it, "superseded") }
+            val interruptingTurn = active?.let { !it.finished } == true
+            active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
+            discardAudioUntilInterrupted = interruptingTurn
             active = turn
+            pending = null
             reconnectStartedAt = 0L
-            if (ready && socket?.send(JSONObject().put("type", "text").put("text", clean).toString()) == true) {
-                armTurnTimeout(turn)
-            } else {
+            audioExecutor.execute { releaseTrack() }
+            if (ready && socket?.send(geminiTextTurn(clean, "user")) == true) armTurnTimeout(turn)
+            else {
                 pending = turn
-                if (socket == null) connectLocked()
-                else if (!ready) armConnectTimeout(turn)
+                if (socket == null) connectLocked() else if (!ready) armConnectTimeout(turn)
             }
         }
     }
@@ -113,7 +129,9 @@ class GeminiLiveVoiceClient(
     override fun setInputTranscriptListener(listener: (String) -> Unit) { inputTranscriptListener = listener }
     override fun setFunctionCallListener(listener: (String, String, JSONObject) -> Unit) { functionCallListener = listener }
     override fun sendFunctionResponse(id: String, name: String, result: String) {
-        synchronized(lock) { if (!closed && ready) socket?.send(JSONObject().put("type", "function_response").put("id", id).put("name", name).put("result", result).toString()) }
+        synchronized(lock) {
+            if (!closed && ready) socket?.send(JSONObject().put("toolResponse", JSONObject().put("functionResponses", org.json.JSONArray().put(JSONObject().put("id", id).put("name", name).put("response", JSONObject().put("result", result))))).toString())
+        }
     }
 
     override fun startAudioInput(onFirstAudio: (Long) -> Unit, onComplete: () -> Unit, onFallback: (String) -> Unit) {
@@ -121,9 +139,13 @@ class GeminiLiveVoiceClient(
         LiveDiagnosticsLog.record("live_mic_start", "socket_ready=$ready")
         synchronized(lock) {
             if (closed) { onFallback("voice_session_closed"); return }
-            active?.let { finishFallbackLocked(it, "superseded") }
+            val interruptingTurn = active?.let { !it.finished } == true
+            active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
+            discardAudioUntilInterrupted = interruptingTurn
+            pending = null
             active = turn
             reconnectStartedAt = 0L
+            audioExecutor.execute { releaseTrack() }
             if (ready) armTurnTimeout(turn)
             else if (socket == null) connectLocked()
             else armConnectTimeout(turn)
@@ -145,9 +167,17 @@ class GeminiLiveVoiceClient(
         }
     }
 
-    override fun endAudioInput() {
+    override fun endAudioInput(speechEndAtMs: Long?) {
         synchronized(lock) {
             if (closed) return
+            active?.let { turn ->
+                if (turn.micEndedAt == null) {
+                    turn.speechEndAt = speechEndAtMs
+                    turn.micEndedAt = android.os.SystemClock.elapsedRealtime()
+                    val vadWait = speechEndAtMs?.let { turn.micEndedAt!!-it }
+                    LiveDiagnosticsLog.record("mic_end", "speech_end_to_mic_end_ms=${vadWait ?: -1} transport=direct_gemini")
+                }
+            }
             if (ready && pendingMicMessages.isEmpty() && sendMicMessageLocked(PendingMicMessage(null))) return
             enqueueMicMessageLocked(PendingMicMessage(null))
             flushPendingMicMessagesLocked()
@@ -167,14 +197,15 @@ class GeminiLiveVoiceClient(
 
     private fun sendMicMessageLocked(message: PendingMicMessage): Boolean {
         val ws = socket ?: return false
-        val payload = if (message.pcm == null) JSONObject().put("type", "audio_end").toString()
-        else JSONObject().put("type", "audio_chunk").put("sample_rate_hz", 16000)
-            .put("encoding", "pcm_s16le").put("data", Base64.encodeToString(message.pcm, Base64.NO_WRAP)).toString()
+        val payload = if (message.pcm == null) JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true)).toString()
+        else JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject()
+            .put("mimeType", "audio/pcm;rate=16000")
+            .put("data", Base64.encodeToString(message.pcm, Base64.NO_WRAP)))).toString()
         val sent = ws.send(payload)
         if (sent && message.pcm != null) {
             val count = micPcmSentChunks.incrementAndGet()
             if (count == 1L || count % 50L == 0L) {
-                android.util.Log.i("JarvisLiveMic", "pcm_chunk_sent count=$count bytes=${message.pcm.size}")
+                android.util.Log.i("JarvisLiveMic", "direct_pcm_sent count=$count bytes=${message.pcm.size}")
                 LiveDiagnosticsLog.record("pcm_sent", "count=$count bytes=${message.pcm.size}")
             }
         }
@@ -195,134 +226,205 @@ class GeminiLiveVoiceClient(
         if (flushed > 0) android.util.Log.i("JarvisLiveMic", "pcm_queue_flushed messages=$flushed remaining=${pendingMicMessages.size}")
     }
 
-    private fun workerWebSocketUrl(): String {
-        val base = endpoint().trimEnd('/')
-        val scheme = when {
-            base.startsWith("https://", true) -> "wss://" + base.substring(8)
-            base.startsWith("http://", true) -> "ws://" + base.substring(7)
-            else -> throw IllegalArgumentException("Invalid Worker endpoint")
-        }
-        return "$scheme/v1/voice/gemini/live"
+    private fun workerTokenUrl(): String = endpoint().trimEnd('/') + "/v1/voice/gemini/token"
+
+    private fun directGeminiWebSocketUrl(ephemeralToken: String): String {
+        val encoded = URLEncoder.encode(ephemeralToken, "UTF-8")
+        return directWebSocketUrlOverride?.invoke(ephemeralToken)
+            ?: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=$encoded"
     }
 
+    private fun geminiTextTurn(text: String, role: String): String = JSONObject()
+        .put("clientContent", JSONObject().put("turns", org.json.JSONArray().put(
+            JSONObject().put("role", role).put("parts", org.json.JSONArray().put(JSONObject().put("text", text)))
+        )).put("turnComplete", role == "user")).toString()
+
     private fun connectLocked() {
-        if (closed || socket != null) return
+        if (closed || socket != null || tokenRequestInFlight) return
         val auth = token()
         if (auth.isBlank()) {
             active?.let { finishFallbackLocked(it, "auth_required") }
             return
         }
         val request = try {
-            Request.Builder().url(workerWebSocketUrl()).header("Authorization", "Bearer $auth").build()
+            Request.Builder().url(workerTokenUrl()).header("Authorization", "Bearer $auth")
+                .post(JSONObject().put("session_resumption_handle", latestSessionHandle ?: "")
+                    .toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
         } catch (error: Exception) {
             active?.let { finishFallbackLocked(it, "invalid_worker_endpoint") }
             return
         }
-        socketConnectStartedAt = android.os.SystemClock.elapsedRealtime()
-        val ws = http.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
+        tokenRequestInFlight = true
+        val tokenStartedAt = android.os.SystemClock.elapsedRealtime()
+        val call = http.newCall(request)
+        call.timeout().timeout(12, TimeUnit.SECONDS)
+        tokenCall = call
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, error: java.io.IOException) {
                 synchronized(lock) {
-                    if (closed || socket !== webSocket) { webSocket.close(1000, "stale session"); return }
-                    // Worker sends its ready frame only after the upstream Gemini setupComplete.
-                    // Do not race the initial text turn against the Worker↔Gemini handshake.
-                    ready = false
+                    if (tokenCall !== call) return
+                    tokenCall = null
+                    tokenRequestInFlight = false
+                    LiveDiagnosticsLog.record("token_mint_failed", "error=${error.javaClass.simpleName}")
+                    active?.let { scheduleReconnectLocked(it, "token_mint_network_error") }
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val payload = response.use { it.body?.string().orEmpty() }
+                val data = runCatching { JSONObject(payload) }.getOrNull()
+                val ephemeral = data?.optString("token").orEmpty()
+                val setup = data?.optJSONObject("setup")
+                synchronized(lock) {
+                    if (tokenCall !== call || closed) return
+                    tokenCall = null
+                    tokenRequestInFlight = false
+                    if (!response.isSuccessful || ephemeral.isBlank() || setup == null) {
+                        val stage = data?.optString("stage", "token_mint") ?: "token_mint"
+                        val reason = data?.optString("reason", "token_response_invalid") ?: "token_response_invalid"
+                        LiveDiagnosticsLog.record("token_mint_failed", "http=${response.code} stage=$stage reason=$reason")
+                        active?.let { scheduleReconnectLocked(it, "token_mint:$reason") }
+                        return
+                    }
+                    val setupPayload = JSONObject(setup.toString())
+                    latestSessionHandle?.takeIf { it.isNotBlank() }?.let { handle ->
+                        setupPayload.optJSONObject("setup")?.put("sessionResumption", JSONObject().put("handle", handle))
+                    }
+                    socketConnectStartedAt = android.os.SystemClock.elapsedRealtime()
+                    LiveDiagnosticsLog.record("token_mint", "duration_ms=${socketConnectStartedAt-tokenStartedAt} transport=direct_gemini")
+                    val wsRequest = try { Request.Builder().url(directGeminiWebSocketUrl(ephemeral)).build() }
+                    catch (error: Exception) {
+                        active?.let { finishFallbackLocked(it, "invalid_gemini_websocket_url") }
+                        return
+                    }
+                    val ws = http.newWebSocket(wsRequest, object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            synchronized(lock) {
+                                if (closed || socket !== webSocket) { webSocket.close(1000, "stale session"); return }
+                                ready = false
+                                if (!webSocket.send(setupPayload.toString())) {
+                                    active?.let { scheduleReconnectLocked(it, "gemini_setup_send_failed") }
+                                    return
+                                }
+                                active?.let(::armConnectTimeout)
+                                LiveDiagnosticsLog.record("direct_ws_open", "connect_ms=${android.os.SystemClock.elapsedRealtime()-socketConnectStartedAt}")
+                            }
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            if (socket !== webSocket) return
+                            val message = runCatching { JSONObject(text) }.getOrNull() ?: return
+                            if (message.has("setupComplete")) {
+                                synchronized(lock) {
+                                    if (closed || socket !== webSocket) return
+                                    ready = true
+                                    flushPendingMicMessagesLocked()
+                                    active?.takeIf { pending !== it }?.let(::armTurnTimeout)
+                                    val setupMs = android.os.SystemClock.elapsedRealtime()-socketConnectStartedAt
+                                    android.util.Log.i("JarvisGeminiLive", "direct_gemini_ready setup_ms=$setupMs")
+                                    LiveDiagnosticsLog.record("socket_ready", "setup_ms=$setupMs transport=direct_gemini")
+                                    connectTimeout?.let(main::removeCallbacks); connectTimeout = null
+                                    val turn = pending
+                                    pending = null
+                                    if (turn != null && active === turn) {
+                                        if (turn.reconnectAttempts > 0 && turn.text.isNotBlank() && latestSessionHandle.isNullOrBlank()) {
+                                            contextTurns.takeLast(12).forEach { prior -> webSocket.send(geminiTextTurn(prior, "model")) }
+                                        }
+                                        if (turn.text.isBlank()) armTurnTimeout(turn)
+                                        else if (webSocket.send(geminiTextTurn(turn.text, "user"))) armTurnTimeout(turn)
+                                        else scheduleReconnectLocked(turn, "send_failed")
+                                    }
+                                }
+                                return
+                            }
+                            val serverContent = message.optJSONObject("serverContent")
+                            if (serverContent?.optBoolean("interrupted", false) == true) {
+                                discardAudioUntilInterrupted = false
+                                LiveDiagnosticsLog.record("gemini_interrupted", "server_vad=true old_audio_discarded=true")
+                            }
+                            serverContent?.optJSONObject("inputTranscription")?.optString("text")
+                                ?.takeIf { it.isNotBlank() }?.let(inputTranscriptListener)
+                            val toolCalls = message.optJSONObject("toolCall")?.optJSONArray("functionCalls")
+                            if (toolCalls != null) for (index in 0 until toolCalls.length()) {
+                                val call = toolCalls.optJSONObject(index) ?: continue
+                                functionCallListener(call.optString("id"), call.optString("name"), call.optJSONObject("args") ?: JSONObject())
+                            }
+                            val parts = serverContent?.optJSONObject("modelTurn")?.optJSONArray("parts")
+                            if (parts != null) for (index in 0 until parts.length()) {
+                                val part = parts.optJSONObject(index) ?: continue
+                                val call = part.optJSONObject("functionCall")
+                                if (call != null) functionCallListener(call.optString("id"), call.optString("name"), call.optJSONObject("args") ?: JSONObject())
+                                val audio = part.optJSONObject("inlineData") ?: part.optJSONObject("inline_data")
+                                val encoded = audio?.optString("data").orEmpty()
+                                if (encoded.isNotBlank()) {
+                                    if (discardAudioUntilInterrupted) {
+                                        LiveDiagnosticsLog.record("barge_in_audio_discard", "reason=awaiting_gemini_interrupted")
+                                        continue
+                                    }
+                                    val pcm = runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull()
+                                    if (pcm == null || pcm.isEmpty() || pcm.size % 2 != 0) { failActive("invalid_gemini_audio_chunk"); continue }
+                                    val turn = synchronized(lock) { active?.takeIf { !it.finished } }
+                                    if (turn != null) {
+                                        val receivedAt = android.os.SystemClock.elapsedRealtime()
+                                        if (turn.firstAudioReceivedAt == null) {
+                                            turn.firstAudioReceivedAt = receivedAt
+                                            val sinceEnd = turn.micEndedAt?.let { receivedAt-it }
+                                            LiveDiagnosticsLog.record("first_audio_received", "mic_end_to_received_ms=${sinceEnd ?: -1} bytes=${pcm.size}")
+                                        }
+                                        turn.lastAudioChunkReceivedAt?.let { previous ->
+                                            val gap = receivedAt-previous
+                                            if (gap > 120L) LiveDiagnosticsLog.record("audio_stream_gap", "between_chunks_ms=$gap")
+                                        }
+                                        turn.lastAudioChunkReceivedAt = receivedAt
+                                    }
+                                    audioReplyChunks.incrementAndGet()
+                                    writeChunk(pcm)
+                                }
+                            }
+                            val resumption = message.optJSONObject("sessionResumptionUpdate")
+                            resumption?.optString("newHandle")?.takeIf { it.isNotBlank() }?.let { latestSessionHandle = it }
+                            if (message.has("goAway")) {
+                                LiveDiagnosticsLog.record("gemini_go_away", "reconnect_required=true")
+                                synchronized(lock) { active?.let { scheduleReconnectLocked(it, "gemini_go_away") } }
+                            }
+                            if (serverContent?.optBoolean("turnComplete", false) == true && !discardAudioUntilInterrupted) completeAfterQueuedAudio()
+                            if (message.has("error")) {
+                                val error = message.optJSONObject("error")
+                                retryActive("gemini:${error?.optString("status", "server_error") ?: "server_error"}")
+                            }
+                        }
+
+                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                            synchronized(lock) {
+                                if (socket !== webSocket) return
+                                socket = null; ready = false
+                                val code = response?.code
+                                LiveDiagnosticsLog.record("direct_ws_failure", "http=${code ?: 0} error=${t.javaClass.simpleName}")
+                                active?.let { scheduleReconnectLocked(it, "direct_websocket_failure") }
+                            }
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            synchronized(lock) {
+                                if (socket !== webSocket || closed) return
+                                webSocket.close(code, reason)
+                            }
+                        }
+
+                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                            synchronized(lock) {
+                                if (socket !== webSocket) return
+                                socket = null; ready = false
+                                LiveDiagnosticsLog.record("direct_ws_closed", "code=$code")
+                                active?.let { scheduleReconnectLocked(it, "websocket_closed_$code") }
+                            }
+                        }
+                    })
+                    socket = ws
                     active?.let(::armConnectTimeout)
                 }
             }
-
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                if (socket !== webSocket) return
-                val message = runCatching { JSONObject(text) }.getOrNull() ?: return
-                when (message.optString("type")) {
-                    "input_transcription" -> message.optString("text").takeIf { it.isNotBlank() }?.let { inputTranscriptListener(it) }
-                    "function_call" -> functionCallListener(message.optString("id"), message.optString("name"), runCatching { message.optJSONObject("args") ?: JSONObject() }.getOrDefault(JSONObject()))
-                    "ready" -> synchronized(lock) {
-                        if (closed || socket !== webSocket) return@synchronized
-                        ready = true
-                        flushPendingMicMessagesLocked()
-                        active?.takeIf { pending !== it }?.let(::armTurnTimeout)
-                        val readyMs=(android.os.SystemClock.elapsedRealtime()-socketConnectStartedAt).coerceAtLeast(0L)
-                        android.util.Log.i("JarvisGeminiLive", "worker_socket_ready handshake_ms=$readyMs")
-                        LiveDiagnosticsLog.record("socket_ready", "handshake_ms=$readyMs")
-                        connectTimeout?.let(main::removeCallbacks); connectTimeout = null
-                        val turn = pending
-                        pending = null
-                        if (turn != null && active === turn) {
-                            if (turn.reconnectAttempts > 0 && turn.text.isNotBlank()) {
-                                contextTurns.takeLast(12).forEach { prior ->
-                                    webSocket.send(JSONObject().put("type", "context").put("text", prior).toString())
-                                }
-                                android.util.Log.i("JarvisGeminiLive", "reconnected context_turns=${contextTurns.size} reconnect_ms=${android.os.SystemClock.elapsedRealtime()-reconnectStartedAt} attempts=${turn.reconnectAttempts}")
-                            }
-                            if (turn.text.isBlank()) armTurnTimeout(turn)
-                            else if (webSocket.send(JSONObject().put("type", "text").put("text", turn.text).toString())) armTurnTimeout(turn)
-                            else scheduleReconnectLocked(turn, "send_failed")
-                        }
-                    }
-                    "audio_chunk" -> {
-                        if (message.optInt("sample_rate_hz", 24000) != 24000 ||
-                            message.optInt("channels", 1) != 1 ||
-                            message.optString("encoding", "pcm_s16le") != "pcm_s16le") {
-                            failActive("unsupported_audio_format"); return
-                        }
-                        val pcm = runCatching { Base64.decode(message.optString("data"), Base64.DEFAULT) }.getOrNull()
-                        if (pcm == null || pcm.size == 0) { failActive("empty_audio_chunk"); return }
-                        if (pcm.size % 2 != 0) { failActive("invalid_pcm_chunk"); return }
-                        android.util.Log.i("JarvisGeminiAudio", "audio_chunk_received bytes=${pcm.size} sample_rate=24000 turn=${generation.get()}")
-                        val receivedAudioChunks=audioReplyChunks.incrementAndGet()
-                        if (receivedAudioChunks == 1L || receivedAudioChunks % 50L == 0L) {
-                            LiveDiagnosticsLog.record("audio_chunks", "received=$receivedAudioChunks bytes=${pcm.size} rate=24000")
-                        }
-                        writeChunk(pcm)
-                    }
-                    "turn_complete" -> completeAfterQueuedAudio()
-                    "fallback", "error" -> {
-                        val reason=message.optString("reason", message.optString("code", "gemini_error"))
-                        val stage=message.optString("stage", "live_proxy")
-                        LiveDiagnosticsLog.record("worker_error", "stage=$stage reason=$reason")
-                        retryActive("$stage:$reason")
-                    }
-                    "connection_go_away" -> android.util.Log.w("JarvisGeminiLive", "Worker upstream requested session resumption; keeping client Live")
-                    "session_resumed" -> android.util.Log.i("JarvisGeminiLive", "Worker resumed Gemini Live session")
-                    "interrupted" -> android.util.Log.w("JarvisGeminiLive", "Gemini Live reported an interrupted turn")
-                }
-            }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                synchronized(lock) {
-                    if (socket !== webSocket) return
-                    socket = null; ready = false
-                    val httpCode=response?.code
-                    val body=runCatching { response?.peekBody(2048L)?.string().orEmpty() }.getOrDefault("")
-                    val stage=response?.header("x-jarvis-error-stage") ?: runCatching { JSONObject(body).optString("stage") }.getOrDefault("")
-                    val reason=response?.header("x-jarvis-error-reason") ?: runCatching { JSONObject(body).optString("reason") }.getOrDefault("")
-                    android.util.Log.w("JarvisGeminiLive", "websocket_failure http=${httpCode ?: "none"} stage=$stage reason=$reason error=${t.javaClass.simpleName}")
-                    if(httpCode==503 || stage.isNotBlank() || reason.isNotBlank()) LiveDiagnosticsLog.record("http_503", "stage=${stage.ifBlank{"unknown"}} reason=${reason.ifBlank{"unknown"}} code=${httpCode ?: 0}")
-                    active?.let { scheduleReconnectLocked(it, if(httpCode==503) "http_503:${stage.ifBlank{"unknown"}}:${reason.ifBlank{"unknown"}}" else "websocket_failure") }
-                }
-            }
-
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                synchronized(lock) {
-                    // Complete the peer-initiated close handshake. OkHttp does not invoke
-                    // onClosed until this side replies; without the echo, reconnect never starts.
-                    if (socket !== webSocket || closed || active == null) return
-                    android.util.Log.w("JarvisGeminiLive", "websocket_closing code=$code reason=${reason.take(100)}")
-                    webSocket.close(code, reason)
-                }
-            }
-
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                synchronized(lock) {
-                    if (socket !== webSocket) return
-                    socket = null; ready = false
-                    android.util.Log.w("JarvisGeminiLive", "websocket_closed code=$code reason=${reason.take(100)}")
-                    active?.let { scheduleReconnectLocked(it, "websocket_closed_$code") }
-                }
-            }
         })
-        socket = ws
-        active?.let(::armConnectTimeout)
     }
 
     private fun retryActive(reason: String) {
@@ -399,7 +501,13 @@ class GeminiLiveVoiceClient(
                         else { turn.gotAudio = true; true }
                     }
                     synchronized(lock) { if (active === turn && !turn.finished) { turn.gotAudio = true; armTurnTimeout(turn) } }
-                    if (first) main.post { if (isCurrent(turn)) turn.onFirstAudio(android.os.SystemClock.elapsedRealtime() - turn.startedAt) }
+                    if (first) {
+                        val firstPlayedAt = android.os.SystemClock.elapsedRealtime()
+                        val latency = firstPlayedAt - (turn.micEndedAt ?: turn.startedAt)
+                        val speechEndLatency = turn.speechEndAt?.let { firstPlayedAt-it } ?: -1L
+                        LiveDiagnosticsLog.record("first_audio_written", "mic_end_to_first_audio_write_ms=$latency speech_end_to_first_audio_write_ms=$speechEndLatency mic_start_to_audio_write_ms=${firstPlayedAt-turn.startedAt}")
+                        main.post { if (isCurrent(turn)) turn.onFirstAudio(latency) }
+                    }
                 }
             } catch (failure: Exception) {
                 android.util.Log.e("JarvisGeminiAudio", "Gemini PCM AudioTrack playback failed", failure)
@@ -416,7 +524,7 @@ class GeminiLiveVoiceClient(
         return AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setSampleRate(24_000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(maxOf(minimum, 4_800))
+            .setBufferSizeInBytes(maxOf(minimum, 2_400))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build().also {
                 check(it.state == AudioTrack.STATE_INITIALIZED) { "Gemini AudioTrack initialization failed (state=${it.state}, minBuffer=$minimum)" }
@@ -424,7 +532,7 @@ class GeminiLiveVoiceClient(
                 it.play()
                 track = it
                 val audioManager=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                android.util.Log.i("JarvisGeminiAudio", "AudioTrack started state=${it.state} playState=${it.playState} sampleRate=24000 buffer=${maxOf(minimum, 4_800)} trackVolume=${AudioTrack.getMaxVolume()} mediaVolume=${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)} mode=${audioManager.mode} outputs=${audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString { device -> "${device.type}:${device.productName}" }}")
+                android.util.Log.i("JarvisGeminiAudio", "AudioTrack started state=${it.state} playState=${it.playState} sampleRate=24000 buffer=${maxOf(minimum, 2_400)} trackVolume=${AudioTrack.getMaxVolume()} mediaVolume=${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)} mode=${audioManager.mode} outputs=${audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString { device -> "${device.type}:${device.productName}" }}")
             }
     }
 
@@ -490,10 +598,12 @@ class GeminiLiveVoiceClient(
             if (closed) return
             generation.incrementAndGet()
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
-            active = null; pending = null; ready = false
+            active = null; pending = null
+            discardAudioUntilInterrupted = false
             pendingMicMessages.clear()
-            socket?.close(1000, "turn cancelled"); socket = null
             connectTimeout?.let(main::removeCallbacks); connectTimeout = null
+            if (ready) socket?.send(JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true)).toString())
+            LiveDiagnosticsLog.record("turn_cancelled", "socket_kept_warm=true")
         }
         audioExecutor.execute { releaseTrack() }
     }
@@ -507,7 +617,9 @@ class GeminiLiveVoiceClient(
             reconnectTask?.let(main::removeCallbacks); reconnectTask = null
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             active = null; pending = null; ready = false
+            discardAudioUntilInterrupted = false
             pendingMicMessages.clear()
+            tokenCall?.cancel(); tokenCall = null; tokenRequestInFlight = false
             socket?.close(1000, "Live session ended"); socket = null
         }
         audioExecutor.execute { releaseTrack() }
@@ -523,8 +635,10 @@ class GeminiLiveVoiceClient(
             reconnectTask?.let(main::removeCallbacks); reconnectTask = null
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             active = null; pending = null; ready = false
+            discardAudioUntilInterrupted = false
             contextTurns.clear()
             pendingMicMessages.clear()
+            tokenCall?.cancel(); tokenCall = null; tokenRequestInFlight = false
             socket?.close(1000, "voice client disposed"); socket = null
         }
         audioExecutor.execute { releaseTrack() }

@@ -108,7 +108,7 @@ class MicrophoneCapture {
         configuredSilenceMs: () -> Long = { 1500L },
         onSpeechStarted: () -> Unit = {},
         onPcm: (ByteArray) -> Unit,
-        onAudioEnd: () -> Unit,
+        onAudioEnd: (Long) -> Unit,
         onAmplitude: (Float) -> Unit = {},
         onFailure: (Throwable) -> Unit = {},
     ) {
@@ -192,7 +192,9 @@ class MicrophoneCapture {
                         while (preRoll.isNotEmpty()) emitPcm(preRoll.removeFirst())
                     } else if (streaming && wasSpeech) emitPcm(packet)
                     if (ended && streaming) {
-                        onAudioEnd()
+                        val speechEndAt = detector.speechEndAtMs ?: now
+                        LiveDiagnosticsLog.record("vad_end", "silence_wait_ms=${(now-speechEndAt).coerceAtLeast(0L)} configured_pause_ms=${configuredSilenceMs().coerceIn(500L,3000L)}")
+                        onAudioEnd(speechEndAt)
                         streaming = false
                         detector = VoiceActivityGate.EndOfSpeechDetector(configuredSilenceMs)
                         preRoll.clear()
@@ -201,7 +203,7 @@ class MicrophoneCapture {
             } catch (error: Exception) {
                 if (requestId == generation.get()) onFailure(error)
             } finally {
-                if (streaming) onAudioEnd()
+                if (streaming) onAudioEnd(detector.speechEndAtMs ?: SystemClock.elapsedRealtime())
                 onAmplitude(0f)
                 try { recorder?.stop() } catch (_: Exception) {}
                 try { recorder?.release() } catch (_: Exception) {}

@@ -422,10 +422,11 @@ private data class JarvisAppState(
     remember(context){com.kingston.jarvis.control.TamilCorrectionMemory.initialize(context)}
     val voicePrefs=remember{context.getSharedPreferences("jarvis_voice_prefs_v1",android.content.Context.MODE_PRIVATE)}
     val initialLivePauseSeconds=remember(voicePrefs){
-        val alreadyMigrated=voicePrefs.getBoolean("live_pause_default_migrated_2_0",false)
+        val alreadyMigrated=voicePrefs.getBoolean("live_pause_default_migrated_3_0",false)
         val stored=if(voicePrefs.contains("live_pause_seconds"))voicePrefs.getFloat("live_pause_seconds",2.0f) else null
-        val migrated=com.kingston.jarvis.voice.VoiceActivityGate.migratePauseSeconds(stored,alreadyMigrated)
-        voicePrefs.edit().putFloat("live_pause_seconds",migrated).putBoolean("live_pause_default_migrated_2_0",true).apply()
+        // Move the old 2.0 s default to a responsive 0.6 s VAD pause, while preserving an explicit custom value.
+        val migrated=if(!alreadyMigrated && (stored==null || stored==2.0f))0.6f else (stored?:0.6f).coerceIn(0.5f,3.0f)
+        voicePrefs.edit().putFloat("live_pause_seconds",migrated).putBoolean("live_pause_default_migrated_3_0",true).apply()
         migrated
     }
     var livePauseSeconds by remember{mutableFloatStateOf(initialLivePauseSeconds)}
@@ -1664,7 +1665,7 @@ private data class JarvisAppState(
                 audioOutputStatus="AUDIO OUTPUT: Idle"
                 if (!micCapture.isLiveSessionRunning) {
                     micCapture.startPcmLiveSession(
-                        configuredSilenceMs={livePauseMs.get().coerceAtLeast(1500L)},
+                        configuredSilenceMs={livePauseMs.get().coerceIn(500L,3000L)},
                         onSpeechStarted={
                             geminiLive.startAudioInput(
                                 onFirstAudio={latency->main.post {
@@ -1701,7 +1702,7 @@ private data class JarvisAppState(
                             }
                         },
                         onPcm={pcm->geminiLive.sendAudioPcm16k(pcm)},
-                        onAudioEnd={geminiLive.endAudioInput()},
+                        onAudioEnd={speechEndAtMs->geminiLive.endAudioInput(speechEndAtMs)},
                         onAmplitude={amp->main.post{if(liveSessionActive && liveSessionId==sessionId)orbView?.setVoiceAmplitude(amp)}},
                         onFailure={error->main.post {
                             if(liveSessionActive && liveSessionId==sessionId) {
@@ -2386,7 +2387,7 @@ private data class JarvisAppState(
                         Text(diagnosticsText.takeLast(6000).ifBlank{"No voice events recorded yet."},color=muted,fontSize=8.sp)
                         Text("Connection: $connectionStatus\nSpeech recognition: Gemini Live input transcription\nMicrophone: $micStepStatus\nSpeech recognition: $sttStepStatus\nBrain: $brainStepStatus\nVoice output: $voiceOutputStatus\nAudio: $audioOutputStatus\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker model: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLocal command: ${localCommandLatencyMs?.let{"$it ms"}?:"not used"}\nRender: $renderStatus",color=muted,fontSize=9.sp)
                         Text("LIVE device performance · NEEDS-USER-TEST",color=cyan,fontSize=11.sp)
-                        Text("Orb FPS: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "waiting for live render"}\nGemini first audio: ${ttsFirstAudioMs?.let{"$it ms"}?:"not measured on this device"}\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLIVE stages: $liveStageTimings",color=muted,fontSize=9.sp)
+                        Text("Orb FPS: ${if(fps>0) "$fps FPS · ${"%.1f".format(frameMs)} ms/frame" else "waiting for live render"}\nMic-end → first audio write: ${ttsFirstAudioMs?.let{"$it ms"}?:"not measured on this device"}\nCloud RTT: ${cloudRoundTripMs?.let{"$it ms"}?:"not measured"} · Worker: ${cloudWorkerMs?.let{"$it ms"}?:"not reported"}\nLIVE stages: $liveStageTimings",color=muted,fontSize=9.sp)
                         TextButton(onClick={orbView?.resetFrameSamples()}){Text("RESET FPS SAMPLE RECORDING",color=cyan,fontSize=9.sp)}
                     }
                     "DEBUGLOG"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -2437,7 +2438,7 @@ private data class JarvisAppState(
                             steps=9,
                             modifier=Modifier.fillMaxWidth().testTag("live-pause-slider")
                         )
-                        Text("Default 2.0 s · 0.25 s slider steps · short commands still finish quickly; incomplete phrases wait 2.5 s",color=muted,fontSize=9.sp)
+                        Text("Default 0.6 s · 0.25 s slider steps · lower pause gives faster replies",color=muted,fontSize=9.sp)
                         Text("Language",color=cyan,fontSize=14.sp)
                         SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
                         Text("Tamil/Tanglish auto-correction · ON DEVICE · automatic backend active",color=green,fontSize=11.sp)
