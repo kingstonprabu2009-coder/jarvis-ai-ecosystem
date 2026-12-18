@@ -1301,18 +1301,33 @@ class JarvisUiSmokeTest {
         val server = fixture.server
         val done = CountDownLatch(1)
         val fallback = AtomicReference("")
+        val serverSockets = CopyOnWriteArrayList<WebSocket>()
         fixture.listeners.add(object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                serverSockets += webSocket
                 webSocket.send("""{"serverError":{"status":"INVALID_ARGUMENT","message":"simulated setup rejection"}}""")
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                serverSockets.remove(webSocket)
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                serverSockets.remove(webSocket)
             }
         })
         fixture.listeners.add(object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                serverSockets += webSocket
                 webSocket.send("""{"setupComplete":{}}""")
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val parsed = parseFakeGeminiTurn(text) ?: return
                 if (parsed.first == "user") sendFakeGeminiAudioAndComplete(webSocket)
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                serverSockets.remove(webSocket)
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                serverSockets.remove(webSocket)
             }
         })
         val client = GeminiLiveVoiceClient(
@@ -1335,7 +1350,16 @@ class JarvisUiSmokeTest {
         } finally {
             client.stopSession()
             client.close()
-            server.shutdown()
+            serverSockets.toList().forEach { it.close(1000, "TEST10B fixture cleanup") }
+            val cleanupDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (serverSockets.isNotEmpty() && System.nanoTime() < cleanupDeadline) Thread.sleep(25)
+            try {
+                check(serverSockets.isEmpty()) {
+                    "TEST10B cleanup left " + serverSockets.size + " MockWebServer WebSocket connection(s) open"
+                }
+            } finally {
+                server.shutdown()
+            }
         }
     }
 
