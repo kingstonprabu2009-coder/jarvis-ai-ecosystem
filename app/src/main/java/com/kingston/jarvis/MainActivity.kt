@@ -429,7 +429,10 @@ private data class JarvisAppState(
     val appUpdateManager=remember(context){AppUpdateManager(context)}
     val hostActivity=context as? MainActivity
     val geminiLive: VoiceEngine = remember(context,cloud){
-        (MainActivity.voiceEngineFactoryForTests?.invoke() ?: com.kingston.jarvis.voice.GeminiLiveVoiceClient(context,{cloud.endpoint()},{cloud.token()}))
+        (MainActivity.voiceEngineFactoryForTests?.invoke() ?: com.kingston.jarvis.voice.GeminiLiveVoiceClient(
+            context,{cloud.endpoint()},{cloud.token()},
+            onAuthenticationExpired={cloud.invalidateSession("gemini_live_token_401")}
+        ))
             .also { hostActivity?.debugVoiceEngine=it }
     }
     fun updateVoiceStatusOnMain(block:()->Unit){android.os.Handler(android.os.Looper.getMainLooper()).post(block)}
@@ -685,6 +688,18 @@ private data class JarvisAppState(
     var localModelStatus by remember{mutableStateOf(localModel.status())}
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
+    DisposableEffect(cloud,main) {
+        cloud.setSessionExpiredListener {
+            main.post {
+                authenticated=false
+                tab="LOGIN"
+                cloudStatus="SESSION EXPIRED"
+                reply="Cloud session expired. Sign in again; your local chat and files are still on this device."
+                runCatching { geminiLive.stopSession() }
+            }
+        }
+        onDispose { cloud.setSessionExpiredListener(null) }
+    }
     fun checkForAppUpdates() {
         updateBusy=true
         updateStatus="Checking for JARVIS updates…"

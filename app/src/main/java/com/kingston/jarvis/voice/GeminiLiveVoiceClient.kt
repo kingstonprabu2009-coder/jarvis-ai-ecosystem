@@ -37,6 +37,7 @@ class GeminiLiveVoiceClient(
     reconnectDelayOverrideMs: Long? = null,
     httpClientOverride: OkHttpClient? = null,
     private val directWebSocketUrlOverride: ((String) -> String)? = null,
+    private val onAuthenticationExpired: () -> Unit = {},
 ) : VoiceEngine {
     // Instrumentation-only speed-up; release APKs always use the production backoff schedule.
     private val testReconnectDelayOverrideMs = reconnectDelayOverrideMs?.takeIf {
@@ -338,9 +339,24 @@ class GeminiLiveVoiceClient(
                     if (!response.isSuccessful || ephemeral.isBlank() || setup == null) {
                         val stage = data?.optString("stage", "token_mint") ?: "token_mint"
                         val reason = data?.optString("reason", "token_response_invalid") ?: "token_response_invalid"
-                        LiveDiagnosticsLog.record("token_mint_failed", "http=${response.code} stage=$stage reason=$reason")
-                        publishConnectionStatus("Gemini Live authentication failed · $stage/$reason")
-                        active?.let { scheduleReconnectLocked(it, "token_mint:$reason") }
+                        val serverMessage = data?.optString("error").orEmpty()
+                        val sessionExpired = response.code == 401 ||
+                            reason.equals("auth_required", true) ||
+                            reason.equals("session_expired", true) ||
+                            serverMessage.contains("login required", true) ||
+                            serverMessage.contains("session expired", true)
+                        LiveDiagnosticsLog.record(
+                            if (sessionExpired) "gemini_auth_expired" else "token_mint_failed",
+                            "http=${response.code} stage=$stage reason=$reason"
+                        )
+                        if (sessionExpired) {
+                            publishConnectionStatus("Gemini Live sign-in expired · sign in again")
+                            onAuthenticationExpired()
+                            active?.let { finishFallbackLocked(it, "auth_required") }
+                        } else {
+                            publishConnectionStatus("Gemini Live authentication failed · $stage/$reason")
+                            active?.let { scheduleReconnectLocked(it, "token_mint:$reason") }
+                        }
                         return
                     }
                     val setupPayload = JSONObject(setup.toString())

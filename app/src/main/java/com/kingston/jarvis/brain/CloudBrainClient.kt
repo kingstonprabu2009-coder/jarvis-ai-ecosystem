@@ -13,6 +13,14 @@ import java.util.concurrent.CancellationException
 
 class CloudBrainClient(context: Context) {
     private val prefs=context.getSharedPreferences("jarvis_cloud_v1",Context.MODE_PRIVATE)
+    @Volatile private var sessionExpiredListener:(()->Unit)?=null
+
+    fun setSessionExpiredListener(listener:(()->Unit)?){sessionExpiredListener=listener}
+    fun invalidateSession(reason:String){
+        prefs.edit().remove("token").remove("role").apply()
+        com.kingston.jarvis.voice.LiveDiagnosticsLog.record("cloud_session_expired",reason)
+        runCatching{sessionExpiredListener?.invoke()}
+    }
     companion object { const val DEFAULT_ENDPOINT = "https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev" }
     private val executor=Executors.newSingleThreadExecutor()
     // Keep live voice requests off the general account/settings queue so unrelated work
@@ -237,6 +245,7 @@ class CloudBrainClient(context: Context) {
                     logDashboardUsage("brain_ask_stream",0,-1,if(code in 200..299)"accepted" else "http_$code")
                     if(code==404||code==405) throw IllegalStateException("Live streaming endpoint is unavailable (HTTP $code). Buffered fallback is disabled; the current Cloud Worker must support true SSE streaming.")
                     if(code !in 200..299){
+                        if(code==401) invalidateSession("http_401 path=/v1/brain/ask/stream")
                         val body=conn.errorStream?.bufferedReader()?.use{it.readText()}?:"{}"
                         val error=runCatching{JSONObject(body)}.getOrDefault(JSONObject())
                         if(code==503){
@@ -313,6 +322,7 @@ class CloudBrainClient(context: Context) {
             c.outputStream.use{it.write(audio)}
             val code=c.responseCode;val stream=if(code in 200..299)c.inputStream else c.errorStream
             val obj=JSONObject(stream?.bufferedReader()?.use{it.readText()}?:"{}")
+            if(code==401) invalidateSession("http_401 path=$path")
             if(code==503){
                 val stage=obj.optString("stage").ifBlank{obj.optString("failure_phase").ifBlank{"unknown"}}
                 val reasonCode=obj.optString("reason").ifBlank{obj.optString("failure_reason").ifBlank{obj.optString("error_code").ifBlank{"unknown"}}}
@@ -569,6 +579,7 @@ class CloudBrainClient(context: Context) {
             val text=stream?.bufferedReader()?.use{it.readText()}?: "{}"
             val obj=JSONObject(text)
             if(code !in 200..299){
+                if(code==401 && authenticated) invalidateSession("http_401 path=${path.substringBefore('?')}")
                 if(code==503){
                     val stage=obj.optString("stage").ifBlank{obj.optString("failure_phase").ifBlank{c.getHeaderField("x-jarvis-error-stage")?:"unknown"}}
                     val reasonCode=obj.optString("reason").ifBlank{obj.optString("failure_reason").ifBlank{obj.optString("error_code").ifBlank{"unknown"}}}
