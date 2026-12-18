@@ -269,53 +269,53 @@ jobs:
 
 
   android-launch-smoke:
-    needs: [android-build]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_emulator_smoke && needs.android-build.result == 'success' }}
+    needs: [android-emulator-tests]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_emulator_smoke && needs.android-emulator-tests.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    # GitHub-hosted Linux runners may lack KVM; Android Emulator 37.3+ requires the exact TCG opt-in below for -accel off.
-    env:
-      ANDROID_I_WANT_MY_TCG: "yes"
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/download-artifact@v4
         with:
-          distribution: temurin
-          java-version: '17'
-          cache: gradle
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Download verified Sherpa test-runtime dependency
+          name: JARVIS-emulator-proof
+          path: emulator-proof
+      - name: Verify launcher startup from the full emulator instrumentation run
+        shell: bash
         run: |
           set -euo pipefail
-          mkdir -p app/libs
-          curl -fL --retry 2 --retry-all-errors --retry-delay 30 --retry-max-time 600 --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar -o app/libs/sherpa-onnx-2.0.3.aar
-          echo '4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  app/libs/sherpa-onnx-2.0.3.aar' | sha256sum -c -
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          disk-size: 6G
-          ram-size: 4096M
-          heap-size: 512M
-          cores: 4
-          emulator-boot-timeout: 600
-          # Hosted Linux runner has no usable /dev/kvm; force QEMU software emulation.
-          disable-linux-hw-accel: true
-          # This job verifies launcher startup only; audio is covered by the Live PCM preflight.
-          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect
-          # The emulator action runs each script line in a separate shell; keep control flow in one Bash process.
-          script: bash .github/scripts/run-launcher-smoke.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: JARVIS-startup-emulator-proof
-          path: startup-proof/
-          if-no-files-found: warn
-          retention-days: 3
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import re
+
+          proof = Path("emulator-proof")
+          summary = proof / "emulator-summary.md"
+          instrumentation = proof / "emulator-instrumentation.log"
+          if not summary.is_file() or not instrumentation.is_file():
+              raise SystemExit("The complete emulator proof artifact is incomplete.")
+
+          test_name = "mainActivityLaunchesAndAttachesComposeContent"
+          expected = f"{test_name}=0(PASSED)"
+          if expected not in summary.read_text(errors="replace"):
+              raise SystemExit("Launcher startup test is not recorded as PASSED in the emulator summary.")
+
+          current = None
+          statuses = {}
+          for line in instrumentation.read_text(errors="replace").splitlines():
+              match = re.search(r"INSTRUMENTATION_STATUS: test=(.+)$", line)
+              if match:
+                  current = match.group(1).strip()
+              code = re.search(r"INSTRUMENTATION_STATUS_CODE: (-?\d+)", line)
+              if code and current:
+                  statuses[current] = int(code.group(1))
+
+          if statuses.get(test_name) != 0:
+              raise SystemExit(f"Launcher instrumentation result is not PASS: {statuses.get(test_name)!r}")
+
+          print("Launcher startup PASS: MainActivity resumed and Compose content attached/measured.")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as report:
+              report.write("## Launcher smoke\n\n")
+              report.write("PASS — verified the dedicated MainActivity launcher test from the full emulator suite. No second emulator boot is needed.\n")
+          PY
 
   gemini-live-benchmark:
     needs: [android-build, cloud-worker-check, deploy-cloud-brain]
@@ -594,7 +594,7 @@ jobs:
             test "$(du -sb emulator-chat-screenshots | cut -f1)" -lt 52428800
           fi
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && steps.bounded_summary.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.upload_artifacts) }}
+        if: ${{ always() && steps.bounded_summary.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.upload_artifacts || inputs.run_emulator_smoke) }}
         with:
           name: JARVIS-emulator-proof
           path: |
