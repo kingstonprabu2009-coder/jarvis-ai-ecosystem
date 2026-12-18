@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -22,7 +23,7 @@ import kotlinx.coroutines.withContext
 
 @Composable fun AttachmentThumbnail(uri: Uri, onClick: () -> Unit, large: Boolean = false) {
     val context=androidx.compose.ui.platform.LocalContext.current
-    val bitmap by produceState<Bitmap?>(initialValue=null,key1=uri) {
+    val decodedBitmap by produceState<Bitmap?>(initialValue=null,key1=uri) {
         value=withContext(Dispatchers.IO) {
             runCatching {
                 val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
@@ -34,7 +35,8 @@ import kotlinx.coroutines.withContext
             }.getOrNull()
         }
     }
-    if(bitmap!=null) Image(bitmap=bitmap!!.asImageBitmap(),contentDescription="Attached photo preview",
+    val bitmapToShow = decodedBitmap
+    if(bitmapToShow!=null) Image(bitmap=bitmapToShow.asImageBitmap(),contentDescription="Attached photo preview",
         modifier=Modifier.size(if(large) 300.dp else 56.dp).clickable(onClick=onClick),
         contentScale=ContentScale.Fit)
     else if(!large) Text("PHOTO",color=Color(0xFF5FE5FF),fontSize=9.sp,modifier=Modifier.clickable(onClick=onClick).padding(8.dp))
