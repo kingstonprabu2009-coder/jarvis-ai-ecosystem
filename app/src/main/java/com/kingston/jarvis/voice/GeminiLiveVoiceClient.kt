@@ -371,7 +371,24 @@ class GeminiLiveVoiceClient(
 
                         override fun onMessage(webSocket: WebSocket, text: String) {
                             if (socket !== webSocket) return
-                            val message = runCatching { JSONObject(text) }.getOrNull() ?: return
+                            val message = runCatching { JSONObject(text) }.getOrNull()
+                            if (message == null) {
+                                LiveDiagnosticsLog.record("gemini_frame_parse_failed", "frame_chars=${text.length.coerceAtMost(10000)}")
+                                return
+                            }
+                            val protocolError = message.optJSONObject("error") ?: message.optJSONObject("serverError")
+                            if (protocolError != null || message.has("error") || message.has("serverError")) {
+                                val errorObject = protocolError ?: JSONObject()
+                                val status = errorObject.optString("status").ifBlank { errorObject.optString("code") }.ifBlank { "server_error" }
+                                val detail = errorObject.optString("message").ifBlank { errorObject.optString("status") }.take(120)
+                                val setupRejected = synchronized(lock) { !ready }
+                                LiveDiagnosticsLog.record(if (setupRejected) "gemini_setup_rejected" else "gemini_server_error", "status=$status detail=$detail")
+                                publishConnectionStatus("Gemini Live ${if (setupRejected) "setup rejected" else "server error"} · $status")
+                                synchronized(lock) {
+                                    if (socket === webSocket) active?.let { scheduleReconnectLocked(it, "gemini_$status") }
+                                }
+                                return
+                            }
                             if (message.has("setupComplete")) {
                                 synchronized(lock) {
                                     if (closed || socket !== webSocket) return
@@ -462,7 +479,8 @@ class GeminiLiveVoiceClient(
                                 if (socket !== webSocket) return
                                 socket = null; ready = false
                                 val code = response?.code
-                                LiveDiagnosticsLog.record("direct_ws_failure", "http=${code ?: 0} error=${t.javaClass.simpleName}")
+                                val responseMessage = response?.message?.replace(Regex("[^A-Za-z0-9 _.-]"), "")?.take(80).orEmpty()
+                                LiveDiagnosticsLog.record("direct_ws_failure", "http=${code ?: 0} response=$responseMessage error=${t.javaClass.simpleName}")
                                 publishConnectionStatus("Gemini Live connection failed · reconnecting")
                                 active?.let { scheduleReconnectLocked(it, "direct_websocket_failure") }
                             }
@@ -479,7 +497,8 @@ class GeminiLiveVoiceClient(
                             synchronized(lock) {
                                 if (socket !== webSocket) return
                                 socket = null; ready = false
-                                LiveDiagnosticsLog.record("direct_ws_closed", "code=$code")
+                                val safeReason = reason.replace(Regex("[^A-Za-z0-9 _.-]"), "").take(100)
+                                LiveDiagnosticsLog.record("direct_ws_closed", "code=$code reason=$safeReason")
                                 publishConnectionStatus("Gemini Live disconnected · reconnecting")
                                 active?.let { scheduleReconnectLocked(it, "websocket_closed_$code") }
                             }

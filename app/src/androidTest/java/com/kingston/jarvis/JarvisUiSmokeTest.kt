@@ -1296,6 +1296,49 @@ class JarvisUiSmokeTest {
         }
     }
 
+    @Test fun test10bGeminiSetupServerErrorIsCapturedAndReconnects() {
+        val fixture = createFakeGeminiWebSocketFixture()
+        val server = fixture.server
+        val done = CountDownLatch(1)
+        val fallback = AtomicReference("")
+        fixture.listeners.add(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send("""{"serverError":{"status":"INVALID_ARGUMENT","message":"simulated setup rejection"}}""")
+            }
+        })
+        fixture.listeners.add(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send("""{"setupComplete":{}}""")
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val parsed = parseFakeGeminiTurn(text) ?: return
+                if (parsed.first == "user") sendFakeGeminiAudioAndComplete(webSocket)
+            }
+        })
+        val client = GeminiLiveVoiceClient(
+            InstrumentationRegistry.getInstrumentation().targetContext,
+            { fixture.endpoint },
+            { "fake-gemini-ci-token" },
+            10L,
+            fixture.client,
+            { fixture.websocketEndpoint },
+        )
+        try {
+            client.speak("Reply after setup rejection", { _ -> }, { done.countDown() }, { fallback.set(it) })
+            check(done.await(20, TimeUnit.SECONDS)) {
+                "Gemini setup serverError was not handled/reconnected; connections=${fixture.webSocketConnections.get()} fallback=${fallback.get()}"
+            }
+            check(fixture.webSocketConnections.get() == 2) {
+                "Expected one rejected setup and one recovered setup, got ${fixture.webSocketConnections.get()} connections"
+            }
+            check(fallback.get().isBlank()) { "Recoverable setup error surfaced as fallback: ${fallback.get()}" }
+        } finally {
+            client.stopSession()
+            client.close()
+            server.shutdown()
+        }
+    }
+
     @Test fun test11ExplicitStopCancelsPendingGeminiReconnect() {
         val fixture = createFakeGeminiWebSocketFixture()
         val server = fixture.server
