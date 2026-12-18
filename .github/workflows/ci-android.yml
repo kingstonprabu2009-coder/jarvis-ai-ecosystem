@@ -402,15 +402,27 @@ jobs:
           printf '%s' "$JARVIS_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           test -s "$KEYSTORE"
           chmod 600 "$KEYSTORE"
-      - name: Enable KVM for Android emulator
+      - name: Enable KVM when available; otherwise opt into emulator TCG
+        id: emulator_accel
+        shell: bash
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          sudo chmod 0666 /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm
+          set -u
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null || true
+            sudo udevadm control --reload-rules || true
+            sudo udevadm trigger --name-match=kvm || true
+            sudo chmod 0666 /dev/kvm || true
+          fi
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo "disable_linux_hw_accel=false" >> "$GITHUB_OUTPUT"
+            echo "KVM available; using hardware-accelerated emulator."
+          else
+            echo "disable_linux_hw_accel=true" >> "$GITHUB_OUTPUT"
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+            echo "KVM unavailable; enabling supported TCG software fallback."
+          fi
           id
-          stat -c '%A %a %U %G' /dev/kvm
+          if [ -e /dev/kvm ]; then stat -c '%A %a %U %G' /dev/kvm; else echo "/dev/kvm not present"; fi
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -478,8 +490,8 @@ jobs:
           heap-size: 512M
           cores: 4
           emulator-boot-timeout: 600
-          # Hosted Linux runner has no usable /dev/kvm; force QEMU software emulation.
-          disable-linux-hw-accel: true
+          # Prefer KVM when available; fall back to TCG with its required environment opt-in.
+          disable-linux-hw-accel: ${{ steps.emulator_accel.outputs.disable_linux_hw_accel }}
           # Keep virtual audio enabled so the PCM AudioRecord smoke test can initialize.
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
           pre-emulator-launch-script: |
