@@ -307,19 +307,8 @@ jobs:
           disable-linux-hw-accel: true
           # This job verifies launcher startup only; audio is covered by the Live PCM preflight.
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect
-          script: |
-            set +e
-            test_status=1
-            adb logcat -c
-            if gradle --no-daemon :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.kingston.jarvis.JarvisLauncherActivitySmokeTest; then
-              test_status=0
-            fi
-            mkdir -p startup-proof
-            adb logcat -d -b crash > startup-proof/startup-crash-logcat.txt
-            adb logcat -d -s JarvisStartup JarvisLiveMic AndroidRuntime > startup-proof/startup-logcat.txt
-            find app/build/outputs/androidTest-results/connected -type f -name '*.xml' -exec cp {} startup-proof/ \; 2>/dev/null
-            printf 'instrumentation_exit_code=%s\n' "$test_status" > startup-proof/result.txt
-            exit "$test_status"
+          # The emulator action runs each script line in a separate shell; keep control flow in one Bash process.
+          script: bash .github/scripts/run-launcher-smoke.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
