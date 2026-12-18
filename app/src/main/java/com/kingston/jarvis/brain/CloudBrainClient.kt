@@ -239,6 +239,11 @@ class CloudBrainClient(context: Context) {
                     if(code !in 200..299){
                         val body=conn.errorStream?.bufferedReader()?.use{it.readText()}?:"{}"
                         val error=runCatching{JSONObject(body)}.getOrDefault(JSONObject())
+                        if(code==503){
+                            val stage=error.optString("stage").ifBlank{error.optString("failure_phase").ifBlank{"unknown"}}
+                            val reasonCode=error.optString("reason").ifBlank{error.optString("failure_reason").ifBlank{error.optString("error_code").ifBlank{"unknown"}}}
+                            com.kingston.jarvis.voice.LiveDiagnosticsLog.record("http_503", "path=/v1/brain/ask/stream stage=$stage reason=$reasonCode")
+                        }
                         val reason=error.optString("limit_message").ifBlank{error.optString("error").ifBlank{error.optString("answer","Request rejected")}}
                         throw IllegalStateException("HTTP $code: $reason")
                     }
@@ -308,6 +313,11 @@ class CloudBrainClient(context: Context) {
             c.outputStream.use{it.write(audio)}
             val code=c.responseCode;val stream=if(code in 200..299)c.inputStream else c.errorStream
             val obj=JSONObject(stream?.bufferedReader()?.use{it.readText()}?:"{}")
+            if(code==503){
+                val stage=obj.optString("stage").ifBlank{obj.optString("failure_phase").ifBlank{"unknown"}}
+                val reasonCode=obj.optString("reason").ifBlank{obj.optString("failure_reason").ifBlank{obj.optString("error_code").ifBlank{"unknown"}}}
+                com.kingston.jarvis.voice.LiveDiagnosticsLog.record("http_503", "path=$path stage=$stage reason=$reasonCode")
+            }
             if(code !in 200..299)throw IllegalStateException(obj.optString("limit_message").ifBlank{obj.optString("error","STT request failed ($code)")}+" "+obj.optString("detail",""))
             return obj
         } finally {
@@ -559,6 +569,11 @@ class CloudBrainClient(context: Context) {
             val text=stream?.bufferedReader()?.use{it.readText()}?: "{}"
             val obj=JSONObject(text)
             if(code !in 200..299){
+                if(code==503){
+                    val stage=obj.optString("stage").ifBlank{obj.optString("failure_phase").ifBlank{c.getHeaderField("x-jarvis-error-stage")?:"unknown"}}
+                    val reasonCode=obj.optString("reason").ifBlank{obj.optString("failure_reason").ifBlank{obj.optString("error_code").ifBlank{"unknown"}}}
+                    com.kingston.jarvis.voice.LiveDiagnosticsLog.record("http_503", "path=${path.substringBefore('?')} stage=$stage reason=$reasonCode")
+                }
                 val message=obj.optString("limit_message").ifBlank{obj.optString("error").ifBlank{obj.optString("answer","Cloud request failed")}}
                 val providerDetail=obj.optString("provider_error_detail").takeIf{it.isNotBlank()}
                 throw IllegalStateException("HTTP $code: "+message+(providerDetail?.let{" · provider detail: $it"}?:""))

@@ -270,7 +270,7 @@ jobs:
 
   android-launch-smoke:
     needs: [android-build]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_emulator_smoke && needs.android-build.result == 'success' }}
+    if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.run_emulator_smoke)) && needs.android-build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # GitHub-hosted Linux runners do not expose KVM. QEMU TCG must be explicitly opted into.
@@ -310,7 +310,7 @@ jobs:
           script: |
             set +e
             adb logcat -c
-            gradle --no-daemon :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.kingston.jarvis.JarvisStartupSmokeTest
+            gradle --no-daemon :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.kingston.jarvis.JarvisLauncherActivitySmokeTest
             test_status=$?
             mkdir -p startup-proof
             adb logcat -d -b crash > startup-proof/startup-crash-logcat.txt

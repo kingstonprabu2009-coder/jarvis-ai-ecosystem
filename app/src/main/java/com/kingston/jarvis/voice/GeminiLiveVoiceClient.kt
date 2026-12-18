@@ -19,7 +19,8 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
-import java.util.concurrent.Executors
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.net.URLEncoder
@@ -42,7 +43,7 @@ class GeminiLiveVoiceClient(
         (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     }
     private val main = Handler(Looper.getMainLooper())
-    private val audioExecutor = Executors.newSingleThreadExecutor()
+    private val audioExecutor = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue())
     private val http = httpClientOverride ?: OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -68,11 +69,10 @@ class GeminiLiveVoiceClient(
     private var socketConnectStartedAt = 0L
     private var tokenCall: Call? = null
     private var tokenRequestInFlight = false
-    private var pendingActivityStart = false
     private var latestSessionHandle: String? = null
     @Volatile private var discardAudioUntilInterrupted = false
 
-    private data class PendingMicMessage(val pcm: ByteArray?)
+    private data class PendingMicMessage(val pcm: ByteArray)
     private val pendingMicMessages = ArrayDeque<PendingMicMessage>()
     private val maxPendingMicMessages = 250
 
@@ -115,6 +115,7 @@ class GeminiLiveVoiceClient(
             val interruptingTurn = active?.let { !it.finished } == true
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             discardAudioUntilInterrupted = interruptingTurn
+            if (interruptingTurn) clearQueuedAudioWrites("text_turn_superseded")
             active = turn
             pending = null
             reconnectStartedAt = 0L
@@ -143,25 +144,13 @@ class GeminiLiveVoiceClient(
             val interruptingTurn = active?.let { !it.finished } == true
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             discardAudioUntilInterrupted = interruptingTurn
+            if (interruptingTurn) clearQueuedAudioWrites("mic_barge_in")
             pending = null
             active = turn
             reconnectStartedAt = 0L
             audioExecutor.execute { releaseTrack() }
-            if (ready) {
-                if (socket?.send(JSONObject().put("realtimeInput", JSONObject().put("activityStart", JSONObject())).toString()) == true) {
-                    pendingActivityStart = false
-                    LiveDiagnosticsLog.record("activity_start_sent", "vad=on_device transport=direct_gemini")
-                } else {
-                    pendingActivityStart = true
-                    pending = turn
-                    scheduleReconnectLocked(turn, "activity_start_send_failed")
-                    return
-                }
-                armTurnTimeout(turn)
-            } else {
-                pendingActivityStart = true
-                if (socket == null) connectLocked() else armConnectTimeout(turn)
-            }
+            if (ready) armTurnTimeout(turn)
+            else if (socket == null) connectLocked() else armConnectTimeout(turn)
         }
     }
 
@@ -191,50 +180,38 @@ class GeminiLiveVoiceClient(
                     LiveDiagnosticsLog.record("mic_end", "speech_end_to_mic_end_ms=${vadWait ?: -1} transport=direct_gemini")
                 }
             }
-            if (ready && pendingMicMessages.isEmpty() && sendMicMessageLocked(PendingMicMessage(null))) return
-            enqueueMicMessageLocked(PendingMicMessage(null))
-            flushPendingMicMessagesLocked()
+            // The final silence PCM frames already reached Gemini; server-side VAD
+            // commits the turn. Do not send manual activityEnd in automatic-VAD mode.
         }
     }
 
     private fun enqueueMicMessageLocked(message: PendingMicMessage) {
         while (pendingMicMessages.size >= maxPendingMicMessages) {
-            val dropped = pendingMicMessages.removeFirst()
-            if (dropped.pcm != null) {
-                val count = micPcmDroppedChunks.incrementAndGet()
-                if (count == 1L || count % 25L == 0L) android.util.Log.w("JarvisLiveMic", "pcm_queue_overflow dropped_chunks=$count")
-            }
+            pendingMicMessages.removeFirst()
+            val count = micPcmDroppedChunks.incrementAndGet()
+            if (count == 1L || count % 25L == 0L) android.util.Log.w("JarvisLiveMic", "pcm_queue_overflow dropped_chunks=$count")
         }
         pendingMicMessages.addLast(message)
     }
 
     private fun sendMicMessageLocked(message: PendingMicMessage): Boolean {
         val ws = socket ?: return false
-        val payload = if (message.pcm == null) JSONObject().put("realtimeInput", JSONObject().put("activityEnd", JSONObject())).toString()
-        else JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject()
+        val payload = JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject()
             .put("mimeType", "audio/pcm;rate=16000")
             .put("data", Base64.encodeToString(message.pcm, Base64.NO_WRAP)))).toString()
         val sent = ws.send(payload)
-        if (sent && message.pcm == null) {
-            LiveDiagnosticsLog.record("activity_end_sent", "vad=on_device transport=direct_gemini buffered=true")
-        }
-        if (sent && message.pcm != null) {
+        if (sent) {
             val count = micPcmSentChunks.incrementAndGet()
             if (count == 1L || count % 50L == 0L) {
                 android.util.Log.i("JarvisLiveMic", "direct_pcm_sent count=$count bytes=${message.pcm.size}")
-                LiveDiagnosticsLog.record("pcm_sent", "count=$count bytes=${message.pcm.size}")
+                LiveDiagnosticsLog.record("pcm_sent", "count=$count bytes=${message.pcm.size} vad=server")
             }
         }
         return sent
     }
 
     private fun flushPendingMicMessagesLocked() {
-        if (!ready || (pendingMicMessages.isEmpty() && !pendingActivityStart)) return
-        if (pendingActivityStart) {
-            if (socket?.send(JSONObject().put("realtimeInput", JSONObject().put("activityStart", JSONObject())).toString()) != true) return
-            pendingActivityStart = false
-            LiveDiagnosticsLog.record("activity_start_sent", "vad=on_device transport=direct_gemini buffered=true")
-        }
+        if (!ready || pendingMicMessages.isEmpty()) return
         var flushed = 0
         while (pendingMicMessages.isNotEmpty()) {
             val message = pendingMicMessages.removeFirst()
@@ -547,9 +524,9 @@ class GeminiLiveVoiceClient(
         val minimum = AudioTrack.getMinBufferSize(24_000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "24 kHz AudioTrack unavailable" }
         return AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setSampleRate(24_000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(maxOf(minimum, 2_400))
+            .setBufferSizeInBytes(maxOf(minimum, 1_200))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build().also {
                 check(it.state == AudioTrack.STATE_INITIALIZED) { "Gemini AudioTrack initialization failed (state=${it.state}, minBuffer=$minimum)" }
@@ -557,7 +534,7 @@ class GeminiLiveVoiceClient(
                 it.play()
                 track = it
                 val audioManager=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                android.util.Log.i("JarvisGeminiAudio", "AudioTrack started state=${it.state} playState=${it.playState} sampleRate=24000 buffer=${maxOf(minimum, 2_400)} trackVolume=${AudioTrack.getMaxVolume()} mediaVolume=${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)} mode=${audioManager.mode} outputs=${audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString { device -> "${device.type}:${device.productName}" }}")
+                android.util.Log.i("JarvisGeminiAudio", "AudioTrack started state=${it.state} playState=${it.playState} sampleRate=24000 buffer=${maxOf(minimum, 1_200)} trackVolume=${AudioTrack.getMaxVolume()} mediaVolume=${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)} mode=${audioManager.mode} outputs=${audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString { device -> "${device.type}:${device.productName}" }}")
             }
     }
 
@@ -611,6 +588,12 @@ class GeminiLiveVoiceClient(
     private fun isCurrent(turn: Turn): Boolean =
         synchronized(lock) { !closed && active === turn && !turn.finished && generation.get() == turn.epoch }
 
+    private fun clearQueuedAudioWrites(reason: String) {
+        val removed = audioExecutor.queue.size
+        audioExecutor.queue.clear()
+        if (removed > 0) LiveDiagnosticsLog.record("audio_queue_cleared", "reason=$reason removed_tasks=$removed")
+    }
+
     @Synchronized
     private fun releaseTrack() {
         track?.let { runCatching { it.pause() }; runCatching { it.flush() }; runCatching { it.stop() }; runCatching { it.release() } }
@@ -622,16 +605,14 @@ class GeminiLiveVoiceClient(
         synchronized(lock) {
             if (closed) return
             generation.incrementAndGet()
-            val micTurnStillOpen = active?.let { it.text.isBlank() && it.micEndedAt == null } == true
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             active = null; pending = null
             discardAudioUntilInterrupted = false
-            pendingActivityStart = false
             pendingMicMessages.clear()
             connectTimeout?.let(main::removeCallbacks); connectTimeout = null
-            if (ready && micTurnStillOpen) socket?.send(JSONObject().put("realtimeInput", JSONObject().put("activityEnd", JSONObject())).toString())
             LiveDiagnosticsLog.record("turn_cancelled", "socket_kept_warm=true")
         }
+        clearQueuedAudioWrites("cancel_turn")
         audioExecutor.execute { releaseTrack() }
     }
 
@@ -646,11 +627,11 @@ class GeminiLiveVoiceClient(
             active = null; pending = null; ready = false
             discardAudioUntilInterrupted = false
             latestSessionHandle = null
-            pendingActivityStart = false
             pendingMicMessages.clear()
             tokenCall?.cancel(); tokenCall = null; tokenRequestInFlight = false
             socket?.close(1000, "Live session ended"); socket = null
         }
+        clearQueuedAudioWrites("stop_session")
         audioExecutor.execute { releaseTrack() }
     }
 
@@ -670,6 +651,7 @@ class GeminiLiveVoiceClient(
             tokenCall?.cancel(); tokenCall = null; tokenRequestInFlight = false
             socket?.close(1000, "voice client disposed"); socket = null
         }
+        clearQueuedAudioWrites("dispose")
         audioExecutor.execute { releaseTrack() }
         audioExecutor.shutdown()
         http.dispatcher.executorService.shutdown()

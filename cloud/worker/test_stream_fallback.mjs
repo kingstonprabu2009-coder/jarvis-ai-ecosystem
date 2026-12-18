@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { runBrainStreamWithFallbackGuard, measureGlmOnlyFirstToken, json, geminiRealtimeAudioPayload } from './src/index.ts';
 
 const encoder = new TextEncoder();
@@ -128,4 +129,21 @@ test('Gemini Live PCM uses the current realtimeInput.audio field', () => {
   assert.deepEqual(geminiRealtimeAudioPayload("AQID"), {
     realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: "AQID" } },
   });
+});
+
+
+test('Gemini Live uses server VAD, immediate barge-in queue clearing, and voice communication playback', async () => {
+  const worker = await readFile(new URL('./src/index.ts', import.meta.url), 'utf8');
+  const client = await readFile(new URL('../../app/src/main/java/com/kingston/jarvis/voice/GeminiLiveVoiceClient.kt', import.meta.url), 'utf8');
+  assert.match(worker, /automaticActivityDetection:\{\s*disabled:false[\s\S]*?silenceDurationMs:900/);
+  assert.match(worker, /activityHandling:"START_OF_ACTIVITY_INTERRUPTS"/);
+  assert.match(client, /clearQueuedAudioWrites\("mic_barge_in"\)/);
+  assert.match(client, /AudioAttributes\.USAGE_VOICE_COMMUNICATION/);
+  assert.match(client, /maxOf\(minimum, 1_200\)/);
+  assert.doesNotMatch(client, /realtimeInput.*activity(?:Start|End)/s);
+});
+
+test('primary brain model remains GLM-4.7-flash', async () => {
+  const source = await readFile(new URL('./src/index.ts', import.meta.url), 'utf8');
+  assert.match(source, /const MODEL_DEFAULT = "@cf\/zai-org\/glm-4\.7-flash"/);
 });

@@ -291,13 +291,16 @@ function urlsIn(text:string):string[]{return [...text.matchAll(/https?:\/\/[^\s<
 
 const GEMINI_LIVE_WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 function geminiLiveSetup(env:Env,handle:string|null){
- const model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim();
+ const model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.1-flash-live-preview").trim();
  const voice=(env.JARVIS_GEMINI_VOICE_NAME||"Achird").trim();
  const setup:any={
   model:"models/"+model,
   generationConfig:{responseModalities:["AUDIO"],speechConfig:{languageCode:"ta-IN",voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}},
   inputAudioTranscription:{},
-  realtimeInputConfig:{automaticActivityDetection:{disabled:true}},
+  realtimeInputConfig:{
+   automaticActivityDetection:{disabled:false,startOfSpeechSensitivity:"START_SENSITIVITY_LOW",endOfSpeechSensitivity:"END_SENSITIVITY_LOW",prefixPaddingMs:200,silenceDurationMs:900},
+   activityHandling:"START_OF_ACTIVITY_INTERRUPTS"
+  },
   tools:[{functionDeclarations:[{name:"execute_device_command",description:"Execute one simple, safe phone command through JARVIS on-device command parser and accessibility controls. Use for opening an installed app such as CapCut, opening YouTube and searching/playing a named song, back, home, scroll, swipe, tap a visible label, or type into a normal focused field. Never claim success without the returned result.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"A concise explicit command, e.g. open CapCut; play <song> song on YouTube; go back; scroll down; tap Settings; type hello"}},required:["command"]}}]}],
   systemInstruction:{parts:[{text:"You are JARVIS. For simple phone actions, call execute_device_command and wait for its result before speaking. For questions or complex work, answer naturally. Speak natural Chennai Tamil or Tanglish with a friendly conversational delivery, and preserve English words in Latin script."}]},
   sessionResumption:{}
@@ -306,7 +309,7 @@ function geminiLiveSetup(env:Env,handle:string|null){
  return {setup};
 }
 function geminiLiveSetupVariant(env:Env,variant:number){
- const model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim();
+ const model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.1-flash-live-preview").trim();
  const voice=(env.JARVIS_GEMINI_VOICE_NAME||"Achird").trim();
  const setup:any={model:"models/"+model,generationConfig:{responseModalities:["AUDIO"]}};
  if(variant>=1)setup.generationConfig.speechConfig={languageCode:"ta-IN",voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}};
@@ -342,7 +345,7 @@ async function openGeminiWebSocket(env:Env,diagnostics:any):Promise<WebSocket>{
  });
 }
 async function probeGeminiSetup(env:Env,variant:number):Promise<{ok:boolean;diagnostics:any}>{
- const started=Date.now(),model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim();
+ const started=Date.now(),model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.1-flash-live-preview").trim();
  const diagnostics:any={variant:["minimal_audio","ta_in_speech_config","plus_system_instruction","plus_empty_session_resumption"][variant],model,endpoint_version:"v1beta",secret_name:"GEMINI_API_KEY",api_key_configured:!!env.GEMINI_API_KEY?.trim()};
  let socket:WebSocket;
  try{socket=await openGeminiWebSocket(env,diagnostics);diagnostics.connect_ms=Date.now()-started;}
@@ -475,7 +478,7 @@ async function handleBrainModelBench(req:Request,env:Env):Promise<Response>{
 
 async function runGeminiLiveBenchOnce(env:Env,prompt:string):Promise<{connect_ms:number;setup_ms:number;text_turn_ms:number;first_audio_ms:number;total_ms:number;audio_bytes:number;close_code:number|null;close_reason:string}>{
  if(!env.GEMINI_API_KEY?.trim())throw new Error("GEMINI_NOT_CONFIGURED");
- const started=Date.now(),model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim();
+ const started=Date.now(),model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.1-flash-live-preview").trim();
  const diagnostics:any={model,endpoint_version:"v1beta",endpoint:"generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",response_modalities:["AUDIO"],language_code:"ta-IN",voice:(env.JARVIS_GEMINI_VOICE_NAME||"Achird").trim(),secret_name:"GEMINI_API_KEY",api_key_configured:true};
  let socket:WebSocket;
  try{socket=await openGeminiWebSocket(env,diagnostics);}catch(error:any){const e=new Error(safeError(error,180));(e as any).diagnostics={...diagnostics,failed_stage:"connect",elapsed_ms:Date.now()-started};throw e;}
@@ -543,7 +546,7 @@ async function handleGeminiLiveBench(req:Request,env:Env):Promise<Response>{
  if(!prompt)return json({error:"Benchmark prompt is required."},400);
  if(!diagnosticsOnly&&(!Number.isFinite(asr)||asr<=0||asr>120000))return json({error:"Measured positive asr_final_ms is required."},400);
  if(!env.GEMINI_API_KEY?.trim())return json({status:"failed",run:1,error:"GEMINI_NOT_CONFIGURED",diagnostics:{secret_name:"GEMINI_API_KEY",api_key_configured:false},completed_samples:[],production_d1_writes:0},503);
- const model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim();
+ const model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.1-flash-live-preview").trim();
  const preflightStarted=Date.now(),modelUrl=new URL(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}`);modelUrl.searchParams.set("key",env.GEMINI_API_KEY.trim());
  let modelPreflight:any;
  const preflightController=new AbortController(),preflightTimer=setTimeout(()=>preflightController.abort(),5000);
@@ -579,7 +582,7 @@ async function handleGeminiLiveBench(req:Request,env:Env):Promise<Response>{
  const connectValues=samples.map(row=>Number(row.gemini_cold_connect_ms)),setupValues=samples.map(row=>Number(row.gemini_setup_ms)),audioValues=samples.map(row=>Number(row.gemini_first_audio_ms));
  const gateDistribution=fallbackTotals.length?distribution(fallbackTotals):distribution(totalValues),gateMedian=gateDistribution?.median??null,gateP90=gateDistribution?.p90??null;
  const summary=diagnosticsOnly?{}:{stage_distribution_ms:{asr_final:distribution(samples.map(row=>Number(row.asr_final_ms)).filter(Number.isFinite)),brain_first_token:distribution(brainValues),gemini_cold_connect:distribution(connectValues),gemini_setup:distribution(setupValues),gemini_first_audio:distribution(audioValues),total_warm_session:distribution(totalValues),fallback_total:distribution(fallbackTotals)},fallback_fired_count:fallbackRows.length,fallback_run_numbers:fallbackRows.map(row=>row.run),fallback_trigger_ms:distribution(fallbackRows.map(row=>Number(row.fallback_trigger_ms)).filter(Number.isFinite)),gate_population:fallbackTotals.length?"fallback_runs":"all_runs_no_fallback",target_median_ms:2000,target_p90_ms:2500,gate_median_ms:gateMedian,gate_p90_ms:gateP90,gate_passed:gateMedian!==null&&gateP90!==null&&gateMedian<=2000&&gateP90<=2500};
- return json({status:"ok",diagnostics_only:diagnosticsOnly,slow_primary_test_mode:slowPrimaryTestMode,slow_primary_test_mode_release_default:false,fallback_threshold_ms:Math.max(100,Math.min(5000,Number(env.JARVIS_BRAIN_FALLBACK_AFTER_MS||600)||600)),fallback_count:fallbackCount,provider:"Cloudflare Workers AI + Gemini Live",language:"ta-IN",model:(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim(),voice:(env.JARVIS_GEMINI_VOICE_NAME||"Achird").trim(),endpoint_version:"v1beta",runs:samples.length,warmup,model_preflight:modelPreflight,setup_probes:setupProbes,samples,...summary,production_d1_writes:0,note:"GLM-only distribution is collected separately in fifteen authenticated Worker invocations with fallback disabled. Full Workers AI + Gemini Live warm-up is excluded from measured runs. Total warm-session latency is ASR + brain first token + Gemini first audio; cold WebSocket connect and setup are reported separately. Worker timings report request receipt, prompt/context assembly, Workers AI request start, selected model, fallback trigger, and first token. In this isolated prompt-only benchmark context_assembly_ms covers prompt assembly; the authenticated /v1/brain/ask/stream route logs full D1 context assembly separately."});
+ return json({status:"ok",diagnostics_only:diagnosticsOnly,slow_primary_test_mode:slowPrimaryTestMode,slow_primary_test_mode_release_default:false,fallback_threshold_ms:Math.max(100,Math.min(5000,Number(env.JARVIS_BRAIN_FALLBACK_AFTER_MS||600)||600)),fallback_count:fallbackCount,provider:"Cloudflare Workers AI + Gemini Live",language:"ta-IN",model:(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.1-flash-live-preview").trim(),voice:(env.JARVIS_GEMINI_VOICE_NAME||"Achird").trim(),endpoint_version:"v1beta",runs:samples.length,warmup,model_preflight:modelPreflight,setup_probes:setupProbes,samples,...summary,production_d1_writes:0,note:"GLM-only distribution is collected separately in fifteen authenticated Worker invocations with fallback disabled. Full Workers AI + Gemini Live warm-up is excluded from measured runs. Total warm-session latency is ASR + brain first token + Gemini first audio; cold WebSocket connect and setup are reported separately. Worker timings report request receipt, prompt/context assembly, Workers AI request start, selected model, fallback trigger, and first token. In this isolated prompt-only benchmark context_assembly_ms covers prompt assembly; the authenticated /v1/brain/ask/stream route logs full D1 context assembly separately."});
 }
 
 async function handleGeminiLiveToken(req:Request,env:Env):Promise<Response>{
@@ -603,7 +606,7 @@ async function handleGeminiLiveToken(req:Request,env:Env):Promise<Response>{
    console.warn("[gemini_live.token]",{status:response.status,stage:"token_mint",reason});
    return json({error:"Gemini Live direct token could not be issued.",stage:"token_mint",reason},503);
   }
-  console.info("[gemini_live.token]",{event:"issued",model:(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim(),expires_in_ms:15*60*1000});
+  console.info("[gemini_live.token]",{event:"issued",model:(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.1-flash-live-preview").trim(),expires_in_ms:15*60*1000});
   return json({token,expires_at:expiresAt,token_mint_ms:Date.now()-mintStartedAt,setup:{setup},transport:"direct_gemini_websocket"});
  }catch(error:any){
   console.warn("[gemini_live.token]",{stage:"token_mint",reason:"upstream_unavailable",error:safeError(error,120)});
@@ -622,7 +625,7 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
  const [client,server]=Object.values(new WebSocketPair());
  server.accept();
  const sessionStartedAt=Date.now();
- let upstream:WebSocket|null=null,latestHandle:string|null=null,resumeInFlight:Promise<void>|null=null,closed=false,proxyActivityStarted=false;
+ let upstream:WebSocket|null=null,latestHandle:string|null=null,resumeInFlight:Promise<void>|null=null,closed=false;
  let upstreamConnectMs:number|null=null,upstreamSetupMs:number|null=null,readyAt:number|null=null;
  let audioChunksReceived=0,audioChunksForwarded=0,geminiAudioChunks=0,firstAudioMs:number|null=null;
  const logSession=(event:string,extra:Record<string,unknown>={})=>console.info(JSON.stringify({
@@ -723,23 +726,13 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
    catch{sendClient({type:"fallback",reason:"gemini_function_response_failed"});}
    return;
   }
-  if(message?.type==="audio_end"){
-   try{if(upstream&&upstream.readyState===WebSocket.OPEN&&proxyActivityStarted){upstream.send(JSON.stringify({realtimeInput:{activityEnd:{}}}));proxyActivityStarted=false;}}
-   catch{sendClient({type:"fallback",reason:"gemini_audio_end_failed"});}
-   return;
-  }
-  if(message?.realtimeInput?.audioStreamEnd){
-   try{if(upstream&&upstream.readyState===WebSocket.OPEN&&proxyActivityStarted){upstream.send(JSON.stringify({realtimeInput:{activityEnd:{}}}));proxyActivityStarted=false;}}
-   catch{sendClient({type:"fallback",reason:"gemini_audio_end_failed"});}
-   return;
-  }
-  if(message?.realtimeInput?.activityStart){proxyActivityStarted=true;try{if(upstream&&upstream.readyState===WebSocket.OPEN)upstream.send(JSON.stringify(message));}catch{sendClient({type:"fallback",reason:"gemini_activity_start_failed"});}return;}
-  if(message?.realtimeInput?.activityEnd){proxyActivityStarted=false;try{if(upstream&&upstream.readyState===WebSocket.OPEN)upstream.send(JSON.stringify(message));}catch{sendClient({type:"fallback",reason:"gemini_activity_end_failed"});}return;}
+  // Automatic server VAD is enabled in the shared setup. Legacy manual activity markers
+  // are intentionally ignored; trailing silence PCM commits the turn on Gemini itself.
+  if(message?.type==="audio_end"||message?.realtimeInput?.audioStreamEnd||message?.realtimeInput?.activityStart||message?.realtimeInput?.activityEnd)return;
   if(message?.realtimeInput?.audio){
    try{
     if(resumeInFlight)await resumeInFlight;
     if(!upstream||upstream.readyState!==WebSocket.OPEN){sendClient({type:"fallback",reason:"gemini_connection_unavailable"});return;}
-    if(!proxyActivityStarted){upstream.send(JSON.stringify({realtimeInput:{activityStart:{}}}));proxyActivityStarted=true;}
     upstream.send(JSON.stringify(message));
    }catch{sendClient({type:"fallback",reason:"gemini_audio_send_failed"});}
    return;
@@ -755,7 +748,6 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
    try{
     if(resumeInFlight)await resumeInFlight;
     if(!upstream||upstream.readyState!==WebSocket.OPEN){logSession("pcm_forward_unavailable");sendClient({type:"fallback",reason:"gemini_connection_unavailable"});return;}
-    if(!proxyActivityStarted){upstream.send(JSON.stringify({realtimeInput:{activityStart:{}}}));proxyActivityStarted=true;}
     upstream.send(JSON.stringify(geminiRealtimeAudioPayload(data)));
     audioChunksForwarded++;
     if(audioChunksReceived===1||audioChunksReceived%50===0)logSession("pcm_forward_progress",{chunk_count:audioChunksReceived});
@@ -789,7 +781,7 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
 
 async function handleGeminiLiveDiagnostics(req:Request,env:Env):Promise<Response>{
  await userId(req,env);
- const model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.8-live").trim();
+ const model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.1-flash-live-preview").trim();
  const keyPresent=!!env.GEMINI_API_KEY?.trim();
  let upstreamConnectOk=false;
  if(keyPresent){
@@ -1239,7 +1231,17 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
    }
    const multimodalMessage=userMessage+(visionNotes.length?"\n\nVision analysis of user-selected images/video frames:\n"+visionNotes.join("\n\n"):"");
    failurePhase="main_model";
-   const out:any=await env.AI.run(model,{messages:[{role:"system",content:systemPrompt},{role:"user",content:multimodalMessage}],max_tokens:outputBudget,temperature:0.35,...(voiceMode?{reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}}:{})});
+   const modelInput={messages:[{role:"system",content:systemPrompt},{role:"user",content:multimodalMessage}],max_tokens:outputBudget,temperature:0.35,...(voiceMode?{reasoning_effort:null,chat_template_kwargs:{enable_thinking:false}}:{})};
+   let out:any=null;
+   for(let attempt=0;attempt<3;attempt++){
+    try{out=await env.AI.run(model,modelInput);break;}
+    catch(error:any){
+     const transient=/502|503|504|overload|capacity|temporarily|fetch failed|network|internal server/i.test(String(error?.message||error));
+     if(!transient||attempt===2)throw error;
+     await new Promise(resolve=>setTimeout(resolve,200*(attempt+1)));
+    }
+   }
+   if(!out)throw new Error("model_response_unavailable_after_retries");
    const workerModelTimeMs=Date.now()-modelStartedAt;
    const raw=out?.response??out?.choices?.[0]?.message?.content??"";
    const answer=normalizeAnswer(prompt,raw);if(!answer)throw new Error("empty_model_response");
@@ -1281,6 +1283,8 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
     status:limited?"limit_reached":"cloud_error",
     answer:limited?"Daily JARVIS AI Neuron budget reached. Usage resets at 00:00 UTC.":"Cloud AI is temporarily unavailable. No reply was generated. Check connection and retry; Local model is used only if you explicitly enabled it.",
     error_code:limited?"DAILY_NEURON_LIMIT":failurePhase.toUpperCase()+"_"+reasonCode,
+    stage:failurePhase,
+    reason,
     failure_phase:failurePhase,
     failure_reason:reason,
     provider_error_detail:safeError(e,240),

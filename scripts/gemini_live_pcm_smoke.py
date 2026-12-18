@@ -44,6 +44,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-live-direct-") as tmp:
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav_path,
                     "-ar", "16000", "-ac", "1", "-f", "s16le", pcm_path], check=True)
     pcm = open(pcm_path, "rb").read()
+# Supply trailing silence for automatic server VAD; no manual activityStart/activityEnd signals.
+pcm += bytes(16000 * 2)
 if len(pcm) < 640 or len(pcm) % 2:
     raise SystemExit("PCM generation failed validation.")
 
@@ -73,7 +75,6 @@ try:
     if setup_ms is None:
         raise TimeoutError("Direct Gemini setupComplete not received within 25 seconds.")
 
-    ws.send(json.dumps({"realtimeInput": {"activityStart": {}}}, separators=(",", ":")))
     for offset in range(0, len(pcm), 640):
         chunk = pcm[offset:offset + 640]
         if len(chunk) % 2: chunk = chunk[:-1]
@@ -83,7 +84,6 @@ try:
         sent_chunks += 1
         time.sleep(0.020)
     mic_end = time.monotonic()
-    ws.send(json.dumps({"realtimeInput": {"activityEnd": {}}}, separators=(",", ":")))
 
     wait_started = time.monotonic()
     while time.monotonic() - wait_started < 35:
@@ -118,6 +118,7 @@ try:
               "input_bytes": len(pcm), "pcm_chunks_sent": sent_chunks, "audio_reply_received": audio_chunks > 0,
               "audio_reply_chunks": audio_chunks, "audio_reply_bytes": audio_bytes,
               "reply_trigger": reply_trigger, "text_probe_sent": text_probe_sent,
+              "server_vad": True, "manual_activity_signals_sent": False,
               "first_audio_ms_from_connect": first_audio_from_connect_ms,
               "mic_end_to_first_audio_ms": mic_end_to_first_audio_ms, "turn_complete": turn_complete}
     print(json.dumps(result, indent=2))

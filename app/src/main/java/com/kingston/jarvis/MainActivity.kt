@@ -126,6 +126,9 @@ import androidx.documentfile.provider.DocumentFile
 import com.kingston.jarvis.security.SecureApiKeyStore
 import com.kingston.jarvis.security.CrashReportManager
 import com.kingston.jarvis.ui.OrbView
+import com.kingston.jarvis.ui.AttachmentThumbnail
+import com.kingston.jarvis.ui.ChatMessageList
+import com.kingston.jarvis.ui.LiveOrbPanel
 import com.kingston.jarvis.ui.AdminInvitePanel
 import com.kingston.jarvis.ui.AdminCrashReportsPanel
 import com.kingston.jarvis.voice.VoiceAvailability
@@ -362,26 +365,6 @@ class MainActivity:ComponentActivity(){
         setContent{JarvisApp(JarvisAppState(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFolder={pickWorkspaceFolder.launch(null)},workspaceFolderRevision=workspaceFolderRevision,selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f}))}}
 }
 
-@Composable private fun AttachmentThumbnail(uri: Uri, onClick: () -> Unit, large: Boolean = false) {
-    val context=androidx.compose.ui.platform.LocalContext.current
-    val bitmap by produceState<Bitmap?>(initialValue=null,key1=uri) {
-        value=withContext(Dispatchers.IO) {
-            runCatching {
-                val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
-                context.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,bounds)}
-                val longest=maxOf(bounds.outWidth,bounds.outHeight).coerceAtLeast(1)
-                val sample=generateSequence(1){it*2}.takeWhile{longest/it>1024}.lastOrNull() ?: 1
-                val options=BitmapFactory.Options().apply{inSampleSize=sample.coerceAtLeast(1)}
-                context.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,options)}
-            }.getOrNull()
-        }
-    }
-    if(bitmap!=null) Image(bitmap=bitmap!!.asImageBitmap(),contentDescription="Attached photo preview",
-        modifier=Modifier.size(if(large) 300.dp else 56.dp).clickable(onClick=onClick),
-        contentScale=ContentScale.Fit)
-    else if(!large) Text("PHOTO",color=cyan,fontSize=9.sp,modifier=Modifier.clickable(onClick=onClick).padding(8.dp))
-}
-
 private data class JarvisAppState(
  val onPickVideo:()->Unit,val onPickOverlayVideo:()->Unit,val onPickSfx:()->Unit,val onPickWorkspaceFolder:()->Unit,
  val workspaceFolderRevision:Int,val selectedVideoUris:List<Uri>,val selectedOverlayVideoUris:List<Uri>,val onOverlayVideoConsumed:()->Unit,
@@ -422,11 +405,11 @@ private data class JarvisAppState(
     remember(context){com.kingston.jarvis.control.TamilCorrectionMemory.initialize(context)}
     val voicePrefs=remember{context.getSharedPreferences("jarvis_voice_prefs_v1",android.content.Context.MODE_PRIVATE)}
     val initialLivePauseSeconds=remember(voicePrefs){
-        val alreadyMigrated=voicePrefs.getBoolean("live_pause_default_migrated_3_0",false)
+        val alreadyMigrated=voicePrefs.getBoolean("live_pause_server_vad_migrated_4_0",false)
         val stored=if(voicePrefs.contains("live_pause_seconds"))voicePrefs.getFloat("live_pause_seconds",2.0f) else null
-        // Move the old 2.0 s default to a responsive 0.6 s VAD pause, while preserving an explicit custom value.
-        val migrated=if(!alreadyMigrated && (stored==null || stored==2.0f))0.6f else (stored?:0.6f).coerceIn(0.5f,3.0f)
-        voicePrefs.edit().putFloat("live_pause_seconds",migrated).putBoolean("live_pause_default_migrated_3_0",true).apply()
+        // Give server VAD a full 900 ms of trailing silence so quick natural pauses are not cut off.
+        val migrated=if(!alreadyMigrated && (stored==null || stored==0.6f))1.0f else (stored?:1.0f).coerceIn(0.5f,3.0f)
+        voicePrefs.edit().putFloat("live_pause_seconds",migrated).putBoolean("live_pause_server_vad_migrated_4_0",true).apply()
         migrated
     }
     var livePauseSeconds by remember{mutableFloatStateOf(initialLivePauseSeconds)}
@@ -1898,9 +1881,13 @@ private data class JarvisAppState(
                         Spacer(Modifier.height(24.dp))
                     }
                     "LIVE"->LiveScreen { Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
-                            AndroidView(factory={ctx->OrbView(ctx).also{view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->onFrameMetrics(ms,f);frameMs=ms;fps=f}}},modifier=Modifier.fillMaxSize(),update={view->orbView=view;onOrbCreated(view);view.setFrameListener{ms,f->onFrameMetrics(ms,f);frameMs=ms;fps=f};view.setMode(mode);view.setQualityLevel(when(animationChoice){"Low"->0;"Balanced"->1;else->2})})
-                        }
+                        LiveOrbPanel(
+                            mode = mode,
+                            animationChoice = animationChoice,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            onOrbCreated = { view -> orbView = view; onOrbCreated(view) },
+                            onFrameMetrics = { ms, f -> onFrameMetrics(ms, f); frameMs = ms; fps = f },
+                        )
                         Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=if(mode==5)Color(0xFFFF6675) else cyan,fontSize=12.sp)
                         if(brainStepStatus.startsWith("JARVIS:")) Text(brainStepStatus.removePrefix("JARVIS: "),color=Color(0xFFFFA6A6),fontSize=10.sp)
                         if(replyFailureNeedsSignIn) OutlinedButton(onClick={tab="LOGIN"},modifier=Modifier.fillMaxWidth()){Text("SIGN IN AGAIN") }
@@ -1949,56 +1936,42 @@ private data class JarvisAppState(
                             TextButton(onClick={advancedSettingsOpen=true;tab="SET"}){Text("ADVANCED",color=cyan,fontSize=9.sp)}
                         }
                         Text("Local history · photo, video, PDF and text-file attachments · shared cloud brain",color=muted,fontSize=10.sp)
-                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                            if(chatMessages.isEmpty())Text("Start a conversation with JARVIS. Add photos, videos or supported text files with +.",color=muted,fontSize=12.sp)
-                            chatMessages.forEach{pair->
-                                Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.End){
-                                    Text("YOU",color=cyan,fontSize=9.sp)
-                                    Text(pair.first,color=Color.White,fontSize=12.sp,modifier=Modifier.fillMaxWidth(.9f).background(Color(0xFF123047),RoundedCornerShape(12.dp)).padding(10.dp))
-                                    chatImageAttachments[pair.first].orEmpty().forEach { imageUri ->
-                                        AttachmentThumbnail(uri=imageUri,onClick={previewAttachmentUri=imageUri})
-                                    }
-                                }
-                                Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.Start){
-                                    Text("JARVIS",color=green,fontSize=9.sp)
-                                    Text(pair.second,color=Color.White,fontSize=12.sp,modifier=Modifier.fillMaxWidth(.94f).background(panel,RoundedCornerShape(12.dp)).padding(10.dp).testTag("chat-assistant-message"))
-                                    if(pair.second.startsWith("Cloud error:") || pair.second.startsWith("Attachment error:")) {
-                                        TextButton(enabled=!chatBusy,onClick={
-                                            val retryPrompt=pair.first
-                                            val retryUris=chatAttachments.toList()
-                                            chatBusy=true
-                                            chatScope.launch {
-                                                try {
-                                                    val retryPayloads=withContext(Dispatchers.IO){ChatAttachmentProcessor.prepare(context,retryUris)}
-                                                    cloud.ask(retryPrompt,retryPayloads){ok,answer,model,plan,sources->main.post{
-                                                        chatBusy=false
-                                                        chatSources=if(ok)sources else emptyList()
-                                                        val updated=chatMessages.toMutableList()
-                                                        val index=updated.indexOfLast{it.first==retryPrompt}
-                                                        if(index>=0)updated[index]=retryPrompt to if(ok)answer else "Cloud error: ${if(answer.contains("HTTP 503",true))"Cloud AI is temporarily unavailable (HTTP 503). No answer was generated; please retry." else answer}"
-                                                        chatMessages=updated
-                                                        if(!privateMode)saveChatHistory(context,chatMessages)
-                                                        if(ok){chatAttachments=emptyList();chatAttachmentStatus="";reply=answer;modelLabel="CLOUD · $model";taskStatus="Completed · real cloud response received";mode=3}
-                                                        else{chatDraft=retryPrompt;chatAttachmentStatus="Cloud request failed again. Your message and selected files remain here; tap RETRY again when ready."}
-                                                    }}
-                                                }catch(error:Exception){
-                                                    chatBusy=false
-                                                    chatAttachmentStatus="Retry could not prepare the selected attachment: ${error.message?:"unsupported file"}"
-                                                }
-                                            }
-                                        }) { Text("RETRY") }
+                        ChatMessageList(
+                            messages = chatMessages,
+                            imageAttachments = chatImageAttachments.toMap(),
+                            sources = chatSources,
+                            busy = chatBusy,
+                            panel = panel,
+                            cyan = cyan,
+                            green = green,
+                            muted = muted,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            onPreview = { uri -> previewAttachmentUri = uri },
+                            onOpenSource = { url -> runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) } },
+                            onRetry = { retryPrompt ->
+                                val retryUris = chatAttachments.toList()
+                                chatBusy = true
+                                chatScope.launch {
+                                    try {
+                                        val retryPayloads = withContext(Dispatchers.IO) { ChatAttachmentProcessor.prepare(context, retryUris) }
+                                        cloud.ask(retryPrompt, retryPayloads) { ok, answer, model, plan, sources -> main.post {
+                                            chatBusy = false
+                                            chatSources = if (ok) sources else emptyList()
+                                            val updated = chatMessages.toMutableList()
+                                            val index = updated.indexOfLast { it.first == retryPrompt }
+                                            if (index >= 0) updated[index] = retryPrompt to if (ok) answer else "Cloud error: ${if (answer.contains("HTTP 503", true)) "Cloud AI is temporarily unavailable (HTTP 503). No answer was generated; please retry." else answer}"
+                                            chatMessages = updated
+                                            if (!privateMode) saveChatHistory(context, chatMessages)
+                                            if (ok) { chatAttachments = emptyList(); chatAttachmentStatus = ""; reply = answer; modelLabel = "CLOUD · $model"; taskStatus = "Completed · real cloud response received"; mode = 3 }
+                                            else { chatDraft = retryPrompt; chatAttachmentStatus = "Cloud request failed again. Your message and selected files remain here; tap RETRY again when ready." }
+                                        } }
+                                    } catch (error: Exception) {
+                                        chatBusy = false
+                                        chatAttachmentStatus = "Retry could not prepare the selected attachment: ${error.message ?: "unsupported file"}"
                                     }
                                 }
                             }
-                            if(chatSources.isNotEmpty())Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                                Text("REFERENCES USED · NO SOURCE SELECTION REQUIRED",color=cyan,fontSize=9.sp)
-                                chatSources.forEach{source->
-                                    Text(source.title,color=Color.White,fontSize=10.sp)
-                                    Text("${source.source} · ${source.license}",color=muted,fontSize=9.sp)
-                                    TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,Uri.parse(source.url)))}}){Text("OPEN SOURCE",fontSize=9.sp)}
-                                }
-                            }
-                        }
+                        )
                         if(chatAttachments.isNotEmpty()){
                             Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                                 Text("SELECTED ATTACHMENTS",color=cyan,fontSize=9.sp)
