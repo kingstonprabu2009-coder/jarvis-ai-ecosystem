@@ -13,7 +13,7 @@ on:
         description: "Deploy the Cloudflare brain and create the isolated JARVIS resources"
         required: false
         type: boolean
-        default: true
+        default: false
       read_only_deploy:
         description: "Deploy Worker code only; skip production D1 migrations and model probes"
         required: false
@@ -93,7 +93,7 @@ jobs:
     needs: [cloud-worker-check]
     outputs:
       previous_version_id: ${{ steps.deploy.outputs.previous_version_id }}
-    if: ${{ vars.CLOUDFLARE_DEPLOY == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud)) }}
+    if: ${{ vars.CLOUDFLARE_DEPLOY == 'true' && github.event_name == 'workflow_dispatch' && inputs.deploy_cloud }}
     runs-on: ubuntu-latest
     defaults:
       run:

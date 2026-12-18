@@ -426,6 +426,7 @@ private data class JarvisAppState(
     var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
     var voiceEngineStatus by remember{mutableStateOf("Gemini Live · not connected yet")}
     val cloud=remember{CloudBrainClient(context)}
+    val appUpdateManager=remember(context){AppUpdateManager(context)}
     val hostActivity=context as? MainActivity
     val geminiLive: VoiceEngine = remember(context,cloud){
         (MainActivity.voiceEngineFactoryForTests?.invoke() ?: com.kingston.jarvis.voice.GeminiLiveVoiceClient(context,{cloud.endpoint()},{cloud.token()}))
@@ -450,6 +451,8 @@ private data class JarvisAppState(
     var updateStatus by remember{mutableStateOf("Not checked")}
     var updateUrl by remember{mutableStateOf("")}
     var updateHash by remember{mutableStateOf("")}
+    var updateDownloadBusy by remember{mutableStateOf(false)}
+    var verifiedUpdateFile by remember{mutableStateOf<java.io.File?>(null)}
     var passwordBusy by remember{mutableStateOf(false)}
     var currentPassword by remember{mutableStateOf("")}
     var newPassword by remember{mutableStateOf("")}
@@ -682,6 +685,37 @@ private data class JarvisAppState(
     var localModelStatus by remember{mutableStateOf(localModel.status())}
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
+    fun checkForAppUpdates() {
+        updateBusy=true
+        updateStatus="Checking for JARVIS updates…"
+        cloud.checkForUpdate(BuildConfig.VERSION_CODE){ok,message,url,hash->
+            main.post {
+                updateBusy=false
+                updateStatus=message
+                updateUrl=url
+                updateHash=hash
+                if(ok && url.isNotBlank() && hash.isNotBlank()) {
+                    updateDownloadBusy=true
+                    updateStatus="Update found. Downloading and verifying safely…"
+                    appUpdateManager.downloadAndVerify(url,hash){file,detail->
+                        main.post {
+                            updateDownloadBusy=false
+                            verifiedUpdateFile=file
+                            updateStatus=detail
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        val prefs=context.getSharedPreferences("jarvis_app_update_v1",android.content.Context.MODE_PRIVATE)
+        val last=prefs.getLong("last_check_ms",0L)
+        if(System.currentTimeMillis()-last >= 6L*60L*60L*1000L) {
+            prefs.edit().putLong("last_check_ms",System.currentTimeMillis()).apply()
+            checkForAppUpdates()
+        }
+    }
     val logVoiceEvent: (String,String)->Unit = remember(main) { { event, detail -> LiveDiagnosticsLog.record(event, detail); main.post { diagnosticsText = LiveDiagnosticsLog.snapshot() } } }
     fun showLiveReplyFailure(userText:String, reason:String) {
         val failure=com.kingston.jarvis.voice.LiveReplyFailurePolicy.fromError(reason)
@@ -2457,10 +2491,13 @@ private data class JarvisAppState(
                         Text("Android Settings → Apps → JARVIS → Battery: allow background activity where available. Allow notifications. Menu names vary by Android version and manufacturer; the persistent Live notification provides STOP.",color=muted,fontSize=10.sp)
                         Text("JARVIS blocks protected/restricted apps and credential screens. Calls, messages, posts, deletes, purchases and shares require user confirmation.",color=muted,fontSize=9.sp)
                         Text("App updater",color=cyan,fontSize=14.sp)
-                        Button(onClick={updateBusy=true;updateStatus="Checking signed release manifest…";cloud.checkForUpdate(com.kingston.jarvis.BuildConfig.VERSION_CODE){ok,message,url,hash->main.post{updateBusy=false;updateStatus=message;updateUrl=url;updateHash=hash}}},enabled=!updateBusy,modifier=Modifier.fillMaxWidth()) { if(updateBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Text("CHECK FOR UPDATES") }
-                        Text("$updateStatus${if(updateHash.isNotBlank())"\nAPK SHA256: $updateHash" else ""}",color=muted,fontSize=9.sp)
-                        if(updateUrl.isNotBlank())OutlinedButton(onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(updateUrl))) }.onFailure{updateStatus="Could not open release link: ${it.message}"}},modifier=Modifier.fillMaxWidth()){Text("OPEN RELEASE DOWNLOAD PAGE")}
-                        Text("Updater checks a signed manifest only; it never downloads or installs without your action. No release distribution is published yet.",color=muted,fontSize=9.sp)
+                        Button(onClick={checkForAppUpdates()},enabled=!updateBusy&&!updateDownloadBusy,modifier=Modifier.fillMaxWidth()) { if(updateBusy||updateDownloadBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Text("CHECK FOR UPDATES") }
+                        Text("$updateStatus",color=muted,fontSize=9.sp)
+                        if(verifiedUpdateFile!=null) {
+                            Button(onClick={runCatching{updateStatus=appUpdateManager.installOrRequestPermission(verifiedUpdateFile!!)}.onFailure{updateStatus=it.message?: "Could not start Android installer."}},modifier=Modifier.fillMaxWidth()) { Text("INSTALL JARVIS UPDATE") }
+                            Text("Verified APK ready · existing app data and settings stay in place.",color=green,fontSize=9.sp)
+                        }
+                        Text("Automatic check every 6 hours. APK checksum, package name, version and permanent JARVIS signing certificate are verified before Android installer opens.",color=muted,fontSize=9.sp)
                         Text("Password security",color=cyan,fontSize=14.sp)
                         OutlinedTextField(value=currentPassword,onValueChange={currentPassword=it},modifier=Modifier.fillMaxWidth(),label={Text("Current password")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
                         OutlinedTextField(value=newPassword,onValueChange={newPassword=it},modifier=Modifier.fillMaxWidth(),label={Text("New password · 10+ characters")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
