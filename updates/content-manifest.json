@@ -1,6 +1,6 @@
 {
-  "version": 2,
+  "version": 3,
   "bundle_url": "https://raw.githubusercontent.com/kingstonprabu2009-coder/jarvis-ai-ecosystem/ui-auth-cloud-smoke/updates/content-pack.zip",
-  "bundle_sha256": "986de02232a051fd7d562c32c5c31c0fdec1f97beaaed9ce40b6f9091789be67",
-  "notes": "JARVIS remote data pack v2"
+  "bundle_sha256": "440c4cdf75af900b8830d9aa23a89d4767d7c6c3648c260bf3b11078d2b47183",
+  "notes": "JARVIS remote data pack v3"
 }
