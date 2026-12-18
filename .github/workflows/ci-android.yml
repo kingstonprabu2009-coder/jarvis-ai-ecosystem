@@ -294,14 +294,14 @@ jobs:
           echo '4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  app/libs/sherpa-onnx-2.0.3.aar' | sha256sum -c -
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
+          api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_2
-          disk-size: 4G
-          ram-size: 2048M
-          heap-size: 256M
-          cores: 2
+          disk-size: 6G
+          ram-size: 4096M
+          heap-size: 512M
+          cores: 4
           emulator-boot-timeout: 600
           # Hosted Linux runner has no usable /dev/kvm; force QEMU software emulation.
           disable-linux-hw-accel: true

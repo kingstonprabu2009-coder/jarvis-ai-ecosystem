@@ -22,7 +22,7 @@ wait_for_emulator() {
     adb reconnect offline >/dev/null 2>&1 || true
     sleep 2
   done
-  echo "Emulator did not become online/boot-complete within 180 seconds." >&2
+  echo "Emulator did not become online/boot-complete within 600 seconds." >&2
   adb devices -l >&2 || true
   adb -s emulator-5554 get-state >&2 || true
   adb -s emulator-5554 shell getprop sys.boot_completed >&2 || true

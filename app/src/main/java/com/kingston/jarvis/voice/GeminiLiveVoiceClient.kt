@@ -116,10 +116,13 @@ class GeminiLiveVoiceClient(
         val turn = Turn(generation.incrementAndGet(), clean, onFirstAudio, onComplete, onFallback)
         synchronized(lock) {
             if (closed) { onFallback("voice_session_closed"); return }
-            val interruptingTurn = active?.let { !it.finished } == true
+            val supersedingTurn = active?.let { !it.finished } == true
+            // A turn still held in `pending` has not reached Gemini yet. There is no
+            // server generation to interrupt, so do not wait forever for an interrupted event.
+            val interruptingTurn = active?.let { !it.finished && pending !== it } == true
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             discardAudioUntilInterrupted = interruptingTurn
-            if (interruptingTurn) clearQueuedAudioWrites("text_turn_superseded")
+            if (supersedingTurn) clearQueuedAudioWrites("text_turn_superseded")
             active = turn
             pending = null
             reconnectStartedAt = 0L
@@ -162,10 +165,13 @@ class GeminiLiveVoiceClient(
         LiveDiagnosticsLog.record("live_mic_start", "socket_ready=$ready")
         synchronized(lock) {
             if (closed) { onFallback("voice_session_closed"); return }
-            val interruptingTurn = active?.let { !it.finished } == true
+            val supersedingTurn = active?.let { !it.finished } == true
+            // A pending mic turn has not been sent to Gemini; only an already-dispatched
+            // turn can produce late audio that needs the server interruption gate.
+            val interruptingTurn = active?.let { !it.finished && pending !== it } == true
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             discardAudioUntilInterrupted = interruptingTurn
-            if (interruptingTurn) clearQueuedAudioWrites("mic_barge_in")
+            if (supersedingTurn) clearQueuedAudioWrites("mic_barge_in")
             pending = null
             active = turn
             reconnectStartedAt = 0L

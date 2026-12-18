@@ -1343,6 +1343,7 @@ class JarvisUiSmokeTest {
         val server = fixture.server
         val oldFallback = AtomicReference("")
         val newDone = CountDownLatch(1)
+        val receivedTurns = CopyOnWriteArrayList<String>()
         val serverSockets = CopyOnWriteArrayList<WebSocket>()
         fixture.listeners.add(object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -1352,6 +1353,7 @@ class JarvisUiSmokeTest {
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val parsed = parseFakeGeminiTurn(text) ?: return
+                receivedTurns += parsed.first + ":" + parsed.third
                 if (parsed.first == "user" && parsed.third == "new reply") sendFakeGeminiAudioAndComplete(webSocket)
             }
 
@@ -1369,7 +1371,13 @@ class JarvisUiSmokeTest {
         try {
             client.speak("old reply", { _ -> }, {}, { oldFallback.set(it) })
             client.speak("new reply", { _ -> }, { newDone.countDown() }, { oldFallback.set("new:" + it) })
-            check(newDone.await(15, TimeUnit.SECONDS)) { "Newer Gemini turn did not complete" }
+            check(newDone.await(15, TimeUnit.SECONDS)) {
+                "Newer Gemini turn did not complete; received_turns=" + receivedTurns +
+                    " connections=" + fixture.webSocketConnections.get() + " old_fallback=" + oldFallback.get()
+            }
+            check(receivedTurns == listOf("user:new reply")) {
+                "A superseded-but-unsent turn must not reach Gemini; received_turns=" + receivedTurns
+            }
             check(oldFallback.get().isBlank()) { "Harmless supersede surfaced as a user-visible error: " + oldFallback.get() }
             check(fixture.webSocketConnections.get() == 1) {
                 "Superseded turn should use the active authenticated socket; connections=" + fixture.webSocketConnections.get()
