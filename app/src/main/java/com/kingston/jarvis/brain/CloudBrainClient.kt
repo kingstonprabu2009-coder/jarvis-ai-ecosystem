@@ -488,6 +488,20 @@ class CloudBrainClient(context: Context) {
         }catch(error:Exception){callback(false,error.message?:"Crash report upload failed.")}}
     }
 
+    fun checkForRemoteContentUpdate(currentVersion:Int,callback:(Boolean,String,String,String,Int)->Unit){
+        executor.execute{try{
+            val result=request("/v1/app/content-update?version=$currentVersion","GET",null,false)
+            if(!result.optBoolean("update_available")){callback(true,result.optString("reason","Remote content is up to date."),"","",currentVersion);return@execute}
+            val manifest=result.optJSONObject("manifest")?:throw IllegalStateException("Remote content manifest is missing.")
+            val url=manifest.optString("bundle_url")
+            val hash=manifest.optString("bundle_sha256").lowercase()
+            val version=manifest.optInt("version",0)
+            val host=runCatching{URI(url).host}.getOrNull()
+            if(version<=currentVersion||host !in setOf("github.com","objects.githubusercontent.com","raw.githubusercontent.com","release-assets.githubusercontent.com")||!hash.matches(Regex("[a-f0-9]{64}")))throw IllegalStateException("Remote content manifest failed version, URL or SHA256 validation.")
+            callback(true,"Remote content v$version available: ${manifest.optString("notes")}",url,hash,version)
+        }catch(error:Exception){callback(false,error.message?:"Remote content check failed.","","",currentVersion)}}
+    }
+
     fun checkForUpdate(currentVersionCode:Int,callback:(Boolean,String,String,String)->Unit){
         executor.execute{try{
             val result=request("/v1/app/update?version_code=$currentVersionCode","GET",null,false)

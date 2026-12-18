@@ -1,7 +1,7 @@
 export interface Env {
   DB: D1Database; AI: Ai; PROJECTS?: R2Bucket; JARVIS_R2_ENABLED?: string; JARVIS_MODEL?: string; JARVIS_MAX_OUTPUT_TOKENS?: string; JARVIS_BRAIN_FAST_FALLBACK?: string; JARVIS_BRAIN_FALLBACK_AFTER_MS?: string; JARVIS_FAST_FALLBACK_MODEL?: string;
   JARVIS_BOOTSTRAP_INVITE?: string; JARVIS_OWNER_EMAIL?: string; JARVIS_ALLOWED_ORIGIN?: string; JARVIS_INGEST_TOKEN?: string; JARVIS_DAILY_NEURON_LIMIT?: string;
-  GEMINI_API_KEY?: string; JARVIS_GEMINI_LIVE_MODEL?: string; JARVIS_GEMINI_VOICE_NAME?: string;
+  GEMINI_API_KEY?: string; JARVIS_GEMINI_LIVE_MODEL?: string; JARVIS_GEMINI_VOICE_NAME?: string; JARVIS_CONTENT_MANIFEST_URL?: string;
 }
 const MODEL_DEFAULT = "@cf/zai-org/glm-4.7-flash";
 const FALLBACK_MODEL_DEFAULT = "@cf/meta/llama-3.1-8b-instruct-fast";
@@ -816,6 +816,21 @@ async function route(req:Request,env:Env,internalTestIp?:string):Promise<Respons
  if(path==="/v1/voice/gemini/token"&&method==="POST")return await handleGeminiLiveToken(req,env);
  if(path==="/v1/voice/gemini/live"&&method==="GET")return await handleGeminiLiveProxy(req,env);
  if((path==="/health"||path==="/")&&method==="GET")return json({status:"ok",service:"jarvis-cloud-brain-v2-20261129",provider:"cloudflare_workers_ai",model:env.JARVIS_MODEL||MODEL_DEFAULT,mode:"cloud"});
+ if(path==="/v1/app/content-update"&&method==="GET"){
+  const requestedVersion=Number(new URL(req.url).searchParams.get("version")||0);
+  const current=Number.isFinite(requestedVersion)?Math.max(0,requestedVersion):0;
+  const manifestUrl=(env.JARVIS_CONTENT_MANIFEST_URL||"").trim();
+  if(!manifestUrl)return json({status:"ok",update_available:false,reason:"Remote content updates are not configured on this Worker yet."});
+  let parsed:URL;try{parsed=new URL(manifestUrl);}catch{return json({error:"Remote content manifest URL is invalid."},503);}
+  if(parsed.protocol!=="https:"||parsed.hostname!=="raw.githubusercontent.com")return json({error:"Remote content manifest host is not approved."},503);
+  const response=await fetch(parsed.toString(),{headers:{accept:"application/json"},signal:AbortSignal.timeout(7000)});
+  if(!response.ok)return json({error:"Remote content manifest unavailable.",stage:"content_manifest",reason:"manifest_fetch_failed"},503);
+  const manifest=await response.json() as any;
+  const version=Number(manifest?.version),bundleUrl=String(manifest?.bundle_url||""),hash=String(manifest?.bundle_sha256||"").toLowerCase();
+  let bundle:URL|null=null;try{bundle=new URL(bundleUrl);}catch{}
+  if(!Number.isInteger(version)||version<1||!bundle||bundle.protocol!=="https:"||!(["github.com","objects.githubusercontent.com","release-assets.githubusercontent.com","raw.githubusercontent.com"].includes(bundle.hostname))||!/^([a-f0-9]{64})$/.test(hash)||String(manifest?.notes||"").length>500)return json({error:"Remote content manifest failed validation."},503);
+  return json({status:"ok",update_available:version>current,manifest:version>current?{version,bundle_url:bundle.toString(),bundle_sha256:hash,notes:String(manifest.notes||"")}:null,reason:version>current?"":"Remote content is up to date."});
+ }
  if(path==="/v1/app/update"&&method==="GET"){
   const current=Number(new URL(req.url).searchParams.get("version_code")||0);
   const latest=await env.DB.prepare("SELECT version_code,version_name,min_supported_version,apk_url,apk_sha256,signer_sha256,release_notes,published_at FROM app_update_manifest WHERE revoked=0 ORDER BY version_code DESC LIMIT 1").first<any>();

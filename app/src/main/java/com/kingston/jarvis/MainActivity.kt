@@ -456,6 +456,9 @@ private data class JarvisAppState(
     var updateHash by remember{mutableStateOf("")}
     var updateDownloadBusy by remember{mutableStateOf(false)}
     var verifiedUpdateFile by remember{mutableStateOf<java.io.File?>(null)}
+    val remoteContentManager=remember(context){RemoteContentUpdateManager(context)}
+    var remoteContentStatus by remember{mutableStateOf("Remote feature updates not checked")}
+    var remoteContentBusy by remember{mutableStateOf(false)}
     var passwordBusy by remember{mutableStateOf(false)}
     var currentPassword by remember{mutableStateOf("")}
     var newPassword by remember{mutableStateOf("")}
@@ -723,12 +726,28 @@ private data class JarvisAppState(
             }
         }
     }
+    fun checkForRemoteContentUpdates() {
+        if(remoteContentBusy)return
+        remoteContentBusy=true
+        remoteContentStatus="Checking remote feature/data updates…"
+        cloud.checkForRemoteContentUpdate(remoteContentManager.currentVersion()){ok,message,url,hash,version->
+            main.post {
+                if(!ok){remoteContentBusy=false;remoteContentStatus=message;return@post}
+                if(url.isBlank()){remoteContentBusy=false;remoteContentStatus=message;return@post}
+                remoteContentStatus="Downloading and verifying remote content v$version…"
+                remoteContentManager.downloadVerifyAndApply(url,hash,version){applied,detail->
+                    main.post { remoteContentBusy=false;remoteContentStatus=detail }
+                }
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         val prefs=context.getSharedPreferences("jarvis_app_update_v1",android.content.Context.MODE_PRIVATE)
         val last=prefs.getLong("last_check_ms",0L)
         if(System.currentTimeMillis()-last >= 6L*60L*60L*1000L) {
             prefs.edit().putLong("last_check_ms",System.currentTimeMillis()).apply()
             checkForAppUpdates()
+            checkForRemoteContentUpdates()
         }
     }
     val logVoiceEvent: (String,String)->Unit = remember(main) { { event, detail -> LiveDiagnosticsLog.record(event, detail); main.post { diagnosticsText = LiveDiagnosticsLog.snapshot() } } }
@@ -2513,6 +2532,9 @@ private data class JarvisAppState(
                             Text("Verified APK ready · existing app data and settings stay in place.",color=green,fontSize=9.sp)
                         }
                         Text("Automatic check every 6 hours. APK checksum, package name, version and permanent JARVIS signing certificate are verified before Android installer opens.",color=muted,fontSize=9.sp)
+                        Button(onClick={checkForRemoteContentUpdates()},enabled=!remoteContentBusy,modifier=Modifier.fillMaxWidth()) { if(remoteContentBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Text("CHECK REMOTE FEATURE UPDATES") }
+                        Text(remoteContentStatus,color=muted,fontSize=9.sp)
+                        Text("Remote data/feature packs apply inside this installed app. Native Kotlin/Android source changes still require a signed APK update.",color=muted,fontSize=9.sp)
                         Text("Password security",color=cyan,fontSize=14.sp)
                         OutlinedTextField(value=currentPassword,onValueChange={currentPassword=it},modifier=Modifier.fillMaxWidth(),label={Text("Current password")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
                         OutlinedTextField(value=newPassword,onValueChange={newPassword=it},modifier=Modifier.fillMaxWidth(),label={Text("New password · 10+ characters")},visualTransformation=PasswordVisualTransformation(),singleLine=true)

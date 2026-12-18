@@ -1,0 +1,32 @@
+name: Publish JARVIS remote content pack
+on:
+  push:
+    branches: [ui-auth-cloud-smoke]
+    paths:
+      - 'remote-content/**'
+      - '.github/scripts/build-remote-content-pack.py'
+      - '.github/workflows/publish-remote-content.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  package-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ui-auth-cloud-smoke
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build versioned, data-only content pack
+        run: python3 .github/scripts/build-remote-content-pack.py
+      - name: Commit published pack and manifest
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add updates/content-pack.zip updates/content-manifest.json
+          if git diff --cached --quiet; then echo "No remote content changes"; exit 0; fi
+          git commit -m "Publish JARVIS remote content pack"
+          git push origin HEAD:ui-auth-cloud-smoke
