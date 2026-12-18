@@ -62,6 +62,7 @@ class GeminiLiveVoiceClient(
     private var pending: Turn? = null
     private var active: Turn? = null
     private var connectTimeout: Runnable? = null
+    private var setupTimeout: Runnable? = null
     private var reconnectTask: Runnable? = null
     private val contextTurns = ArrayDeque<String>()
     @Volatile private var inputTranscriptListener: (String) -> Unit = {}
@@ -379,10 +380,15 @@ class GeminiLiveVoiceClient(
                                     active?.let { scheduleReconnectLocked(it, "gemini_setup_send_failed") }
                                     return
                                 }
+                                armSetupTimeout(webSocket)
                                 active?.let(::armConnectTimeout)
                                 LiveDiagnosticsLog.record("direct_ws_open", "connect_ms=${android.os.SystemClock.elapsedRealtime()-socketConnectStartedAt}")
                                 publishConnectionStatus("Gemini Live socket open · authenticating setup")
                             }
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                            onMessage(webSocket, bytes.utf8())
                         }
 
                         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -394,6 +400,7 @@ class GeminiLiveVoiceClient(
                             }
                             val protocolError = message.optJSONObject("error") ?: message.optJSONObject("serverError")
                             if (protocolError != null || message.has("error") || message.has("serverError")) {
+                                setupTimeout?.let(main::removeCallbacks); setupTimeout = null
                                 val errorObject = protocolError ?: JSONObject()
                                 val status = errorObject.optString("status").ifBlank { errorObject.optString("code") }.ifBlank { "server_error" }
                                 val detail = errorObject.optString("message").ifBlank { errorObject.optString("status") }.take(120)
@@ -401,13 +408,18 @@ class GeminiLiveVoiceClient(
                                 LiveDiagnosticsLog.record(if (setupRejected) "gemini_setup_rejected" else "gemini_server_error", "status=$status detail=$detail")
                                 publishConnectionStatus("Gemini Live ${if (setupRejected) "setup rejected" else "server error"} · $status")
                                 synchronized(lock) {
-                                    if (socket === webSocket) active?.let { scheduleReconnectLocked(it, "gemini_$status") }
+                                    if (socket === webSocket) {
+                                        val turn = active
+                                        if (turn != null) scheduleReconnectLocked(turn, "gemini_$status")
+                                        else { ready = false; socket = null; webSocket.close(1011, "Gemini setup rejected") }
+                                    }
                                 }
                                 return
                             }
                             if (message.has("setupComplete")) {
                                 synchronized(lock) {
                                     if (closed || socket !== webSocket) return
+                                    setupTimeout?.let(main::removeCallbacks); setupTimeout = null
                                     ready = true
                                     flushPendingMicMessagesLocked()
                                     active?.takeIf { pending !== it }?.let(::armTurnTimeout)
@@ -493,6 +505,7 @@ class GeminiLiveVoiceClient(
                         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                             synchronized(lock) {
                                 if (socket !== webSocket) return
+                                setupTimeout?.let(main::removeCallbacks); setupTimeout = null
                                 socket = null; ready = false
                                 val code = response?.code
                                 val responseMessage = response?.message?.replace(Regex("[^A-Za-z0-9 _.-]"), "")?.take(80).orEmpty()
@@ -512,6 +525,7 @@ class GeminiLiveVoiceClient(
                         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                             synchronized(lock) {
                                 if (socket !== webSocket) return
+                                setupTimeout?.let(main::removeCallbacks); setupTimeout = null
                                 socket = null; ready = false
                                 val safeReason = reason.replace(Regex("[^A-Za-z0-9 _.-]"), "").take(100)
                                 LiveDiagnosticsLog.record("direct_ws_closed", "code=$code reason=$safeReason")
@@ -552,6 +566,26 @@ class GeminiLiveVoiceClient(
         }
         reconnectTask = task
         main.postDelayed(task, delayMs)
+    }
+
+    private fun armSetupTimeout(webSocket: WebSocket) {
+        setupTimeout?.let(main::removeCallbacks)
+        val timeout = Runnable {
+            synchronized(lock) {
+                if (socket !== webSocket || ready || closed) return@synchronized
+                setupTimeout = null
+                LiveDiagnosticsLog.record("gemini_setup_timeout", "elapsed_ms=12000 active_turn=${active != null}")
+                publishConnectionStatus("Gemini Live setup timed out · retrying")
+                socket = null
+                ready = false
+                webSocket.close(1011, "Gemini setup timeout")
+                val turn = active?.takeIf { !it.finished }
+                if (turn != null) scheduleReconnectLocked(turn, "setup_timeout")
+                else main.postDelayed({ synchronized(lock) { if (!closed && socket == null && !tokenRequestInFlight) connectLocked() } }, 1_000L)
+            }
+        }
+        setupTimeout = timeout
+        main.postDelayed(timeout, 12_000L)
     }
 
     private fun armConnectTimeout(turn: Turn) {
