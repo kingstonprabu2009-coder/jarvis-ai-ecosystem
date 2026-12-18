@@ -147,3 +147,15 @@ test('primary brain model remains GLM-4.7-flash', async () => {
   const source = await readFile(new URL('./src/index.ts', import.meta.url), 'utf8');
   assert.match(source, /const MODEL_DEFAULT = "@cf\/zai-org\/glm-4\.7-flash"/);
 });
+
+
+test('automatic-VAD PCM ends with audioStreamEnd and no synthetic silence', async () => {
+  const smoke = await readFile(new URL('../../scripts/gemini_live_pcm_smoke.py', import.meta.url), 'utf8');
+  const client = await readFile(new URL('../../app/src/main/java/com/kingston/jarvis/voice/GeminiLiveVoiceClient.kt', import.meta.url), 'utf8');
+  const mic = await readFile(new URL('../../app/src/main/java/com/kingston/jarvis/voice/MicrophoneCapture.kt', import.meta.url), 'utf8');
+  assert.match(smoke, /realtimeInput.*audioStreamEnd/);
+  assert.doesNotMatch(smoke, /pcm \+= bytes\(/);
+  assert.match(client, /put\("audioStreamEnd", true\)/);
+  assert.match(client, /audio_stream_end_sent/);
+  assert.match(mic, /streaming && wasSpeech && VoiceActivityGate\.isSpeech\(level\)/);
+});

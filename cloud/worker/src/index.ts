@@ -726,9 +726,14 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
    catch{sendClient({type:"fallback",reason:"gemini_function_response_failed"});}
    return;
   }
-  // Automatic server VAD is enabled in the shared setup. Legacy manual activity markers
-  // are intentionally ignored; trailing silence PCM commits the turn on Gemini itself.
-  if(message?.type==="audio_end"||message?.realtimeInput?.audioStreamEnd||message?.realtimeInput?.activityStart||message?.realtimeInput?.activityEnd)return;
+  // Automatic server VAD handles speech start/interruption. Forward audioStreamEnd
+  // so Gemini can flush the final PCM turn without synthetic silence frames.
+  if(message?.type==="audio_end"||message?.realtimeInput?.audioStreamEnd){
+   try{if(upstream&&upstream.readyState===WebSocket.OPEN)upstream.send(JSON.stringify({realtimeInput:{audioStreamEnd:true}}));}
+   catch{sendClient({type:"fallback",reason:"gemini_audio_end_failed"});}
+   return;
+  }
+  if(message?.realtimeInput?.activityStart||message?.realtimeInput?.activityEnd)return;
   if(message?.realtimeInput?.audio){
    try{
     if(resumeInFlight)await resumeInFlight;

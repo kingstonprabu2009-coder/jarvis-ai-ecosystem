@@ -72,7 +72,7 @@ class GeminiLiveVoiceClient(
     private var latestSessionHandle: String? = null
     @Volatile private var discardAudioUntilInterrupted = false
 
-    private data class PendingMicMessage(val pcm: ByteArray)
+    private data class PendingMicMessage(val pcm: ByteArray?)
     private val pendingMicMessages = ArrayDeque<PendingMicMessage>()
     private val maxPendingMicMessages = 250
 
@@ -180,27 +180,34 @@ class GeminiLiveVoiceClient(
                     LiveDiagnosticsLog.record("mic_end", "speech_end_to_mic_end_ms=${vadWait ?: -1} transport=direct_gemini")
                 }
             }
-            // The final silence PCM frames already reached Gemini; server-side VAD
-            // commits the turn. Do not send manual activityEnd in automatic-VAD mode.
+            // Flush this audio stream; automatic VAD still handles speech start and barge-in.
+            val endMessage = PendingMicMessage(null)
+            if (ready && pendingMicMessages.isEmpty() && sendMicMessageLocked(endMessage)) return
+            enqueueMicMessageLocked(endMessage)
+            if (ready) flushPendingMicMessagesLocked() else if (socket == null) connectLocked()
         }
     }
 
     private fun enqueueMicMessageLocked(message: PendingMicMessage) {
         while (pendingMicMessages.size >= maxPendingMicMessages) {
-            pendingMicMessages.removeFirst()
-            val count = micPcmDroppedChunks.incrementAndGet()
-            if (count == 1L || count % 25L == 0L) android.util.Log.w("JarvisLiveMic", "pcm_queue_overflow dropped_chunks=$count")
+            val dropped = pendingMicMessages.removeFirst()
+            if (dropped.pcm != null) {
+                val count = micPcmDroppedChunks.incrementAndGet()
+                if (count == 1L || count % 25L == 0L) android.util.Log.w("JarvisLiveMic", "pcm_queue_overflow dropped_chunks=$count")
+            }
         }
         pendingMicMessages.addLast(message)
     }
 
     private fun sendMicMessageLocked(message: PendingMicMessage): Boolean {
         val ws = socket ?: return false
-        val payload = JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject()
-            .put("mimeType", "audio/pcm;rate=16000")
-            .put("data", Base64.encodeToString(message.pcm, Base64.NO_WRAP)))).toString()
+        val payload = if (message.pcm == null) JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true)).toString() else
+            JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject()
+                .put("mimeType", "audio/pcm;rate=16000")
+                .put("data", Base64.encodeToString(message.pcm, Base64.NO_WRAP)))).toString()
         val sent = ws.send(payload)
-        if (sent) {
+        if (sent && message.pcm == null) LiveDiagnosticsLog.record("audio_stream_end_sent", "vad=server transport=direct_gemini")
+        else if (sent && message.pcm != null) {
             val count = micPcmSentChunks.incrementAndGet()
             if (count == 1L || count % 50L == 0L) {
                 android.util.Log.i("JarvisLiveMic", "direct_pcm_sent count=$count bytes=${message.pcm.size}")

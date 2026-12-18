@@ -44,8 +44,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-live-direct-") as tmp:
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav_path,
                     "-ar", "16000", "-ac", "1", "-f", "s16le", pcm_path], check=True)
     pcm = open(pcm_path, "rb").read()
-# Supply trailing silence for automatic server VAD; no manual activityStart/activityEnd signals.
-pcm += bytes(16000 * 2)
+# Stream captured speech PCM only; audioStreamEnd flushes the stream while
+# Gemini automatic VAD handles speech start and interruption.
 if len(pcm) < 640 or len(pcm) % 2:
     raise SystemExit("PCM generation failed validation.")
 
@@ -83,6 +83,7 @@ try:
                     "data": base64.b64encode(chunk).decode("ascii")}}}, separators=(",", ":")))
         sent_chunks += 1
         time.sleep(0.020)
+    ws.send(json.dumps({"realtimeInput": {"audioStreamEnd": True}}, separators=(",", ":")))
     mic_end = time.monotonic()
 
     wait_started = time.monotonic()
@@ -119,6 +120,7 @@ try:
               "audio_reply_chunks": audio_chunks, "audio_reply_bytes": audio_bytes,
               "reply_trigger": reply_trigger, "text_probe_sent": text_probe_sent,
               "server_vad": True, "manual_activity_signals_sent": False,
+              "audio_stream_end_sent": True,
               "first_audio_ms_from_connect": first_audio_from_connect_ms,
               "mic_end_to_first_audio_ms": mic_end_to_first_audio_ms, "turn_complete": turn_complete}
     print(json.dumps(result, indent=2))

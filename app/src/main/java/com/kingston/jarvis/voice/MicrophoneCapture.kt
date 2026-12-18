@@ -190,7 +190,7 @@ class MicrophoneCapture {
                         streaming = true
                         onSpeechStarted()
                         while (preRoll.isNotEmpty()) emitPcm(preRoll.removeFirst())
-                    } else if (streaming && wasSpeech) emitPcm(packet)
+                    } else if (streaming && wasSpeech && VoiceActivityGate.isSpeech(level)) emitPcm(packet)
                     if (ended && streaming) {
                         val speechEndAt = detector.speechEndAtMs ?: now
                         LiveDiagnosticsLog.record("vad_end", "silence_wait_ms=${(now-speechEndAt).coerceAtLeast(0L)} configured_pause_ms=${configuredSilenceMs().coerceIn(500L,3000L)}")
