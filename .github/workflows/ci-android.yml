@@ -309,9 +309,11 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect
           script: |
             set +e
+            test_status=1
             adb logcat -c
-            gradle --no-daemon :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.kingston.jarvis.JarvisLauncherActivitySmokeTest
-            test_status=$?
+            if gradle --no-daemon :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.kingston.jarvis.JarvisLauncherActivitySmokeTest; then
+              test_status=0
+            fi
             mkdir -p startup-proof
             adb logcat -d -b crash > startup-proof/startup-crash-logcat.txt
             adb logcat -d -s JarvisStartup JarvisLiveMic AndroidRuntime > startup-proof/startup-logcat.txt

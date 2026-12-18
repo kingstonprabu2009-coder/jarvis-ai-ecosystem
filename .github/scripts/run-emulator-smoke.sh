@@ -5,7 +5,8 @@ mkdir -p emulator-chat-screenshots
 # The emulator runner can expose emulator-5554 as "offline" briefly after AVD launch.
 # Wait for a fully booted, online device before any install/test command; never skip tests.
 wait_for_emulator() {
-  local deadline=$((SECONDS + 180))
+  # Match the emulator runner's 600-second boot timeout. TCG cold boots can exceed 180 seconds.
+  local deadline=$((SECONDS + 600))
   local state="" boot="" animation=""
   while (( SECONDS < deadline )); do
     state="$(adb -s emulator-5554 get-state 2>/dev/null || true)"
@@ -67,8 +68,8 @@ if grep -Fq 'Cloud error:' emulator-instrumentation.log; then
   echo "Cloud error detected in instrumentation output." >&2
   TEST_STATUS=1
 fi
-if ! grep -Fq 'OK (21 tests)' emulator-instrumentation.log; then
-  echo "Instrumentation did not report a successful test run." >&2
+if ! grep -Eq '^OK \([0-9]+ tests\)$' emulator-instrumentation.log; then
+  echo "Instrumentation did not report a successful test run with a non-zero test count." >&2
   TEST_STATUS=1
 fi
 

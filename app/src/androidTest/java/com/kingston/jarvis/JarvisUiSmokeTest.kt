@@ -54,8 +54,10 @@ import com.kingston.jarvis.voice.FakeVoiceEngine
 import com.kingston.jarvis.voice.LiveSessionRuntime
 import com.kingston.jarvis.voice.LiveVoiceForegroundService
 import com.kingston.jarvis.voice.GeminiLiveVoiceClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.Response
@@ -64,6 +66,8 @@ import okhttp3.tls.HeldCertificate
 import okhttp3.tls.HandshakeCertificates
 import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import com.kingston.jarvis.security.SecureApiKeyStore
 import com.kingston.jarvis.brain.CloudBrainClient
 import com.kingston.jarvis.brain.KnowledgeItem
@@ -303,7 +307,7 @@ class JarvisUiSmokeTest {
         compose.onNodeWithText("DIAGNOSTICS").assertIsDisplayed()
         compose.onNodeWithText("LIVE device performance · NEEDS-USER-TEST").scrollToAndAssertDisplayed()
         compose.onNodeWithText("Orb FPS:", substring = true).scrollToAndAssertDisplayed()
-        compose.onNodeWithText("Gemini first audio:", substring = true).scrollToAndAssertDisplayed()
+        compose.onNodeWithText("Mic-end → first audio write:", substring = true).scrollToAndAssertDisplayed()
         compose.onNodeWithText("← ADVANCED SETTINGS").scrollToAndAssertDisplayed().performClick()
         compose.waitForIdle()
         try {
@@ -549,10 +553,14 @@ class JarvisUiSmokeTest {
             compose.waitUntil(10_000) { compose.activity.debugAsrTextInjector != null }
             requireNotNull(compose.activity.debugAsrTextInjector) { "Direct ASR text injection hook was not installed" }.invoke(transcript)
             compose.waitUntil(30_000) {
-                engine.spokenTexts.size > spokenBefore && engine.completionCallbacks > completedBefore
+                val streamedSpeech = engine.spokenTexts.drop(spokenBefore).joinToString(" ")
+                streamedSpeech.contains("வணக்கம்") && streamedSpeech.contains("CI stream ready.") &&
+                    engine.completionCallbacks > completedBefore
             }
             compose.waitForIdle()
-            val spoken = engine.spokenTexts.last()
+            // Live intentionally speaks the first complete sentence, then the remainder.
+            // Verify the complete spoken stream instead of incorrectly expecting one speak() call.
+            val spoken = engine.spokenTexts.drop(spokenBefore).joinToString(" ")
             check(spoken.contains("வணக்கம்") && spoken.contains("CI stream ready.")) {
                 "FakeVoiceEngine did not receive the complete local brain reply: $spoken"
             }
@@ -600,6 +608,11 @@ class JarvisUiSmokeTest {
     }
 
     private fun readyTestAsr(): com.kingston.jarvis.voice.SherpaTamilAsr {
+        // Each ASR benchmark releases its recognizer in finally; create a fresh instance for
+        // the next test instead of trying to prepare an already-disposed native recognizer.
+        compose.activity.debugSherpaAsr?.release()
+        val fresh = com.kingston.jarvis.voice.SherpaTamilAsr(compose.activity.applicationContext)
+        compose.activity.debugSherpaAsr = fresh
         awaitAppTamilAsr()
         return requireNotNull(compose.activity.debugSherpaAsr).also {
             check(it.isReady) { "App sherpa ASR is not ready" }
@@ -1109,7 +1122,14 @@ class JarvisUiSmokeTest {
     }
 
 
-    private data class FakeGeminiWebSocketFixture(val server: MockWebServer, val endpoint: String, val client: OkHttpClient)
+    private data class FakeGeminiWebSocketFixture(
+        val server: MockWebServer,
+        val endpoint: String,
+        val websocketEndpoint: String,
+        val client: OkHttpClient,
+        val listeners: ConcurrentLinkedQueue<WebSocketListener>,
+        val webSocketConnections: AtomicInteger,
+    )
 
     private fun createFakeGeminiWebSocketFixture(): FakeGeminiWebSocketFixture {
         val held = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
@@ -1117,10 +1137,65 @@ class JarvisUiSmokeTest {
         val clientTls = HandshakeCertificates.Builder().addTrustedCertificate(held.certificate).build()
         val server = MockWebServer()
         server.useHttps(serverTls.sslSocketFactory(), false)
+        val listeners = ConcurrentLinkedQueue<WebSocketListener>()
+        val webSocketConnections = AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty().substringBefore('?')
+                if (request.method == "POST" && path == "/v1/voice/gemini/token") {
+                    return MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody("""{"token":"fake-gemini-ephemeral-token","setup":{"setup":{"model":"models/gemini-test","generationConfig":{"responseModalities":["AUDIO"]}}}}""")
+                }
+                if (request.getHeader("Upgrade").equals("websocket", ignoreCase = true)) {
+                    val listener = listeners.poll()
+                        ?: return MockResponse().setResponseCode(500).setBody("No WebSocket fixture listener queued")
+                    webSocketConnections.incrementAndGet()
+                    return MockResponse().withWebSocketUpgrade(listener)
+                }
+                return MockResponse().setResponseCode(404)
+            }
+        }
         server.start()
         val endpoint = server.url("/").newBuilder().scheme("https").build().toString().trimEnd('/')
-        val client = OkHttpClient.Builder().sslSocketFactory(clientTls.sslSocketFactory(), clientTls.trustManager).build()
-        return FakeGeminiWebSocketFixture(server, endpoint, client)
+        val websocketEndpoint = endpoint.replaceFirst("^https://".toRegex(), "wss://")
+        val client = OkHttpClient.Builder()
+            .sslSocketFactory(clientTls.sslSocketFactory(), clientTls.trustManager)
+            .build()
+        return FakeGeminiWebSocketFixture(server, endpoint, websocketEndpoint, client, listeners, webSocketConnections)
+    }
+
+    private fun sendFakeGeminiAudioAndComplete(socket: WebSocket) {
+        val audio = android.util.Base64.encodeToString(byteArrayOf(0, 0, 0, 0), android.util.Base64.NO_WRAP)
+        socket.send(
+            JSONObject().put(
+                "serverContent",
+                JSONObject().put(
+                    "modelTurn",
+                    JSONObject().put(
+                        "parts",
+                        org.json.JSONArray().put(
+                            JSONObject().put(
+                                "inlineData",
+                                JSONObject().put("mimeType", "audio/pcm;rate=24000").put("data", audio)
+                            )
+                        )
+                    )
+                )
+            ).toString()
+        )
+        socket.send(JSONObject().put("serverContent", JSONObject().put("turnComplete", true)).toString())
+    }
+
+    private fun parseFakeGeminiTurn(text: String): Triple<String, String, String>? {
+        val turns = JSONObject(text).optJSONObject("clientContent")?.optJSONArray("turns") ?: return null
+        val turn = turns.optJSONObject(0) ?: return null
+        val role = turn.optString("role")
+        val value = turn.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty()
+        if (role.isBlank() || value.isBlank()) return null
+        val kind = if (role == "model") "context" else "text"
+        return Triple(role, kind, value)
     }
 
     @Test fun test10GeminiLiveMockWebSocketReconnectsReplaysContextAndRetriesErrors() {
@@ -1132,82 +1207,88 @@ class JarvisUiSmokeTest {
         val thirdDone = CountDownLatch(1)
         val fallbacks = CopyOnWriteArrayList<String>()
         val serverSockets = CopyOnWriteArrayList<WebSocket>()
-        fun audioAndComplete(socket: WebSocket) {
-            socket.send(JSONObject().put("type", "audio_chunk").put("sample_rate_hz", 24000).put("channels", 1)
-                .put("encoding", "pcm_s16le").put("data", android.util.Base64.encodeToString(byteArrayOf(0, 0, 0, 0), android.util.Base64.NO_WRAP)).toString())
-            socket.send("{\"type\":\"turn_complete\"}")
-        }
-        fun mockConnection(index: Int) = MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+
+        fun mockConnection(index: Int) = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 serverSockets += webSocket
-                webSocket.send("{\"type\":\"ready\"}")
-                if (index == 1) {
-                    webSocket.send("{\"type\":\"connection_go_away\",\"time_left\":\"60s\"}")
-                    webSocket.send("{\"type\":\"session_resumed\"}")
-                }
+                webSocket.send("""{"setupComplete":{}}""")
             }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
-                val message = JSONObject(text)
-                val kind = message.optString("type")
-                val value = message.optString("text")
-                events += "$index:$kind:$value"
-                if (kind == "text") when {
-                    index == 1 && value == "First context turn" -> audioAndComplete(webSocket)
+                val parsed = parseFakeGeminiTurn(text) ?: return
+                val (role, kind, value) = parsed
+                events += index.toString() + ":" + kind + ":" + value
+                if (role != "user") return
+                when {
+                    index == 1 && value == "First context turn" -> sendFakeGeminiAudioAndComplete(webSocket)
                     index == 1 && value == "Continue after network drop" -> webSocket.close(1011, "simulated server shutdown")
-                    index == 2 && value == "Retry after Gemini error" -> webSocket.send("{\"type\":\"error\",\"reason\":\"simulated_session_limit\"}")
-                    index == 3 && value == "Retry after Gemini error" -> audioAndComplete(webSocket)
-                    index == 2 && value == "Continue after network drop" -> audioAndComplete(webSocket)
+                    index == 2 && value == "Continue after network drop" -> sendFakeGeminiAudioAndComplete(webSocket)
+                    index == 2 && value == "Retry after Gemini error" -> webSocket.send("""{"error":{"status":"simulated_session_limit"}}""")
+                    index == 3 && value == "Retry after Gemini error" -> sendFakeGeminiAudioAndComplete(webSocket)
                 }
             }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                serverSockets.remove(webSocket)
-            }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                serverSockets.remove(webSocket)
-            }
-        })
-        server.enqueue(mockConnection(1))
-        // A peer-initiated close must complete onClosing -> onClosed, reconnect, and replay context.
-        server.enqueue(mockConnection(2)); server.enqueue(mockConnection(3))
-        val client = GeminiLiveVoiceClient(InstrumentationRegistry.getInstrumentation().targetContext,
-            { fixture.endpoint }, { "fake-gemini-ci-token" }, 10L, fixture.client) // Test-only backoff override; production uses exponential backoff.
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { serverSockets.remove(webSocket) }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { serverSockets.remove(webSocket) }
+        }
+
+        fixture.listeners.add(mockConnection(1))
+        fixture.listeners.add(mockConnection(2))
+        fixture.listeners.add(mockConnection(3))
+        val client = GeminiLiveVoiceClient(
+            InstrumentationRegistry.getInstrumentation().targetContext,
+            { fixture.endpoint },
+            { "fake-gemini-ci-token" },
+            10L,
+            fixture.client,
+            { fixture.websocketEndpoint },
+        )
         try {
             client.speak("First context turn", { _ -> }, { firstDone.countDown() }, { fallbacks += it })
-            check(firstDone.await(10, TimeUnit.SECONDS)) { "Initial FakeGemini WebSocket turn did not complete" }
+            check(firstDone.await(10, TimeUnit.SECONDS)) { "Initial FakeGemini WebSocket turn did not complete; events=" + events }
             client.speak("Continue after network drop", { _ -> }, { secondDone.countDown() }, { fallbacks += it })
-            check(secondDone.await(20, TimeUnit.SECONDS)) { "FakeGemini onClosed reconnect did not finish the active turn; events=$events requests=${server.requestCount}" }
-            check(server.requestCount >= 2) { "onClosed did not trigger a reconnect attempt; requests=${server.requestCount}; events=$events" }
+            check(secondDone.await(20, TimeUnit.SECONDS)) {
+                "FakeGemini onClosed reconnect did not finish the active turn; events=" + events +
+                    " connections=" + fixture.webSocketConnections.get()
+            }
+            check(fixture.webSocketConnections.get() >= 2) {
+                "onClosed did not trigger a new WebSocket connection; connections=" +
+                    fixture.webSocketConnections.get() + "; events=" + events
+            }
             client.speak("Retry after Gemini error", { _ -> }, { thirdDone.countDown() }, { fallbacks += it })
-            check(thirdDone.await(20, TimeUnit.SECONDS)) { "FakeGemini error did not auto-retry; events=$events requests=${server.requestCount}" }
+            check(thirdDone.await(20, TimeUnit.SECONDS)) {
+                "FakeGemini error did not auto-retry; events=" + events +
+                    " connections=" + fixture.webSocketConnections.get()
+            }
             check(events.filter { it.startsWith("2:") } == listOf(
                 "2:context:First context turn",
                 "2:text:Continue after network drop",
                 "2:text:Retry after Gemini error",
             )) {
-                "Socket2 must replay completed context, retry the active turn as text, then receive the next retry request in order: $events"
+                "Socket2 must replay completed context, retry the active turn as text, then receive the next retry request in order: " + events
             }
             check(events.filter { it.startsWith("3:") } == listOf(
                 "3:context:First context turn",
                 "3:context:Continue after network drop",
                 "3:text:Retry after Gemini error",
             )) {
-                "Socket3 must replay both completed turns as context, then receive the active retry as text in order: $events"
+                "Socket3 must replay both completed turns as context, then receive the active retry as text in order: " + events
             }
-            check(fallbacks.isEmpty()) { "Transient connection close/error surfaced to user instead of retry: $fallbacks" }
-            check(server.requestCount == 3) { "Expected three WebSocket upgrades (initial, onClosed reconnect, active-turn retry), got ${server.requestCount}; events=$events" }
+            check(fallbacks.isEmpty()) { "Transient connection close/error surfaced to user instead of retry: " + fallbacks }
+            check(fixture.webSocketConnections.get() == 3) {
+                "Expected three WebSocket upgrades (initial, onClosed reconnect, active-turn retry), got " +
+                    fixture.webSocketConnections.get() + "; events=" + events
+            }
             client.stopSession()
         } finally {
             client.stopSession()
             client.close()
-            // Release every server-side WebSocket before MockWebServer shuts down its dispatcher.
             serverSockets.toList().forEach { it.close(1000, "TEST10 fixture cleanup") }
             val cleanupDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (serverSockets.isNotEmpty() && System.nanoTime() < cleanupDeadline) {
-                Thread.sleep(25)
-            }
+            while (serverSockets.isNotEmpty() && System.nanoTime() < cleanupDeadline) Thread.sleep(25)
             try {
                 check(serverSockets.isEmpty()) {
-                    "TEST10 cleanup left ${serverSockets.size} MockWebServer WebSocket connection(s) open"
+                    "TEST10 cleanup left " + serverSockets.size + " MockWebServer WebSocket connection(s) open"
                 }
             } finally {
                 server.shutdown()
@@ -1215,31 +1296,47 @@ class JarvisUiSmokeTest {
         }
     }
 
-
     @Test fun test11ExplicitStopCancelsPendingGeminiReconnect() {
         val fixture = createFakeGeminiWebSocketFixture()
         val server = fixture.server
         val dropped = CountDownLatch(1)
-        server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send("{\"type\":\"ready\"}") }
-            override fun onMessage(webSocket: WebSocket, text: String) { webSocket.close(1011, "test network drop"); dropped.countDown() }
-        }))
+        fixture.listeners.add(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send("""{"setupComplete":{}}""")
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val parsed = parseFakeGeminiTurn(text) ?: return
+                if (parsed.first == "user") {
+                    webSocket.close(1011, "test network drop")
+                    dropped.countDown()
+                }
+            }
+        })
         val fallback = AtomicReference("")
-        val client = GeminiLiveVoiceClient(InstrumentationRegistry.getInstrumentation().targetContext,
-            { fixture.endpoint }, { "fake-gemini-ci-token" }, null, fixture.client)
+        val client = GeminiLiveVoiceClient(
+            InstrumentationRegistry.getInstrumentation().targetContext,
+            { fixture.endpoint },
+            { "fake-gemini-ci-token" },
+            5_000L,
+            fixture.client,
+            { fixture.websocketEndpoint },
+        )
         try {
             client.speak("This turn must stop only after STOP", { _ -> }, {}, { fallback.set(it) })
             check(dropped.await(10, TimeUnit.SECONDS)) { "FakeGemini did not trigger the connection drop" }
+            Thread.sleep(150)
             client.stopSession()
             Thread.sleep(900)
-            check(server.requestCount == 1) { "Automatic reconnect continued after explicit STOP; requests=${server.requestCount}" }
-            check(fallback.get().isBlank()) { "A transient disconnect surfaced an error before STOP: ${fallback.get()}" }
+            check(fixture.webSocketConnections.get() == 1) {
+                "Automatic reconnect continued after explicit STOP; connections=" + fixture.webSocketConnections.get()
+            }
+            check(fallback.get().isBlank()) { "A transient disconnect surfaced an error before STOP: " + fallback.get() }
         } finally {
             client.close()
             server.shutdown()
         }
     }
-
 
     @Test fun test12SupersededGeminiTurnDoesNotSurfaceAsFallback() {
         val fixture = createFakeGeminiWebSocketFixture()
@@ -1247,42 +1344,49 @@ class JarvisUiSmokeTest {
         val oldFallback = AtomicReference("")
         val newDone = CountDownLatch(1)
         val serverSockets = CopyOnWriteArrayList<WebSocket>()
-        fun responseConnection(completeNewTurn: Boolean) = MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+        fixture.listeners.add(object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 serverSockets += webSocket
-                webSocket.send("{\"type\":\"ready\"}")
+                webSocket.send("""{"setupComplete":{}}""")
             }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
-                val message = JSONObject(text)
-                if (completeNewTurn && message.optString("type") == "text" && message.optString("text") == "new reply") {
-                    webSocket.send(JSONObject().put("type", "audio_chunk").put("sample_rate_hz", 24000)
-                        .put("channels", 1).put("encoding", "pcm_s16le")
-                        .put("data", android.util.Base64.encodeToString(byteArrayOf(0, 0, 0, 0), android.util.Base64.NO_WRAP)).toString())
-                    webSocket.send("{\"type\":\"turn_complete\"}")
-                }
+                val parsed = parseFakeGeminiTurn(text) ?: return
+                if (parsed.first == "user" && parsed.third == "new reply") sendFakeGeminiAudioAndComplete(webSocket)
             }
+
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { serverSockets.remove(webSocket) }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { serverSockets.remove(webSocket) }
         })
-        server.enqueue(responseConnection(false))
-        server.enqueue(responseConnection(true))
-        val client = GeminiLiveVoiceClient(InstrumentationRegistry.getInstrumentation().targetContext,
-            { fixture.endpoint }, { "fake-gemini-ci-token" }, 10L, fixture.client)
+        val client = GeminiLiveVoiceClient(
+            InstrumentationRegistry.getInstrumentation().targetContext,
+            { fixture.endpoint },
+            { "fake-gemini-ci-token" },
+            10L,
+            fixture.client,
+            { fixture.websocketEndpoint },
+        )
         try {
             client.speak("old reply", { _ -> }, {}, { oldFallback.set(it) })
-            client.speak("new reply", { _ -> }, { newDone.countDown() }, { oldFallback.set("new:$it") })
+            client.speak("new reply", { _ -> }, { newDone.countDown() }, { oldFallback.set("new:" + it) })
             check(newDone.await(15, TimeUnit.SECONDS)) { "Newer Gemini turn did not complete" }
-            check(oldFallback.get().isBlank()) { "Harmless supersede surfaced as a user-visible error: ${oldFallback.get()}" }
+            check(oldFallback.get().isBlank()) { "Harmless supersede surfaced as a user-visible error: " + oldFallback.get() }
+            check(fixture.webSocketConnections.get() == 1) {
+                "Superseded turn should use the active authenticated socket; connections=" + fixture.webSocketConnections.get()
+            }
         } finally {
             client.close()
             serverSockets.toList().forEach { it.close(1000, "supersede test cleanup") }
             val cleanupDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (serverSockets.isNotEmpty() && System.nanoTime() < cleanupDeadline) Thread.sleep(25)
             try {
-                check(serverSockets.isEmpty()) { "Supersede fixture cleanup left ${serverSockets.size} WebSocket connection(s) open" }
+                check(serverSockets.isEmpty()) {
+                    "Supersede fixture cleanup left " + serverSockets.size + " WebSocket connection(s) open"
+                }
             } finally {
                 server.shutdown()
             }
         }
     }
+
 }
