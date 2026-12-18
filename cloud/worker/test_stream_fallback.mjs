@@ -132,15 +132,17 @@ test('Gemini Live PCM uses the current realtimeInput.audio field', () => {
 });
 
 
-test('Gemini Live uses server VAD, immediate barge-in queue clearing, and voice communication playback', async () => {
+test('Gemini Live uses manual VAD, immediate barge-in queue clearing, and voice communication playback', async () => {
   const worker = await readFile(new URL('./src/index.ts', import.meta.url), 'utf8');
   const client = await readFile(new URL('../../app/src/main/java/com/kingston/jarvis/voice/GeminiLiveVoiceClient.kt', import.meta.url), 'utf8');
-  assert.match(worker, /automaticActivityDetection:\{\s*disabled:false[\s\S]*?silenceDurationMs:900/);
-  assert.match(worker, /activityHandling:"START_OF_ACTIVITY_INTERRUPTS"/);
+  assert.match(worker, /automaticActivityDetection:\{\s*disabled:true\s*\}/);
+  assert.match(worker, /gemini_activity_signal_failed/);
+  assert.match(client, /activityStart/);
+  assert.match(client, /activityEnd/);
+  assert.match(client, /pendingActivityStart/);
   assert.match(client, /clearQueuedAudioWrites\("mic_barge_in"\)/);
   assert.match(client, /AudioAttributes\.USAGE_VOICE_COMMUNICATION/);
   assert.match(client, /maxOf\(minimum, 1_200\)/);
-  assert.doesNotMatch(client, /realtimeInput.*activity(?:Start|End)/s);
 });
 
 test('primary brain model remains GLM-4.7-flash', async () => {
@@ -149,13 +151,14 @@ test('primary brain model remains GLM-4.7-flash', async () => {
 });
 
 
-test('automatic-VAD PCM ends with audioStreamEnd and no synthetic silence', async () => {
+test('manual-VAD PCM brackets streamed audio with activityStart and activityEnd', async () => {
   const smoke = await readFile(new URL('../../scripts/gemini_live_pcm_smoke.py', import.meta.url), 'utf8');
   const client = await readFile(new URL('../../app/src/main/java/com/kingston/jarvis/voice/GeminiLiveVoiceClient.kt', import.meta.url), 'utf8');
   const mic = await readFile(new URL('../../app/src/main/java/com/kingston/jarvis/voice/MicrophoneCapture.kt', import.meta.url), 'utf8');
-  assert.match(smoke, /realtimeInput.*audioStreamEnd/);
+  assert.match(smoke, /realtimeInput.*activityStart/);
+  assert.match(smoke, /realtimeInput.*activityEnd/);
   assert.doesNotMatch(smoke, /pcm \+= bytes\(/);
-  assert.match(client, /put\("audioStreamEnd", true\)/);
-  assert.match(client, /audio_stream_end_sent/);
+  assert.match(client, /put\("activityStart", JSONObject\(\)\)/);
+  assert.match(client, /put\("activityEnd", JSONObject\(\)\)/);
   assert.match(mic, /streaming && wasSpeech && VoiceActivityGate\.isSpeech\(level\)/);
 });

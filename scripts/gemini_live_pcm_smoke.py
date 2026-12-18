@@ -44,8 +44,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-live-direct-") as tmp:
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav_path,
                     "-ar", "16000", "-ac", "1", "-f", "s16le", pcm_path], check=True)
     pcm = open(pcm_path, "rb").read()
-# Stream captured speech PCM only; audioStreamEnd flushes the stream while
-# Gemini automatic VAD handles speech start and interruption.
+# Match Android's manual-VAD protocol: activityStart, PCM frames, then activityEnd.
 if len(pcm) < 640 or len(pcm) % 2:
     raise SystemExit("PCM generation failed validation.")
 
@@ -75,6 +74,7 @@ try:
     if setup_ms is None:
         raise TimeoutError("Direct Gemini setupComplete not received within 25 seconds.")
 
+    ws.send(json.dumps({"realtimeInput": {"activityStart": {}}}, separators=(",", ":")))
     for offset in range(0, len(pcm), 640):
         chunk = pcm[offset:offset + 640]
         if len(chunk) % 2: chunk = chunk[:-1]
@@ -83,7 +83,7 @@ try:
                     "data": base64.b64encode(chunk).decode("ascii")}}}, separators=(",", ":")))
         sent_chunks += 1
         time.sleep(0.020)
-    ws.send(json.dumps({"realtimeInput": {"audioStreamEnd": True}}, separators=(",", ":")))
+    ws.send(json.dumps({"realtimeInput": {"activityEnd": {}}}, separators=(",", ":")))
     mic_end = time.monotonic()
 
     wait_started = time.monotonic()
@@ -119,8 +119,8 @@ try:
               "input_bytes": len(pcm), "pcm_chunks_sent": sent_chunks, "audio_reply_received": audio_chunks > 0,
               "audio_reply_chunks": audio_chunks, "audio_reply_bytes": audio_bytes,
               "reply_trigger": reply_trigger, "text_probe_sent": text_probe_sent,
-              "server_vad": True, "manual_activity_signals_sent": False,
-              "audio_stream_end_sent": True,
+              "server_vad": False, "manual_activity_signals_sent": True,
+              "audio_stream_end_sent": False,
               "first_audio_ms_from_connect": first_audio_from_connect_ms,
               "mic_end_to_first_audio_ms": mic_end_to_first_audio_ms, "turn_complete": turn_complete}
     print(json.dumps(result, indent=2))

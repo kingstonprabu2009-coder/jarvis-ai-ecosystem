@@ -298,8 +298,7 @@ function geminiLiveSetup(env:Env,handle:string|null){
   generationConfig:{responseModalities:["AUDIO"],speechConfig:{languageCode:"ta-IN",voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}},
   inputAudioTranscription:{},
   realtimeInputConfig:{
-   automaticActivityDetection:{disabled:false,startOfSpeechSensitivity:"START_SENSITIVITY_LOW",endOfSpeechSensitivity:"END_SENSITIVITY_LOW",prefixPaddingMs:200,silenceDurationMs:900},
-   activityHandling:"START_OF_ACTIVITY_INTERRUPTS"
+   automaticActivityDetection:{disabled:true}
   },
   tools:[{functionDeclarations:[{name:"execute_device_command",description:"Execute one simple, safe phone command through JARVIS on-device command parser and accessibility controls. Use for opening an installed app such as CapCut, opening YouTube and searching/playing a named song, back, home, scroll, swipe, tap a visible label, or type into a normal focused field. Never claim success without the returned result.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"A concise explicit command, e.g. open CapCut; play <song> song on YouTube; go back; scroll down; tap Settings; type hello"}},required:["command"]}}]}],
   systemInstruction:{parts:[{text:"You are JARVIS. For simple phone actions, call execute_device_command and wait for its result before speaking. For questions or complex work, answer naturally. Speak natural Chennai Tamil or Tanglish with a friendly conversational delivery, and preserve English words in Latin script."}]},
@@ -733,7 +732,14 @@ async function handleGeminiLiveProxy(req:Request,env:Env):Promise<Response>{
    catch{sendClient({type:"fallback",reason:"gemini_audio_end_failed"});}
    return;
   }
-  if(message?.realtimeInput?.activityStart||message?.realtimeInput?.activityEnd)return;
+  if(message?.realtimeInput?.activityStart||message?.realtimeInput?.activityEnd){
+   try{
+    if(resumeInFlight)await resumeInFlight;
+    if(!upstream||upstream.readyState!==WebSocket.OPEN){sendClient({type:"fallback",reason:"gemini_connection_unavailable"});return;}
+    upstream.send(JSON.stringify(message));
+   }catch{sendClient({type:"fallback",reason:"gemini_activity_signal_failed"});}
+   return;
+  }
   if(message?.realtimeInput?.audio){
    try{
     if(resumeInFlight)await resumeInFlight;

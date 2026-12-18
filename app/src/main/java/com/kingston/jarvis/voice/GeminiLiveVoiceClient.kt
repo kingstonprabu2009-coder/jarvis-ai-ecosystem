@@ -69,6 +69,8 @@ class GeminiLiveVoiceClient(
     private var socketConnectStartedAt = 0L
     private var tokenCall: Call? = null
     private var tokenRequestInFlight = false
+    // Manual Gemini VAD brackets every PCM turn; automatic VAD failed the PCM preflight.
+    private var pendingActivityStart = false
     private var latestSessionHandle: String? = null
     @Volatile private var discardAudioUntilInterrupted = false
 
@@ -149,8 +151,24 @@ class GeminiLiveVoiceClient(
             active = turn
             reconnectStartedAt = 0L
             audioExecutor.execute { releaseTrack() }
-            if (ready) armTurnTimeout(turn)
-            else if (socket == null) connectLocked() else armConnectTimeout(turn)
+            if (ready) {
+                if (socket?.send(JSONObject().put("realtimeInput", JSONObject().put("activityStart", JSONObject())).toString()) == true) {
+                    pendingActivityStart = false
+                    LiveDiagnosticsLog.record("activity_start_sent", "vad=manual transport=direct_gemini")
+                } else {
+                    pendingActivityStart = true
+                    pending = turn
+                    scheduleReconnectLocked(turn, "activity_start_send_failed")
+                    return
+                }
+                armTurnTimeout(turn)
+            } else {
+                pendingActivityStart = true
+                if (socket == null) connectLocked() else {
+                    pending = turn
+                    armConnectTimeout(turn)
+                }
+            }
         }
     }
 
@@ -180,7 +198,7 @@ class GeminiLiveVoiceClient(
                     LiveDiagnosticsLog.record("mic_end", "speech_end_to_mic_end_ms=${vadWait ?: -1} transport=direct_gemini")
                 }
             }
-            // Flush this audio stream; automatic VAD still handles speech start and barge-in.
+            // Close the manually-signalled speech activity that began at mic-down.
             val endMessage = PendingMicMessage(null)
             if (ready && pendingMicMessages.isEmpty() && sendMicMessageLocked(endMessage)) return
             enqueueMicMessageLocked(endMessage)
@@ -201,12 +219,12 @@ class GeminiLiveVoiceClient(
 
     private fun sendMicMessageLocked(message: PendingMicMessage): Boolean {
         val ws = socket ?: return false
-        val payload = if (message.pcm == null) JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true)).toString() else
+        val payload = if (message.pcm == null) JSONObject().put("realtimeInput", JSONObject().put("activityEnd", JSONObject())).toString() else
             JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject()
                 .put("mimeType", "audio/pcm;rate=16000")
                 .put("data", Base64.encodeToString(message.pcm, Base64.NO_WRAP)))).toString()
         val sent = ws.send(payload)
-        if (sent && message.pcm == null) LiveDiagnosticsLog.record("audio_stream_end_sent", "vad=server transport=direct_gemini")
+        if (sent && message.pcm == null) LiveDiagnosticsLog.record("activity_end_sent", "vad=manual transport=direct_gemini")
         else if (sent && message.pcm != null) {
             val count = micPcmSentChunks.incrementAndGet()
             if (count == 1L || count % 50L == 0L) {
@@ -218,7 +236,12 @@ class GeminiLiveVoiceClient(
     }
 
     private fun flushPendingMicMessagesLocked() {
-        if (!ready || pendingMicMessages.isEmpty()) return
+        if (!ready || (pendingMicMessages.isEmpty() && !pendingActivityStart)) return
+        if (pendingActivityStart) {
+            if (socket?.send(JSONObject().put("realtimeInput", JSONObject().put("activityStart", JSONObject())).toString()) != true) return
+            pendingActivityStart = false
+            LiveDiagnosticsLog.record("activity_start_sent", "vad=manual transport=direct_gemini buffered=true")
+        }
         var flushed = 0
         while (pendingMicMessages.isNotEmpty()) {
             val message = pendingMicMessages.removeFirst()
