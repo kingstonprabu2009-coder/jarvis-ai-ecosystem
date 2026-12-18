@@ -419,7 +419,7 @@ private data class JarvisAppState(
     var modelChoice by remember{mutableStateOf(settingsPrefs.getString("model","Cloud")?:"Cloud")}
     var themeChoice by remember{mutableStateOf(settingsPrefs.getString("theme","Dark")?.let{if(it=="System")"Dark" else it}?:"Dark")}
     var animationChoice by remember{mutableStateOf(settingsPrefs.getString("animation","High")?:"High")}
-    var voiceEngineStatus by remember{mutableStateOf("Gemini Live voice · waiting for an authenticated session.")}
+    var voiceEngineStatus by remember{mutableStateOf("Gemini Live · not connected yet")}
     val cloud=remember{CloudBrainClient(context)}
     val hostActivity=context as? MainActivity
     val geminiLive: VoiceEngine = remember(context,cloud){
@@ -427,6 +427,12 @@ private data class JarvisAppState(
             .also { hostActivity?.debugVoiceEngine=it }
     }
     fun updateVoiceStatusOnMain(block:()->Unit){android.os.Handler(android.os.Looper.getMainLooper()).post(block)}
+    DisposableEffect(geminiLive) {
+        geminiLive.setConnectionStatusListener { status ->
+            updateVoiceStatusOnMain { voiceEngineStatus = status }
+        }
+        onDispose { geminiLive.setConnectionStatusListener {} }
+    }
     val searchStore=remember{SearchStore(context)}
     var searchItems by remember{mutableStateOf(searchStore.latest())}
     var searchSummary by remember{mutableStateOf("Voice command: search <topic> · night search on/off") }
@@ -666,6 +672,7 @@ private data class JarvisAppState(
     var diagnosticsText by remember(context){LiveDiagnosticsLog.initialize(context);mutableStateOf(LiveDiagnosticsLog.snapshot())}
     val liveUtteranceJoiner=remember{com.kingston.jarvis.voice.LiveUtteranceJoiner()}
     val liveTurnDedupeGate=remember{com.kingston.jarvis.voice.LiveTurnDedupeGate()}
+    val liveCommandDispatchGate=remember{com.kingston.jarvis.control.LiveCommandDispatchGate()}
     var localCommandLatencyMs by remember{mutableStateOf<Long?>(null)}
     var localModelStatus by remember{mutableStateOf(localModel.status())}
     var useLocalModel by remember{mutableStateOf(localModel.enabled())}
@@ -1580,17 +1587,32 @@ private data class JarvisAppState(
                 val transcript=raw.trim()
                 if(transcript.isNotBlank() && liveSessionActive && liveSessionId==inputSession) {
                     logVoiceEvent("gemini_input_transcription", "chars=${transcript.length}")
-                    val parsed=com.kingston.jarvis.control.DeviceCommandParser.parse(transcript)?.singleOrNull()
-                    val simplePhoneCommand=(parsed!=null && parsed.type!=com.kingston.jarvis.control.DeviceCommandType.CLARIFY) || com.kingston.jarvis.control.DeviceCommandParser.youtubeSongQuery(transcript)!=null
-                    if(!simplePhoneCommand) {
-                        liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"}+(transcript to "Thinking…")).takeLast(100)
+                    val parsed=com.kingston.jarvis.control.DeviceCommandParser.parse(transcript)
+                    val hasLocalCommand=(parsed?.any{it.type!=com.kingston.jarvis.control.DeviceCommandType.CLARIFY}==true) ||
+                        com.kingston.jarvis.control.DeviceCommandParser.youtubeSongQuery(transcript)!=null ||
+                        com.kingston.jarvis.control.ChainedVoiceCommandPlanner.plan(transcript)!=null ||
+                        com.kingston.jarvis.control.DailyVoiceCommandParser.parse(transcript)!=null
+                    if(!hasLocalCommand || liveCommandDispatchGate.acceptTranscript(transcript)) {
+                        if(hasLocalCommand) {
+                            // Let the local reply supersede the model turn after the action is verified.
+                            logVoiceEvent("instant_command_dispatch", "source=final_input_transcription local=true")
+                        }
+                        val currentLines=liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}
+                        liveTranscript=(currentLines+(transcript to if(hasLocalCommand)"Executing locally…" else "Thinking…")).takeLast(100)
                         submitTranscript(inputSession, TranscriptCapture(transcript,0.0,-1L,0L,0L,SystemClock.elapsedRealtime()), "Gemini Live input transcription · 16 kHz PCM")
+                    } else {
+                        logVoiceEvent("duplicate_command_suppressed", "source=transcription matched_prior_tool_call=true")
                     }
                 }
             } }
             geminiLive.setFunctionCallListener { id, name, args -> main.post {
                 if(name!="execute_device_command" || id.isBlank()) return@post
                 val spokenCommand=args.optString("command").trim()
+                if(!liveCommandDispatchGate.acceptToolCall(spokenCommand)) {
+                    logVoiceEvent("duplicate_command_suppressed", "source=function_call matched_prior_transcription=true")
+                    geminiLive.sendFunctionResponse(id,name,"JARVIS already handled this spoken command locally. Do not repeat the action.")
+                    return@post
+                }
                 val song=com.kingston.jarvis.control.DeviceCommandParser.youtubeSongQuery(spokenCommand)
                 val executable=if(song!=null) "search on youtube $song" else spokenCommand
                 val result=runCatching { DeviceActionExecutor.execute(context,executable) }.getOrNull()

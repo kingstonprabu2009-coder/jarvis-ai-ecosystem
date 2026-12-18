@@ -16,6 +16,8 @@ interface VoiceEngine {
     fun sendAudioPcm16k(pcm: ByteArray) = Unit
     fun endAudioInput(speechEndAtMs: Long? = null) = Unit
     fun setInputTranscriptListener(listener: (String) -> Unit) = Unit
+    /** Reports the authenticated provider-session state; implementations may update asynchronously. */
+    fun setConnectionStatusListener(listener: (String) -> Unit) = Unit
     fun setFunctionCallListener(listener: (String, String, org.json.JSONObject) -> Unit) = Unit
     fun sendFunctionResponse(id: String, name: String, result: String) = Unit
 

@@ -64,6 +64,7 @@ class GeminiLiveVoiceClient(
     private var reconnectTask: Runnable? = null
     private val contextTurns = ArrayDeque<String>()
     @Volatile private var inputTranscriptListener: (String) -> Unit = {}
+    @Volatile private var connectionStatusListener: (String) -> Unit = {}
     @Volatile private var functionCallListener: (String, String, JSONObject) -> Unit = { _, _, _ -> }
     private var reconnectStartedAt = 0L
     private var socketConnectStartedAt = 0L
@@ -99,6 +100,7 @@ class GeminiLiveVoiceClient(
         synchronized(lock) {
             if (closed || ready || socket != null) return
             android.util.Log.i("JarvisGeminiLive", "preconnect_started before first voice reply")
+            publishConnectionStatus("Gemini Live connecting · requesting secure session")
             connectLocked()
         }
     }
@@ -131,6 +133,23 @@ class GeminiLiveVoiceClient(
     }
 
     override fun setInputTranscriptListener(listener: (String) -> Unit) { inputTranscriptListener = listener }
+    override fun setConnectionStatusListener(listener: (String) -> Unit) {
+        connectionStatusListener = listener
+        val status = synchronized(lock) {
+            when {
+                closed -> "Gemini Live stopped"
+                ready -> "Gemini Live connected · authenticated"
+                tokenRequestInFlight || socket != null -> "Gemini Live connecting · authentication pending"
+                else -> "Gemini Live not connected"
+            }
+        }
+        runCatching { listener(status) }
+    }
+
+    private fun publishConnectionStatus(status: String) {
+        runCatching { connectionStatusListener(status) }
+    }
+
     override fun setFunctionCallListener(listener: (String, String, JSONObject) -> Unit) { functionCallListener = listener }
     override fun sendFunctionResponse(id: String, name: String, result: String) {
         synchronized(lock) {
@@ -271,6 +290,7 @@ class GeminiLiveVoiceClient(
         if (closed || socket != null || tokenRequestInFlight) return
         val auth = token()
         if (auth.isBlank()) {
+            publishConnectionStatus("Gemini Live needs sign-in · no account session")
             active?.let { finishFallbackLocked(it, "auth_required") }
             return
         }
@@ -283,6 +303,7 @@ class GeminiLiveVoiceClient(
             return
         }
         tokenRequestInFlight = true
+        publishConnectionStatus("Gemini Live connecting · requesting temporary token")
         val tokenStartedAt = android.os.SystemClock.elapsedRealtime()
         val call = http.newCall(request)
         call.timeout().timeout(12, TimeUnit.SECONDS)
@@ -294,6 +315,7 @@ class GeminiLiveVoiceClient(
                     tokenCall = null
                     tokenRequestInFlight = false
                     LiveDiagnosticsLog.record("token_mint_failed", "error=${error.javaClass.simpleName}")
+                    publishConnectionStatus("Gemini Live token request failed · reconnecting")
                     active?.let { scheduleReconnectLocked(it, "token_mint_network_error") }
                 }
             }
@@ -311,6 +333,7 @@ class GeminiLiveVoiceClient(
                         val stage = data?.optString("stage", "token_mint") ?: "token_mint"
                         val reason = data?.optString("reason", "token_response_invalid") ?: "token_response_invalid"
                         LiveDiagnosticsLog.record("token_mint_failed", "http=${response.code} stage=$stage reason=$reason")
+                        publishConnectionStatus("Gemini Live authentication failed · $stage/$reason")
                         active?.let { scheduleReconnectLocked(it, "token_mint:$reason") }
                         return
                     }
@@ -336,6 +359,7 @@ class GeminiLiveVoiceClient(
                                 }
                                 active?.let(::armConnectTimeout)
                                 LiveDiagnosticsLog.record("direct_ws_open", "connect_ms=${android.os.SystemClock.elapsedRealtime()-socketConnectStartedAt}")
+                                publishConnectionStatus("Gemini Live socket open · authenticating setup")
                             }
                         }
 
@@ -351,6 +375,7 @@ class GeminiLiveVoiceClient(
                                     val setupMs = android.os.SystemClock.elapsedRealtime()-socketConnectStartedAt
                                     android.util.Log.i("JarvisGeminiLive", "direct_gemini_ready setup_ms=$setupMs")
                                     LiveDiagnosticsLog.record("socket_ready", "setup_ms=$setupMs transport=direct_gemini")
+                                    publishConnectionStatus("Gemini Live connected · authenticated")
                                     connectTimeout?.let(main::removeCallbacks); connectTimeout = null
                                     val turn = pending
                                     pending = null
@@ -432,6 +457,7 @@ class GeminiLiveVoiceClient(
                                 socket = null; ready = false
                                 val code = response?.code
                                 LiveDiagnosticsLog.record("direct_ws_failure", "http=${code ?: 0} error=${t.javaClass.simpleName}")
+                                publishConnectionStatus("Gemini Live connection failed · reconnecting")
                                 active?.let { scheduleReconnectLocked(it, "direct_websocket_failure") }
                             }
                         }
@@ -448,6 +474,7 @@ class GeminiLiveVoiceClient(
                                 if (socket !== webSocket) return
                                 socket = null; ready = false
                                 LiveDiagnosticsLog.record("direct_ws_closed", "code=$code")
+                                publishConnectionStatus("Gemini Live disconnected · reconnecting")
                                 active?.let { scheduleReconnectLocked(it, "websocket_closed_$code") }
                             }
                         }
@@ -467,6 +494,7 @@ class GeminiLiveVoiceClient(
     private fun scheduleReconnectLocked(turn: Turn, reason: String) {
         if (closed || active !== turn || turn.finished || reconnectTask != null) return
         if (reconnectStartedAt == 0L) reconnectStartedAt = android.os.SystemClock.elapsedRealtime()
+        publishConnectionStatus("Gemini Live reconnecting · attempt " + (turn.reconnectAttempts + 1))
         turn.reconnectAttempts += 1
         pending = turn
         ready = false
@@ -660,6 +688,7 @@ class GeminiLiveVoiceClient(
             pendingMicMessages.clear()
             tokenCall?.cancel(); tokenCall = null; tokenRequestInFlight = false
             socket?.close(1000, "Live session ended"); socket = null
+            publishConnectionStatus("Gemini Live stopped")
         }
         clearQueuedAudioWrites("stop_session")
         audioExecutor.execute { releaseTrack() }
@@ -680,6 +709,7 @@ class GeminiLiveVoiceClient(
             pendingMicMessages.clear()
             tokenCall?.cancel(); tokenCall = null; tokenRequestInFlight = false
             socket?.close(1000, "voice client disposed"); socket = null
+            publishConnectionStatus("Gemini Live disposed")
         }
         clearQueuedAudioWrites("dispose")
         audioExecutor.execute { releaseTrack() }
