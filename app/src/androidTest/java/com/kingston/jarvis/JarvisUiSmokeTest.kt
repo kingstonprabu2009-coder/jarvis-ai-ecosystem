@@ -1167,7 +1167,10 @@ class JarvisUiSmokeTest {
     }
 
     private fun sendFakeGeminiAudioAndComplete(socket: WebSocket) {
-        val audio = android.util.Base64.encodeToString(byteArrayOf(0, 0, 0, 0), android.util.Base64.NO_WRAP)
+        // Supply a realistic 100 ms PCM segment. Two frames are below the AudioTrack's
+        // practical playback-head granularity on some emulators, so turnComplete can
+        // arrive before the playback head advances and create a false drain timeout.
+        val audio = android.util.Base64.encodeToString(ByteArray(4_800), android.util.Base64.NO_WRAP)
         socket.send(
             JSONObject().put(
                 "serverContent",
