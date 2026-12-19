@@ -24,6 +24,18 @@ class VideoTimelineEditorTest {
         assertNull(VideoTimelineEditor.reorderIndices(3, 3, 0))
     }
 
+
+    @Test fun splitAtPlayheadSplitsMotionGraphicTimingWithoutDuplicatingTheWholeLayer() {
+        val graphic = MotionGraphicsTemplateLibrary.create("feature_callout", "DETAIL", startMs = 400L, durationMs = 1_000L)
+        val (leftLayers, rightLayers) = MotionGraphicTimelineSplit.split(listOf(graphic), 900L)
+        val left = leftLayers.single()
+        val right = rightLayers.single()
+        assertEquals(400L, left.startMs)
+        assertEquals(900L, left.endMs)
+        assertEquals(0L, right.startMs)
+        assertEquals(500L, right.endMs)
+    }
+
     @Test fun projectUndoHistoryRestoresPreviousSnapshotAndKeepsRemainingHistory() {
         val original = VideoEditProject(title = "original")
         val changed = original.copy(title = "changed")

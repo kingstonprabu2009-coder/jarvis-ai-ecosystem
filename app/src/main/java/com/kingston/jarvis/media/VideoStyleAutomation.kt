@@ -633,8 +633,9 @@ object VideoTimelineEditor {
         val local = split.localOffsetMs
         val firstCaptions = clip.timedCaptions.mapNotNull { c -> val end = min(c.endMs, local); if (c.startMs >= end) null else c.copy(endMs = end) }
         val secondCaptions = clip.timedCaptions.mapNotNull { c -> val start = max(c.startMs, local); if (c.endMs <= start) null else c.copy(startMs = start - local, endMs = c.endMs - local) }
-        val first = clip.copy(endMs = split.leftEndMs, motionKeyframes = clip.motionKeyframes.filter { it.timeMs < local }, timedCaptions = firstCaptions, transitionOutMs = 0L)
-        val second = clip.copy(startMs = split.rightStartMs, motionKeyframes = clip.motionKeyframes.filter { it.timeMs >= local }.map { it.copy(timeMs = it.timeMs - local) }, timedCaptions = secondCaptions, transitionInMs = 0L)
+        val (firstGraphics, secondGraphics) = MotionGraphicTimelineSplit.split(clip.motionGraphics, local)
+        val first = clip.copy(endMs = split.leftEndMs, motionKeyframes = clip.motionKeyframes.filter { it.timeMs < local }, timedCaptions = firstCaptions, motionGraphics = firstGraphics, transitionOutMs = 0L)
+        val second = clip.copy(startMs = split.rightStartMs, motionKeyframes = clip.motionKeyframes.filter { it.timeMs >= local }.map { it.copy(timeMs = it.timeMs - local) }, timedCaptions = secondCaptions, motionGraphics = secondGraphics, transitionInMs = 0L)
         val list = project.segments.toMutableList().apply { removeAt(index); add(index, first); add(index + 1, second) }
         return project.copy(segments = list)
     }

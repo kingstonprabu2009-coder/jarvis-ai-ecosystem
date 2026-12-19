@@ -66,6 +66,39 @@ class VideoEditProjectTest {
         assertEquals(0,AudioTrackPlanner.parallelTrackCount(emptyList(),0))
     }
 
+
+    @Test fun motionGraphicsTemplatesCreateValidatedEditableLayers() {
+        val ids = MotionGraphicsTemplateLibrary.templateIds
+        assertEquals(7, ids.size)
+        ids.forEach { id ->
+            val graphic = MotionGraphicsTemplateLibrary.create(id, "JARVIS", "Motion design")
+            assertTrue(MotionGraphicsPlanner.validate(graphic).isEmpty())
+        }
+    }
+
+    @Test fun motionGraphicsPackBuildsOpeningCalloutsAndEndCardInTimelineOrder() {
+        val pack = MotionGraphicsTemplateLibrary.buildPack("JARVIS", listOf("FAST", "CINEMATIC", "PRECISE"), 12_000L)
+        assertEquals("cinematic_open", pack.first().id)
+        assertEquals("end_card", pack.last().id)
+        assertTrue(pack.zipWithNext().all { (a, b) -> a.startMs <= b.startMs })
+        assertTrue(pack.all { it.endMs <= 12_000L })
+    }
+
+    @Test fun motionGraphicAnimationIsBoundedAndInvisibleOutsideItsTimeRange() {
+        val graphic = MotionGraphicsTemplateLibrary.create("kinetic_title", "JARVIS", startMs = 1_000L, durationMs = 2_000L)
+        assertEquals(0f, MotionGraphicsPlanner.state(graphic, 999L).alpha, 0.001f)
+        val entering = MotionGraphicsPlanner.state(graphic, 1_100L)
+        val settled = MotionGraphicsPlanner.state(graphic, 1_800L)
+        assertTrue(entering.alpha in 0f..1f)
+        assertTrue(settled.scale in 0.5f..1.35f)
+        assertEquals(0f, MotionGraphicsPlanner.state(graphic, 3_000L).alpha, 0.001f)
+    }
+
+    @Test fun motionGraphicRejectsInvalidTypeAndTiming() {
+        val invalid = MotionGraphic("bad", "NOT_REAL", "Title", startMs = -1L, endMs = 0L)
+        assertTrue(MotionGraphicsPlanner.validate(invalid).size >= 2)
+    }
+
     @Test fun promptRequiresProductDetails() {
         assertTrue(runCatching{MeeshoReelPromptBuilder.build(emptyList())}.isFailure)
         assertTrue(runCatching{MeeshoReelPromptBuilder.build(listOf(MeeshoProduct("Shirt","")))}.isFailure)

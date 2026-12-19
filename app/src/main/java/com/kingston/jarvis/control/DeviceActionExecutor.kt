@@ -6,6 +6,11 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import com.kingston.jarvis.agent.ActionProposal
+import com.kingston.jarvis.agent.AgentOrchestrator
+import com.kingston.jarvis.agent.TaskBudget
+import com.kingston.jarvis.agent.PolicyDecision
 import android.view.KeyEvent
 import android.provider.Settings
 import com.kingston.jarvis.security.SafetyPolicy
@@ -13,7 +18,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
- data class DeviceActionResult(val message:String,val sensitive:Boolean=false,val stopSession:Boolean=false)
+ data class DeviceActionResult(
+    val message:String,
+    val sensitive:Boolean=false,
+    val stopSession:Boolean=false,
+    /** True only when the operation's own API/postcondition confirms completion. */
+    val verified:Boolean=false
+)
 
 object DeviceActionExecutor {
     private val pendingLock=Any()
@@ -65,7 +76,7 @@ object DeviceActionExecutor {
                 when (service.advanceDashboardNavigation()) {
                     JarvisAccessibilityService.DashboardStep.FOUND -> {
                         val snapshot = service.readDashboardSnapshot()
-                        return@withContext DeviceActionResult(snapshot, sensitive = true)
+                        return@withContext DeviceActionResult(snapshot, sensitive = true, verified = true)
                     }
                     JarvisAccessibilityService.DashboardStep.TARGET_TAPPED,
                     JarvisAccessibilityService.DashboardStep.NAVIGATION_TAPPED -> {
@@ -102,19 +113,67 @@ object DeviceActionExecutor {
         commands.firstOrNull { it.type == DeviceCommandType.CLARIFY }?.let { return DeviceActionResult(it.value) }
         val screenActions=setOf(DeviceCommandType.BACK,DeviceCommandType.HOME,DeviceCommandType.RECENTS,DeviceCommandType.SCROLL_UP,DeviceCommandType.SCROLL_DOWN,DeviceCommandType.MOVE_LEFT,DeviceCommandType.MOVE_RIGHT,DeviceCommandType.MOVE_UP,DeviceCommandType.MOVE_DOWN,DeviceCommandType.TAP,DeviceCommandType.TYPE_TEXT,DeviceCommandType.READ_SCREEN,DeviceCommandType.READ_DASHBOARD,DeviceCommandType.OPEN_AND_PLAY,DeviceCommandType.PLAY_LAST,DeviceCommandType.PAUSE_MEDIA,DeviceCommandType.SEARCH_WEB,DeviceCommandType.SEARCH_MUSIC,DeviceCommandType.SEARCH_VIDEO)
         if(commands.any{it.type in screenActions}&&JarvisAccessibilityService.active==null)return DeviceActionResult("Enable JARVIS Accessibility in Android Settings to verify the active screen before controlling it.")
+
+        // Parse -> bounded plan -> policy preflight -> execute -> account for each step.
+        val taskPlan=DeviceCommandTaskPlanner.create(input,commands)
+            ?:return DeviceActionResult("This task is empty or exceeds JARVIS's 24-step command limit.")
+        val agent=AgentOrchestrator(TaskBudget(maxSteps=taskPlan.steps.size))
+        if(agent.start(taskPlan,SystemClock.elapsedRealtime()).isNotEmpty())
+            return DeviceActionResult("JARVIS could not create a valid bounded task plan.")
+        for(command in commands){
+            val proposal=DeviceCommandTaskPlanner.proposal(command)
+                ?:run{agent.cancel();return DeviceActionResult("Blocked: command has no permitted action policy.")}
+            if(agent.authorize(proposal)!=PolicyDecision.ALLOW){
+                agent.cancel()
+                return DeviceActionResult("Blocked by JARVIS agent policy.")
+            }
+        }
+
         val messages=mutableListOf<String>()
         var sensitive=false
         commands.forEachIndexed { index,command ->
+            if(index !in taskPlan.steps.indices){
+                agent.cancel()
+                return DeviceActionResult("JARVIS task plan no longer matches the command chain.")
+            }
             val mediaDelay=if(index>0 && commands[index-1].type==DeviceCommandType.OPEN_APP && command.type==DeviceCommandType.PLAY_LAST)900L else 0L
-            val result=executeOne(context,command,mediaDelay)
+            val tapSnapshot=if(command.type==DeviceCommandType.TAP && command.value.isNotBlank()){
+                val service=JarvisAccessibilityService.active
+                    ?:return DeviceActionResult("Enable JARVIS Accessibility before tapping a screen target.")
+                service.captureAgentSnapshot()
+                    ?:return DeviceActionResult("Could not capture a safe screen snapshot before tapping.")
+            }else null
+            if(tapSnapshot!=null){
+                val risk=AgentPolicyGateway.riskFor(command)?:run{agent.cancel();return DeviceActionResult("Blocked: tap has no permitted action policy.")}
+                val targetProposal=ActionProposal(
+                    toolName="device.tap",
+                    risk=risk,
+                    snapshot=tapSnapshot.ref,
+                    targetNodeId=command.value
+                )
+                if(agent.authorize(targetProposal,tapSnapshot.ref,SystemClock.elapsedRealtime())!=PolicyDecision.ALLOW){
+                    agent.cancel()
+                    return DeviceActionResult("Blocked: screen target became stale before the tap.")
+                }
+            }
+            val result=executeOne(context,command,mediaDelay,tapSnapshot?.ref)
             messages+=result.message
             sensitive=sensitive||result.sensitive
-            if(result.message.startsWith("Could not")||result.message.startsWith("Blocked")||result.message.startsWith("This action"))return DeviceActionResult(messages.joinToString(" "),sensitive)
+            if(result.stopSession){
+                agent.cancel()
+                return DeviceActionResult(messages.joinToString(" "),sensitive,stopSession=true)
+            }
+            val completed=result.verified
+            if(!agent.recordStep(taskPlan.steps[index].id,completed,SystemClock.elapsedRealtime())){
+                agent.cancel()
+                return DeviceActionResult(messages.joinToString(" "),sensitive)
+            }
         }
-        return DeviceActionResult(if (messages.all { it == "OK" }) "OK" else messages.joinToString(" "),sensitive)
+        if(!agent.finish())return DeviceActionResult("JARVIS task runtime did not reach a completed state.",sensitive)
+        return DeviceActionResult(if (messages.all { it == "OK" }) "OK" else messages.joinToString(" "),sensitive,verified=true)
     }
 
-    private fun executeOne(context:Context,command:DeviceCommand,mediaDelay:Long=0L):DeviceActionResult {
+    private fun executeOne(context:Context,command:DeviceCommand,mediaDelay:Long=0L,tapSnapshot:com.kingston.jarvis.agent.ScreenSnapshotRef?=null):DeviceActionResult {
         if(command.type==DeviceCommandType.BLOCKED)return DeviceActionResult("Blocked by JARVIS safety policy.")
         if(command.type==DeviceCommandType.CONFIRM_REQUIRED)return DeviceActionResult("This action needs your confirmation. I will not call, send, post, delete, buy or share anything automatically.")
         val service=JarvisAccessibilityService.active
@@ -132,25 +191,28 @@ object DeviceActionExecutor {
             DeviceCommandType.MOVE_RIGHT->if(service?.safeMove("right")==true)DeviceActionResult("OK") else DeviceActionResult("Could not move right on this screen.")
             DeviceCommandType.MOVE_UP->if(service?.safeMove("up")==true)DeviceActionResult("OK") else DeviceActionResult("Could not move up on this screen.")
             DeviceCommandType.MOVE_DOWN->if(service?.safeMove("down")==true)DeviceActionResult("OK") else DeviceActionResult("Could not move down on this screen.")
-            DeviceCommandType.TAP->if(command.value.isBlank())DeviceActionResult("Tell me the visible button or label to tap.") else if(service?.safeTap(command.value)==true)DeviceActionResult("OK") else DeviceActionResult("Could not safely tap ${command.value} on this screen.")
-            DeviceCommandType.TYPE_TEXT->if(command.value.isBlank())DeviceActionResult("Tell me what text to type.") else if(service?.safeType(command.value)==true)DeviceActionResult("Typed the requested text into the focused non-password field.") else DeviceActionResult("Could not safely type here. Check that a normal text field is focused; password and protected screens are blocked.")
+            DeviceCommandType.TAP->if(command.value.isBlank())DeviceActionResult("Tell me the visible button or label to tap.") else if(tapSnapshot!=null&&service?.tapAgentTargetIfFresh(tapSnapshot,command.value)==true)DeviceActionResult("Android accepted the tap; resulting screen state is not yet verified.") else DeviceActionResult("Could not safely tap ${command.value}: target was missing, ambiguous, stale or protected.")
+            DeviceCommandType.TYPE_TEXT->if(command.value.isBlank())DeviceActionResult("Tell me what text to type.") else if(service?.safeType(command.value)==true && service.focusedEditableText()==command.value)DeviceActionResult("Typed and verified the requested text in the focused non-password field.", verified = true) else DeviceActionResult("Could not safely type here. Check that a normal text field is focused; password and protected screens are blocked.")
             DeviceCommandType.READ_SCREEN->{
                 val text=service?.readVisibleText()?:return accessibilityMissing()
-                if(text.startsWith("Blocked:"))DeviceActionResult(text) else DeviceActionResult(text.ifBlank{"No visible text found on this screen."},sensitive=true)
+                if(text.startsWith("Blocked:"))DeviceActionResult(text) else DeviceActionResult(text.ifBlank{"No visible text found on this screen."},sensitive=true,verified=true)
             }
             DeviceCommandType.READ_DASHBOARD->{
                 val text=service?.readDashboardSnapshot()?:return accessibilityMissing()
-                if(text.startsWith("Blocked:"))DeviceActionResult(text) else DeviceActionResult(text,sensitive=true)
+                if(text.startsWith("Blocked:"))DeviceActionResult(text) else DeviceActionResult(text,sensitive=true,verified=true)
             }
             DeviceCommandType.SHOW_APP_DASHBOARD->DeviceActionResult("Use the verified asynchronous dashboard workflow.")
             DeviceCommandType.VOLUME_UP,DeviceCommandType.VOLUME_DOWN,DeviceCommandType.MUTE->{
                 val direction=when(command.type){DeviceCommandType.VOLUME_UP->"up";DeviceCommandType.VOLUME_DOWN->"down";else->"mute"}
+                val audio=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val before=audio.getStreamVolume(AudioManager.STREAM_MUSIC)
                 val ok=if(service!=null)service.safeAdjustVolume(direction) else {
-                    val audio=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                     when(direction){"up"->audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_RAISE,0);"down"->audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_LOWER,0);else->audio.setStreamVolume(AudioManager.STREAM_MUSIC,0,0)}
                     true
                 }
-                DeviceActionResult(if(ok)"OK" else "Could not change volume.")
+                val after=audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val volumeVerified=ok && when(direction){"up"->after>before;"down"->after<before;"mute"->after==0;else->false}
+                DeviceActionResult(if(volumeVerified)"OK" else "Could not verify the requested volume change.", verified = volumeVerified)
             }
             DeviceCommandType.BRIGHTNESS->{
                 val value=command.value.toIntOrNull()?:return DeviceActionResult("Brightness value is invalid.")
@@ -160,7 +222,9 @@ object DeviceActionExecutor {
                     DeviceActionResult("Android opened the Modify system settings permission. Allow it, then repeat the brightness command.")
                 }else{
                     val ok=Settings.System.putInt(context.contentResolver,Settings.System.SCREEN_BRIGHTNESS,(value.coerceIn(0,100)*255)/100)
-                    DeviceActionResult(if(ok)"OK" else "Could not set brightness.")
+                    val expected=(value.coerceIn(0,100)*255)/100
+                    val verified=ok && Settings.System.getInt(context.contentResolver,Settings.System.SCREEN_BRIGHTNESS,-1)==expected
+                    DeviceActionResult(if(verified)"OK" else "Could not verify the brightness setting.", verified = verified)
                 }
             }
             DeviceCommandType.OPEN_APP->{
@@ -170,7 +234,7 @@ object DeviceActionExecutor {
                 val launch=context.packageManager.getLaunchIntentForPackage(pkg)?:return DeviceActionResult("Could not launch ${command.value}.")
                 // "OK" acknowledges that Android accepted startActivity; it does not claim
                 // foreground verification or say that the app was already opened.
-                return try{context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));DeviceActionResult("OK")}catch(_:Exception){DeviceActionResult("Could not open ${command.value}.")}
+                return try{context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));DeviceActionResult("Android accepted the app-open request; foreground state is not verified.")}catch(_:Exception){DeviceActionResult("Could not open ${command.value}.")}
             }
             DeviceCommandType.OPEN_AND_PLAY->{
                 if(service!=null && !service.canControlCurrentWindow())return DeviceActionResult("Blocked: this screen is protected.")

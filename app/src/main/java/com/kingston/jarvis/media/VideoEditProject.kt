@@ -18,7 +18,8 @@ data class VideoSegment(
     val transitionOutMs:Long=0L,
     val transitionTypeIn:String="FADE_BLACK",
     val transitionTypeOut:String="FADE_BLACK",
-    val speedKeyframes:List<SpeedKeyframe> = emptyList()
+    val speedKeyframes:List<SpeedKeyframe> = emptyList(),
+    val motionGraphics:List<MotionGraphic> = emptyList()
 )
 
 data class VideoEditProject(

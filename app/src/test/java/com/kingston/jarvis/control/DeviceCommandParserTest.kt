@@ -91,6 +91,9 @@ class DeviceCommandParserTest {
         val safeChain = requireNotNull(DeviceCommandParser.parse("Spotify open then play that"))
         assertEquals(DeviceActionGateDecision.ALLOW, DeviceActionSafetyGate.evaluate(safeChain))
 
+        val clarify = listOf(DeviceCommand(DeviceCommandType.CLARIFY, "Endha app open pannanum?"))
+        assertEquals(DeviceActionGateDecision.ALLOW, DeviceActionSafetyGate.evaluate(clarify))
+
         val stopChain = requireNotNull(DeviceCommandParser.parse("Spotify open then STOP"))
         assertEquals(DeviceActionGateDecision.STOP, DeviceActionSafetyGate.evaluate(stopChain))
         assertEquals(DeviceActionGateDecision.STOP, DeviceActionSafetyGate.evaluate(

@@ -89,6 +89,7 @@ class VideoEditor(private val context:Context){
         if(project.meeshoMode&&project.segments.any{it.productName.isBlank()||it.priceBadge.isBlank()}){onFinished(Result.failure(IllegalArgumentException("Add the supplied product name and individual price badge for every Meesho clip.")));return}
         val videoTracks=VideoTrackPlanner.effectiveTracks(project)
         if(videoTracks.isEmpty()){onFinished(Result.failure(IllegalArgumentException("At least one video track is required")));return}
+        if(videoTracks.any{track->track.segments.any{it.motionGraphics.size>8}}){onFinished(Result.failure(IllegalArgumentException("Each clip supports at most eight motion-graphic layers.")));return}
         val capabilities = runCatching { VideoExportPolicy.detect(context) }.getOrElse { onFinished(Result.failure(IllegalStateException("Could not inspect this device's video codecs. / இந்த சாதனத்தின் வீடியோ கோடெக்குகளைச் சரிபார்க்க முடியவில்லை."))); return }
         val choice = runCatching { VideoExportPolicy.choose(capabilities, project.aspectRatio, VideoExportOverrideStore.get(context)) }.getOrElse { onFinished(Result.failure(it)); return }
         val thermal = VideoExportSafety.thermalStatus(context)
@@ -172,6 +173,12 @@ class VideoEditor(private val context:Context){
                         val captionOverlay=TimedCaptionBitmapOverlay(captionBitmap,caption)
                         overlays+=captionOverlay to captionBitmap
                         segmentOverlays+=captionOverlay
+                    }
+                    segment.motionGraphics.filter{it.text.isNotBlank()&&it.startMs>=0L&&it.endMs>it.startMs}.forEach{graphic->
+                        val graphicBitmap=createMotionGraphicBitmap(graphic,width,height)
+                        val graphicOverlay=MotionGraphicBitmapOverlay(graphicBitmap,graphic)
+                        overlays+=graphicOverlay to graphicBitmap
+                        segmentOverlays+=graphicOverlay
                     }
                     val clipDuration=clipDurationMs(segment)
                     if(clipDuration>0L&&(segment.transitionInMs>0L||segment.transitionOutMs>0L)){
@@ -450,6 +457,53 @@ class VideoEditor(private val context:Context){
         override fun getOverlaySettings(presentationTimeUs:Long):OverlaySettings{
             val state=TimedCaptionPlanner.state(caption,presentationTimeUs/1000L)
             return OverlaySettings.Builder().setAlphaScale(state.alpha).setScale(state.scale,state.scale).setBackgroundFrameAnchor(state.anchorX,state.anchorY).setOverlayFrameAnchor(0f,0f).build()
+        }
+    }
+
+    private fun createMotionGraphicBitmap(graphic:MotionGraphic,width:Int,height:Int):Bitmap{
+        val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+        val canvas=Canvas(bitmap)
+        val centerX=width*graphic.positionX.coerceIn(0.05f,0.95f)
+        val centerY=height*graphic.positionY.coerceIn(0.05f,0.95f)
+        val type=graphic.type.uppercase()
+        val maxWidth=width*0.84f
+        val titleSize=(height*0.052f*graphic.fontScale.coerceIn(0.4f,2.2f)).coerceIn(24f,150f)
+        val subtitleSize=(titleSize*0.42f).coerceAtLeast(16f)
+        val title=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.WHITE;typeface=Typeface.create(Typeface.DEFAULT,Typeface.BOLD);textSize=titleSize;setShadowLayer(titleSize*0.10f,0f,titleSize*0.04f,0xCC000000.toInt())}
+        val subtitle=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=0xFFEAF4FF.toInt();typeface=Typeface.create(Typeface.DEFAULT,Typeface.NORMAL);textSize=subtitleSize}
+        val safeText=graphic.text.replace('\n',' ').take(72)
+        val safeSubtitle=graphic.subtitle.replace('\n',' ').take(96)
+        while(title.measureText(safeText)>maxWidth&&title.textSize>20f)title.textSize*=0.92f
+        val textWidth=title.measureText(safeText)
+        val subWidth=if(safeSubtitle.isBlank())0f else minOf(maxWidth,subtitle.measureText(safeSubtitle))
+        val contentWidth=maxOf(textWidth,subWidth)
+        val padX=titleSize*0.38f
+        val padY=titleSize*0.30f
+        val boxHeight=titleSize*1.55f+(if(safeSubtitle.isBlank())0f else subtitleSize*1.65f)
+        val box=RectF(centerX-contentWidth/2f-padX,centerY-boxHeight/2f-padY,centerX+contentWidth/2f+padX,centerY+boxHeight/2f+padY)
+        if(type in setOf("LOWER_THIRD","CALLOUT","GLASS_CARD","HUD_LABEL")){
+            val bg=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=graphic.backgroundColorArgb}
+            val radius=if(type=="HUD_LABEL")titleSize*0.18f else titleSize*0.32f
+            canvas.drawRoundRect(box,radius,radius,bg)
+            val accent=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=graphic.accentColorArgb;strokeWidth=(titleSize*0.09f).coerceAtLeast(3f);strokeCap=Paint.Cap.ROUND}
+            if(type=="LOWER_THIRD")canvas.drawLine(box.left,box.top+radius,box.left,box.bottom-radius,accent)
+            else canvas.drawRoundRect(RectF(box.left,box.top,box.left+titleSize*0.12f,box.bottom),radius,radius,accent)
+        }else if(type=="OUTLINE_TITLE"){
+            val stroke=Paint(title).apply{style=Paint.Style.STROKE;strokeWidth=(titleSize*0.08f).coerceAtLeast(2f);color=graphic.backgroundColorArgb;clearShadowLayer()}
+            canvas.drawText(safeText,centerX-textWidth/2f,centerY+titleSize*0.30f,stroke)
+        }
+        title.color=if(type=="ACCENT_TITLE")graphic.accentColorArgb else Color.WHITE
+        canvas.drawText(safeText,centerX-textWidth/2f,centerY+(if(safeSubtitle.isBlank()) titleSize*0.34f else -subtitleSize*0.12f),title)
+        if(safeSubtitle.isNotBlank())canvas.drawText(safeSubtitle,centerX-subWidth/2f,centerY+titleSize*0.88f,subtitle)
+        return bitmap
+    }
+
+    private class MotionGraphicBitmapOverlay(private val bitmap:Bitmap,private val graphic:MotionGraphic):BitmapOverlay(){
+        override fun getBitmap(presentationTimeUs:Long)=bitmap
+        override fun getOverlaySettings(presentationTimeUs:Long):OverlaySettings{
+            val state=MotionGraphicsPlanner.state(graphic,presentationTimeUs/1000L)
+            return OverlaySettings.Builder().setAlphaScale(state.alpha).setScale(state.scale,state.scale)
+                .setBackgroundFrameAnchor(state.anchorX,state.anchorY).setOverlayFrameAnchor(0f,0f).build()
         }
     }
 

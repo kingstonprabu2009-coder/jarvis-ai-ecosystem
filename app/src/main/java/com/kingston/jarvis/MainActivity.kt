@@ -84,7 +84,6 @@ import com.kingston.jarvis.brain.PromptLibraryEntry
 import com.kingston.jarvis.brain.PromptLibraryStore
 import com.kingston.jarvis.control.DeviceActionExecutor
 import com.kingston.jarvis.control.SpeechCommandNormalizer
-import com.kingston.jarvis.brain.LocalModelManager
 import com.kingston.jarvis.media.VideoEditor
 import com.kingston.jarvis.media.VideoExportResult
 import com.kingston.jarvis.media.VideoExportPolicy
@@ -112,6 +111,9 @@ import com.kingston.jarvis.media.NoReferenceReelRules
 import com.kingston.jarvis.media.VideoEditChatIntent
 import com.kingston.jarvis.media.CapCutReferenceStore
 import com.kingston.jarvis.media.CapCutEditPlanBuilder
+import com.kingston.jarvis.media.MotionGraphicsTemplateLibrary
+import com.kingston.jarvis.media.MotionGraphicsPlanner
+import com.kingston.jarvis.media.MotionGraphic
 import com.kingston.jarvis.media.CapCutEditBrainStore
 import com.kingston.jarvis.media.CapCutEditPlan
 import com.kingston.jarvis.media.CapCutPreparedEdit
@@ -136,7 +138,6 @@ import com.kingston.jarvis.voice.VoiceEngine
 import com.kingston.jarvis.voice.LiveVoiceForegroundService
 import com.kingston.jarvis.voice.LiveSessionRuntime
 import com.kingston.jarvis.voice.MicrophoneCapture
-import com.kingston.jarvis.voice.SherpaTamilAsr
 import com.kingston.jarvis.voice.TranscriptCapture
 import com.kingston.jarvis.voice.LocalCommandRouter
 import com.kingston.jarvis.voice.VoiceSessionGate
@@ -327,7 +328,6 @@ class MainActivity:ComponentActivity(){
     @Volatile var debugOrbView: OrbView? = null
     @Volatile var debugOrbFrameMs: Float = 0f
     @Volatile var debugOrbFps: Int = 0
-    @Volatile var debugSherpaAsr: SherpaTamilAsr? = null
     private var renderStatus by mutableStateOf("No render started")
     private var selectedVideoUris by mutableStateOf(emptyList<Uri>())
     private var selectedOverlayVideoUris by mutableStateOf(emptyList<Uri>())
@@ -364,8 +364,6 @@ class MainActivity:ComponentActivity(){
         getSharedPreferences("jarvis_watch_learn_v1",MODE_PRIVATE).edit().putBoolean("discard_pending",false).putBoolean("learn_active",false).apply()
         setContent{JarvisApp(JarvisAppState(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFolder={pickWorkspaceFolder.launch(null)},workspaceFolderRevision=workspaceFolderRevision,selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f}))}}
     override fun onDestroy(){
-        debugSherpaAsr?.release()
-        debugSherpaAsr=null
         super.onDestroy()
     }
 }
@@ -470,7 +468,6 @@ private data class JarvisAppState(
     var showCrashSendConfirm by remember{mutableStateOf(false)}
     var auditBusy by remember{mutableStateOf(false)}
     var auditStatus by remember{mutableStateOf("Not run")}
-    val localModel=remember{LocalModelManager(context)}
     val voice=remember{VoiceAvailability(context)}
     val setupPrefs=remember{context.getSharedPreferences("jarvis_setup_wizard_v1",android.content.Context.MODE_PRIVATE)}
     var setupWizardActive by remember{mutableStateOf(false)}
@@ -688,8 +685,6 @@ private data class JarvisAppState(
     val liveTurnDedupeGate=remember{com.kingston.jarvis.voice.LiveTurnDedupeGate()}
     val liveCommandDispatchGate=remember{com.kingston.jarvis.control.LiveCommandDispatchGate()}
     var localCommandLatencyMs by remember{mutableStateOf<Long?>(null)}
-    var localModelStatus by remember{mutableStateOf(localModel.status())}
-    var useLocalModel by remember{mutableStateOf(localModel.enabled())}
     val main=remember{Handler(Looper.getMainLooper())}
     DisposableEffect(cloud,main) {
         cloud.setSessionExpiredListener {
@@ -1876,7 +1871,6 @@ private data class JarvisAppState(
             delay(750)
         }
     }
-    LaunchedEffect(tab){while(tab=="SET"){localModelStatus=localModel.status();useLocalModel=localModel.enabled();delay(1000)}}
     LaunchedEffect(tab){
         while(tab=="DEBUGLOG"){
             diagnosticsText=LiveDiagnosticsLog.snapshot()
@@ -1975,7 +1969,10 @@ private data class JarvisAppState(
                         Text(reply,color=if(reply.contains("failed",true)||reply.contains("incorrect",true)||reply.contains("invalid",true)||reply.contains("not enabled",true))Color(0xFFFFA6A6) else muted,fontSize=11.sp)
                         Spacer(Modifier.height(24.dp))
                     }
-                    "LIVE"->LiveScreen { Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                    "LIVE"->LiveScreen {
+                        val liveTranscriptScroll=rememberScrollState()
+                        LaunchedEffect(liveTranscript){ liveTranscriptScroll.animateScrollTo(liveTranscriptScroll.maxValue) }
+                        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         LiveOrbPanel(
                             mode = mode,
                             animationChoice = animationChoice,
@@ -1991,11 +1988,25 @@ private data class JarvisAppState(
                             Text("LOCAL HISTORY",color=muted,fontSize=9.sp)
                             TextButton(onClick={liveTranscript=emptyList();saveLiveHistory(context,emptyList())},enabled=liveTranscript.isNotEmpty()){Text("CLEAR",color=muted,fontSize=9.sp)}
                         }
-                        Column(Modifier.fillMaxWidth().heightIn(max=104.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                            if(liveTranscript.isEmpty())Text("Tap START to begin a conversation",color=muted,fontSize=11.sp)
-                            liveTranscript.takeLast(4).forEach{(userText,jarvisText)->
-                                Text("YOU: $userText",color=Color.White,fontSize=10.sp)
-                                Text("JARVIS: $jarvisText",color=muted,fontSize=10.sp)
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(min=96.dp,max=220.dp)
+                                .background(Color(0xFF07111E),RoundedCornerShape(22.dp))
+                                .padding(horizontal=10.dp,vertical=10.dp)
+                                .verticalScroll(liveTranscriptScroll),
+                            verticalArrangement=Arrangement.spacedBy(10.dp)
+                        ){
+                            if(liveTranscript.isEmpty())Text("Tap START to begin a conversation",color=muted,fontSize=12.sp)
+                            liveTranscript.takeLast(20).forEach{(userText,jarvisText)->
+                                if(userText.isNotBlank()) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                                    Surface(color=Color(0xFFE6F0FF),shape=RoundedCornerShape(topStart=20.dp,topEnd=20.dp,bottomStart=20.dp,bottomEnd=5.dp),modifier=Modifier.widthIn(max=320.dp)){
+                                        Text(userText,color=Color(0xFF172334),fontSize=15.sp,lineHeight=21.sp,modifier=Modifier.padding(horizontal=15.dp,vertical=11.dp))
+                                    }
+                                }
+                                if(jarvisText.isNotBlank()) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Start){
+                                    Surface(color=Color(0xFF14243A),shape=RoundedCornerShape(topStart=20.dp,topEnd=20.dp,bottomStart=5.dp,bottomEnd=20.dp),modifier=Modifier.widthIn(max=330.dp)){
+                                        Text(jarvisText,color=Color(0xFFF2F6FC),fontSize=15.sp,lineHeight=21.sp,modifier=Modifier.padding(horizontal=15.dp,vertical=11.dp))
+                                    }
+                                }
                             }
                         }
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -2576,23 +2587,14 @@ private data class JarvisAppState(
                         Text(if(authenticated)"Signed in to the cloud brain." else "Signed out.",color=muted,fontSize=11.sp)
                         if(authenticated)Button(onClick={cloud.logout();authenticated=false;tab="LOGIN";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
                         Spacer(Modifier.fillMaxWidth().height(1.dp).background(muted.copy(alpha=.25f)))
-                        Text("OPTIONAL LOCAL MODEL",color=cyan,fontSize=14.sp)
-                        Text("Qwen3.5-0.8B Q4_0 · 563 MB · Apache-2.0",color=Color.White,fontSize=11.sp)
-                        Text(localModelStatus,color=muted,fontSize=10.sp)
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            Button(onClick={localModel.start();localModelStatus="DOWNLOAD QUEUED"},modifier=Modifier.weight(1f),enabled=!localModel.downloaded()&&!localModelStatus.startsWith("DOWNLOADING")&&!localModelStatus.startsWith("DOWNLOAD PENDING")){Text("DOWNLOAD MODEL")}
-                            Button(onClick={localModel.delete();localModelStatus="DELETED · OFF";useLocalModel=false},modifier=Modifier.weight(1f),enabled=localModel.downloaded()||localModelStatus.startsWith("DOWNLOADING")){Text("DELETE")}
-                        }
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-                            Text("Use local model",color=muted,fontSize=11.sp)
-                            Switch(checked=useLocalModel,onCheckedChange={requested->localModel.setEnabled(requested);useLocalModel=localModel.enabled()},enabled=false)
-                        }
-                        Text("Local inference engine is not integrated yet. The switch stays OFF; cloud replies are never silently replaced.",color=muted,fontSize=10.sp)
                         Text("Banking/payment actions: BLOCKED",color=green,fontSize=11.sp)
                     }
                 }
             }
-            if(authenticated) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){listOf("LIVE","CHAT","VOICE","WORKSPACE").forEach{label->TextButton(onClick={tab=label;mode=if(label=="LIVE")0 else if(label=="VOICE")1 else 0}){Text(label,color=if(tab==label)cyan else muted,fontSize=10.sp)}}}
+            if(authenticated) com.kingston.jarvis.ui.JarvisPrimaryNavigation(
+                selectedTab=tab,
+                onTabSelected={label->tab=label;mode=if(label=="LIVE")0 else if(label=="VOICE")1 else 0},
+            )
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){Image(painterResource(R.drawable.kingston_logo),contentDescription="Kingston creator logo",modifier=Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Made by Kingston",color=muted,fontSize=10.sp)}
         }
     }
@@ -2707,8 +2709,8 @@ private fun VideoEditorScreen(
         },modifier=Modifier.fillMaxWidth()){Text("SHARE EXPORTED VIDEO · MANUAL TAP")}
         if(editorMessage.isNotBlank())Text(editorMessage,color=green,fontSize=10.sp)
         Text("Render: $renderStatus",color=Color.White,fontSize=10.sp)
-        Text("Implemented: full multi-clip preview; overlapping Media3 clip transitions (crossfade, zoom, swipe/slide, whip, flash and approximate glitch); animated Tamil/English caption presets with word highlight, outline, shadow and box; trim, speed/transform keyframes, HSL grade, overlays, autosave and undo. Export uses the same timeline.",color=muted,fontSize=10.sp)
-        Text("Still unfinished: automatic beat detection, masks/chroma key, background removal, object tracking, stabilization, advanced noise cleanup, voice corrections, advanced templates and external editor control. Screen recording is not included in the FPS sample recorder.",color=muted,fontSize=10.sp)
+        Text("Implemented: multi-clip preview; Media3 transitions; animated captions; reusable motion-graphics templates (cinematic title, kinetic title, lower third, callout, HUD label and end card); trim, speed/transform keyframes, HSL grade, overlays, autosave and undo. Export uses the same timeline.",color=muted,fontSize=10.sp)
+        Text("Still unfinished: automatic beat detection, masks/chroma key, background removal, object tracking, stabilization, advanced noise cleanup, 3D particle/VFX systems, semantic reference OCR and full external editor control. Screen recording is not included in the FPS sample recorder.",color=muted,fontSize=10.sp)
         Text("Automatic codec selection checks available H.264/HEVC encoders, decoder capabilities, supported frame size/rate and device RAM. Export logs are stored only in app-private storage. Thermal or critical-memory conditions stop the render safely; resume restarts it from the beginning. Real-device codec choice, speed, thermal response and output compatibility remain NEEDS-USER-TEST.",color=cyan,fontSize=10.sp)
     }
 }
@@ -2743,6 +2745,7 @@ private fun VideoClipEditorCard(
         if(end!=null&&end>segment.startMs+1L&&(playheadMs<=segment.startMs||playheadMs>=end))playheadMs=segment.startMs+(end-segment.startMs)/2L
     }
     val splitEnd=segment.endMs?:clipDurationMs
+    val measuredDurationMs=(splitEnd?.minus(segment.startMs)?:0L).coerceAtLeast(0L)
     val activePlayheadMs=playheadMsOverride?:playheadMs
     Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
         Text("VIDEO CLIP ${index+1} · ${segment.uri.lastPathSegment?.takeLast(32)?:"Selected clip"}",color=cyan,fontSize=10.sp)
@@ -2797,6 +2800,52 @@ private fun VideoClipEditorCard(
         segment.timedCaptions.forEachIndexed{captionIndex,caption->
             TimedCaptionEditorCard(caption=caption,onUpdate={changed->val captions=segment.timedCaptions.toMutableList();captions[captionIndex]=changed;val updated=editProject.segments.toMutableList();updated[index]=segment.copy(timedCaptions=captions);onUpdateProject(editProject.copy(segments=updated))},onRemove={val captions=segment.timedCaptions.toMutableList().apply{removeAt(captionIndex)};val updated=editProject.segments.toMutableList();updated[index]=segment.copy(timedCaptions=captions);onUpdateProject(editProject.copy(segments=updated))})
         }
+        OutlinedButton(onClick={
+            val duration=measuredDurationMs
+            if(duration>=3_000L){
+                val title=segment.productName.takeIf{it.isNotBlank()}?:editProject.title.takeIf{it.isNotBlank()}?:"JARVIS"
+                val callouts=segment.suppliedDetails.split(Regex("[,;|\\n]+" )).map{it.trim()}.filter{it.isNotBlank()}.take(5)
+                val pack=MotionGraphicsTemplateLibrary.buildPack(title,callouts,duration,segment.suppliedDetails.takeIf{callouts.isEmpty()}.orEmpty())
+                    .mapIndexed{graphicIndex,graphic->graphic.copy(id="auto-${index+1}-${graphicIndex+1}")}
+                val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionGraphics=pack);onUpdateProject(editProject.copy(segments=updated))
+            }
+        },modifier=Modifier.fillMaxWidth(),enabled=measuredDurationMs>=3_000L){Text("ONE-TAP AUTO MOTION PACK · OPEN + CALLOUTS + END CARD",fontSize=9.sp)}
+        TextButton(onClick={
+            val templateId=MotionGraphicsTemplateLibrary.templateIds[segment.motionGraphics.size % MotionGraphicsTemplateLibrary.templateIds.size]
+            val title=segment.productName.takeIf{it.isNotBlank()}?:editProject.title.takeIf{it.isNotBlank()}?:"JARVIS"
+            val graphic=MotionGraphicsTemplateLibrary.create(templateId,title,segment.suppliedDetails,0L,2_500L).copy(id="$templateId-${segment.motionGraphics.size+1}")
+            val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionGraphics=segment.motionGraphics+graphic);onUpdateProject(editProject.copy(segments=updated))
+        },enabled=segment.motionGraphics.size<8){Text("ADD MOTION GRAPHIC TEMPLATE · ${segment.motionGraphics.size} / 8",color=cyan,fontSize=10.sp)}
+        segment.motionGraphics.forEachIndexed{graphicIndex,graphic->
+            MotionGraphicEditorCard(graphic=graphic,onUpdate={changed->val graphics=segment.motionGraphics.toMutableList();graphics[graphicIndex]=changed;val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionGraphics=graphics);onUpdateProject(editProject.copy(segments=updated))},onRemove={val graphics=segment.motionGraphics.toMutableList().apply{removeAt(graphicIndex)};val updated=editProject.segments.toMutableList();updated[index]=segment.copy(motionGraphics=graphics);onUpdateProject(editProject.copy(segments=updated))})
+        }
+    }
+}
+
+@Composable
+private fun MotionGraphicEditorCard(graphic:MotionGraphic,onUpdate:(MotionGraphic)->Unit,onRemove:()->Unit){
+    Column(Modifier.fillMaxWidth().background(Color(0xFF101E30),RoundedCornerShape(8.dp)).padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        Text("MOTION GRAPHIC · ${graphic.type} · ${graphic.animation}",color=cyan,fontSize=9.sp)
+        OutlinedTextField(value=graphic.text,onValueChange={onUpdate(graphic.copy(text=it))},modifier=Modifier.fillMaxWidth(),label={Text("Graphic title")},singleLine=true)
+        OutlinedTextField(value=graphic.subtitle,onValueChange={onUpdate(graphic.copy(subtitle=it))},modifier=Modifier.fillMaxWidth(),label={Text("Subtitle")},singleLine=true)
+        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            OutlinedTextField(value=graphic.startMs.toString(),onValueChange={v->v.toLongOrNull()?.let{onUpdate(graphic.copy(startMs=it.coerceAtLeast(0L),endMs=graphic.endMs.coerceAtLeast(it+1L)))}},modifier=Modifier.weight(1f),label={Text("Start ms")},singleLine=true)
+            OutlinedTextField(value=graphic.endMs.toString(),onValueChange={v->v.toLongOrNull()?.takeIf{it>graphic.startMs}?.let{onUpdate(graphic.copy(endMs=it))}},modifier=Modifier.weight(1f),label={Text("End ms")},singleLine=true)
+        }
+        Row(verticalAlignment=Alignment.CenterVertically){
+            TextButton(onClick={
+                val animations=MotionGraphicsPlanner.supportedAnimations.toList().sorted()
+                val current=animations.indexOf(graphic.animation.uppercase()).coerceAtLeast(0)
+                onUpdate(graphic.copy(animation=animations[(current+1)%animations.size]))
+            }){Text("ANIMATION · ${graphic.animation} ↻",color=cyan,fontSize=9.sp)}
+            TextButton(onClick=onRemove){Text("REMOVE",color=cyan,fontSize=9.sp)}
+        }
+        Text("SIZE · ${"%.1f".format(graphic.fontScale)}×",color=muted,fontSize=9.sp)
+        Slider(value=graphic.fontScale.coerceIn(0.4f,2.5f),onValueChange={onUpdate(graphic.copy(fontScale=it))},valueRange=0.4f..2.5f)
+        Text("POSITION X · ${"%.2f".format(graphic.positionX)}",color=muted,fontSize=9.sp)
+        Slider(value=graphic.positionX.coerceIn(0f,1f),onValueChange={onUpdate(graphic.copy(positionX=it))},valueRange=0f..1f)
+        Text("POSITION Y · ${"%.2f".format(graphic.positionY)}",color=muted,fontSize=9.sp)
+        Slider(value=graphic.positionY.coerceIn(0f,1f),onValueChange={onUpdate(graphic.copy(positionY=it))},valueRange=0f..1f)
     }
 }
 
@@ -2871,6 +2920,7 @@ private fun HardwareVideoTimelinePreview(segments:List<VideoSegment>,muted:Boole
     val transitionType=segment?.let{if(currentPosition<it.transitionInMs)it.transitionTypeIn else it.transitionTypeOut}?:"NONE"
     val transition=segment?.let{com.kingston.jarvis.media.ClipTransitionPlanner.visual(transitionType,currentPosition,duration,it.transitionInMs,it.transitionOutMs)}
     val caption=segment?.timedCaptions?.firstOrNull{currentPosition>=it.startMs&&currentPosition<=it.endMs}
+    val motionGraphics=segment?.motionGraphics?.filter{currentPosition>=it.startMs&&currentPosition<it.endMs}.orEmpty()
     BoxWithConstraints(Modifier.fillMaxWidth().height(210.dp).background(Color.Black,RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center){
         AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true}},update={it.player=player},modifier=Modifier.fillMaxSize().graphicsLayer{
             alpha=transition?.alpha?:1f;scaleX=transition?.scale?:1f;scaleY=transition?.scale?:1f
@@ -2878,6 +2928,14 @@ private fun HardwareVideoTimelinePreview(segments:List<VideoSegment>,muted:Boole
             rotationZ=transition?.rotationDegrees?:0f
         })
         if((transition?.flashAlpha?:0f)>0f)Box(Modifier.fillMaxSize().background(Color.White.copy(alpha=transition?.flashAlpha?:0f)))
+        motionGraphics.forEach{graphic->
+            val visual=MotionGraphicsPlanner.state(graphic,currentPosition)
+            Text(graphic.text,color=Color(graphic.accentColorArgb),fontSize=(24f*graphic.fontScale).coerceIn(12f,64f).sp,
+                style=TextStyle(shadow=androidx.compose.ui.graphics.Shadow(Color.Black,androidx.compose.ui.geometry.Offset(2f,2f),5f)),
+                modifier=Modifier.offset(x=maxWidth*(graphic.positionX-0.5f),y=maxHeight*(graphic.positionY-0.5f))
+                    .graphicsLayer{alpha=visual.alpha;scaleX=visual.scale;scaleY=visual.scale}
+                    .background(Color(graphic.backgroundColorArgb),RoundedCornerShape(8.dp)).padding(horizontal=10.dp,vertical=6.dp))
+        }
         if(caption!=null){
             val visual=TimedCaptionPlanner.state(caption,currentPosition)
             val previewCaption=remember(caption,currentPosition){

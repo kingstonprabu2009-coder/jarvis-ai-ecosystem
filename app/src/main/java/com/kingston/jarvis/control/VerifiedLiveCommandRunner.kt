@@ -38,7 +38,7 @@ object VerifiedLiveCommandRunner {
             }
         }
         undoPackage = previous
-        return DeviceActionResult("OK")
+        return DeviceActionResult("OK", verified=true)
     }
 
     suspend fun undo(): DeviceActionResult {
@@ -47,14 +47,14 @@ object VerifiedLiveCommandRunner {
             ?: return DeviceActionResult("Undo unavailable: JARVIS Accessibility is not enabled.")
         val target = undoPackage ?: return DeviceActionResult("Undo unavailable: there is no verified JARVIS command to reverse.")
         if (SafetyPolicy.isBlockedPackage(target)) return DeviceActionResult("Undo blocked by JARVIS safety policy.")
-        if (service.activePackageName() == target) { undoPackage = null; return DeviceActionResult("OK") }
+        if (service.activePackageName() == target) { undoPackage = null; return DeviceActionResult("OK", verified=true) }
         val opened = service.safeOpenApp(target)
         if (!opened) return DeviceActionResult("Undo failed: could not restore the previous app.")
         val restored = withTimeoutOrNull(5_000L) {
             while (service.activePackageName() != target) delay(150L)
             true
         } == true
-        if (restored) { undoPackage = null; return DeviceActionResult("OK") }
+        if (restored) { undoPackage = null; return DeviceActionResult("OK", verified=true) }
         return DeviceActionResult("Undo failed: previous app did not return; no further action taken.")
     }
 

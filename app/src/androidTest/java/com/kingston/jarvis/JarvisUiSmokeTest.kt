@@ -157,6 +157,7 @@ class JarvisUiSmokeTest {
         .around(GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
         .around(composeRule)
     private val compose get() = composeRule
+    @Volatile private var testSherpaAsr: com.kingston.jarvis.voice.SherpaTamilAsr? = null
     @get:Rule val perTestTimeout = Timeout(5, TimeUnit.MINUTES)
 
     @Before fun enableIsolatedSmokeSession() {
@@ -187,7 +188,7 @@ class JarvisUiSmokeTest {
     }
 
     private fun awaitAppTamilAsr() {
-        val asr = requireNotNull(compose.activity.debugSherpaAsr) { "App Sherpa ASR instance was not created" }
+        val asr = requireNotNull(testSherpaAsr) { "Instrumentation Sherpa ASR instance was not created" }
         if (!asr.isReady) {
             val done = CountDownLatch(1)
             val result = AtomicReference<String>("ASR initialization callback did not complete")
@@ -610,12 +611,13 @@ class JarvisUiSmokeTest {
     private fun readyTestAsr(): com.kingston.jarvis.voice.SherpaTamilAsr {
         // Each ASR benchmark releases its recognizer in finally; create a fresh instance for
         // the next test instead of trying to prepare an already-disposed native recognizer.
-        compose.activity.debugSherpaAsr?.release()
-        val fresh = com.kingston.jarvis.voice.SherpaTamilAsr(compose.activity.applicationContext)
-        compose.activity.debugSherpaAsr = fresh
+        testSherpaAsr?.release()
+        val testContext = InstrumentationRegistry.getInstrumentation().context
+        val fresh = com.kingston.jarvis.voice.SherpaTamilAsr(testContext)
+        testSherpaAsr = fresh
         awaitAppTamilAsr()
-        return requireNotNull(compose.activity.debugSherpaAsr).also {
-            check(it.isReady) { "App sherpa ASR is not ready" }
+        return requireNotNull(testSherpaAsr).also {
+            check(it.isReady) { "Instrumentation sherpa ASR is not ready" }
         }
     }
 
