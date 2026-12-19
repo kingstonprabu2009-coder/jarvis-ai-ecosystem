@@ -25,6 +25,28 @@ class VoiceSessionGateTest {
         assertTrue(VoiceActivityGate.isSpeech(0.08f))
     }
 
+    @Test fun liveMicKeepsTwoHundredMillisecondsOfPreRollForWordOnsets() {
+        assertEquals(10, LIVE_MIC_PRE_ROLL_FRAMES)
+    }
+
+    @Test fun audioPlaybackDrainWaitsUntilEveryQueuedPcmFrameHasPlayed() {
+        assertFalse(AudioPlaybackDrainPolicy.hasDrained(2_400L, 2_399))
+        assertTrue(AudioPlaybackDrainPolicy.hasDrained(2_400L, 2_400))
+        assertTrue(AudioPlaybackDrainPolicy.hasDrained(2_400L, 2_500))
+    }
+
+    @Test fun audioPlaybackDrainTreatsPlaybackHeadAsUnsigned() {
+        val threeBillionFrames = 3_000_000_000L
+        assertTrue(AudioPlaybackDrainPolicy.hasDrained(threeBillionFrames, threeBillionFrames.toInt()))
+    }
+
+    @Test fun quietConsonantsRemainEligibleAfterSpeechStarts() {
+        assertFalse(VoiceActivityGate.isSpeech(0.018f))
+        assertTrue(VoiceActivityGate.isSpeechContinuation(0.018f))
+        assertFalse(VoiceActivityGate.isSpeechContinuation(0.012f))
+        assertTrue(VoiceActivityGate.isSpeechContinuation(0.025f))
+    }
+
     @Test fun recoverableErrorReturnsToListeningAndForcedStopInvalidatesCallbacks() {
         val gate = VoiceSessionGate()
         val id = gate.start()

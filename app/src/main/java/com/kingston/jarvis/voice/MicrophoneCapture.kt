@@ -15,6 +15,8 @@ import kotlin.math.sqrt
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicLong
 
+internal const val LIVE_MIC_PRE_ROLL_FRAMES = 10 // 200 ms at 20 ms per PCM frame
+
 data class TranscriptCapture(
     val text: String,
     val audioSeconds: Double,
@@ -184,13 +186,13 @@ class MicrophoneCapture {
                     val now = SystemClock.elapsedRealtime()
                     val wasSpeech = detector.hasSpeech
                     val packet = bytes.array()
-                    if (!wasSpeech) { preRoll.addLast(packet); while (preRoll.size > 5) preRoll.removeFirst() }
+                    if (!wasSpeech) { preRoll.addLast(packet); while (preRoll.size > LIVE_MIC_PRE_ROLL_FRAMES) preRoll.removeFirst() }
                     val ended = detector.observe(level, now)
                     if (!wasSpeech && detector.hasSpeech) {
                         streaming = true
                         onSpeechStarted()
                         while (preRoll.isNotEmpty()) emitPcm(preRoll.removeFirst())
-                    } else if (streaming && wasSpeech && VoiceActivityGate.isSpeech(level)) emitPcm(packet)
+                    } else if (streaming && wasSpeech && VoiceActivityGate.isSpeechContinuation(level)) emitPcm(packet)
                     if (ended && streaming) {
                         val speechEndAt = detector.speechEndAtMs ?: now
                         LiveDiagnosticsLog.record("vad_end", "silence_wait_ms=${(now-speechEndAt).coerceAtLeast(0L)} configured_pause_ms=${configuredSilenceMs().coerceIn(500L,3000L)}")

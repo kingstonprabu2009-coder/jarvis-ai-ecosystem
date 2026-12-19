@@ -25,6 +25,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.net.URLEncoder
 
+internal object AudioPlaybackDrainPolicy {
+    fun hasDrained(targetFrames: Long, playbackHeadPosition: Int): Boolean =
+        (playbackHeadPosition.toLong() and 0xFFFF_FFFFL) >= targetFrames
+}
+
 /**
  * Worker mints a short-lived Gemini token; phone audio then streams directly to Gemini.
  * PCM frames are written to AudioTrack as they arrive; no full-turn audio buffer is assembled.
@@ -89,6 +94,8 @@ class GeminiLiveVoiceClient(
         val onFallback: (String) -> Unit,
         val startedAt: Long = android.os.SystemClock.elapsedRealtime(),
         var gotAudio: Boolean = false,
+        var audioFramesWritten: Long = 0L,
+        var completionQueued: Boolean = false,
         var finished: Boolean = false,
         var timeout: Runnable? = null,
         var reconnectAttempts: Int = 0,
@@ -630,7 +637,9 @@ class GeminiLiveVoiceClient(
                     offset += written
                 }
                 if (offset == pcm.size && isCurrent(turn)) {
-                    android.util.Log.i("JarvisGeminiAudio", "audio_chunk_written bytes=$offset state=${output.state} playState=${output.playState} configured_volume=${AudioTrack.getMaxVolume()}")
+                    // AudioTrack.write() only queues PCM; it does not mean the speaker played it.
+                    turn.audioFramesWritten += offset / 2L
+                    android.util.Log.i("JarvisGeminiAudio", "audio_chunk_written bytes=$offset queued_frames=${turn.audioFramesWritten} playback_head=${(output.playbackHeadPosition.toLong() and 0xFFFF_FFFFL)} state=${output.state} playState=${output.playState} configured_volume=${AudioTrack.getMaxVolume()}")
                     val first = synchronized(lock) {
                         if (active !== turn || turn.finished || turn.gotAudio) false
                         else { turn.gotAudio = true; true }
@@ -659,7 +668,9 @@ class GeminiLiveVoiceClient(
         return AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setSampleRate(24_000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(maxOf(minimum, 1_200))
+            // Keep roughly 100 ms of PCM headroom on OEM audio HALs that underrun
+            // with the minimum buffer during bursty WebSocket chunk delivery.
+            .setBufferSizeInBytes(maxOf(minimum, 4_800))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build().also {
                 check(it.state == AudioTrack.STATE_INITIALIZED) { "Gemini AudioTrack initialization failed (state=${it.state}, minBuffer=$minimum)" }
@@ -667,17 +678,43 @@ class GeminiLiveVoiceClient(
                 it.play()
                 track = it
                 val audioManager=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                android.util.Log.i("JarvisGeminiAudio", "AudioTrack started state=${it.state} playState=${it.playState} sampleRate=24000 buffer=${maxOf(minimum, 1_200)} trackVolume=${AudioTrack.getMaxVolume()} mediaVolume=${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)} mode=${audioManager.mode} outputs=${audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString { device -> "${device.type}:${device.productName}" }}")
+                android.util.Log.i("JarvisGeminiAudio", "AudioTrack started state=${it.state} playState=${it.playState} sampleRate=24000 buffer=${maxOf(minimum, 4_800)} trackVolume=${AudioTrack.getMaxVolume()} mediaVolume=${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)} mode=${audioManager.mode} outputs=${audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString { device -> "${device.type}:${device.productName}" }}")
             }
     }
 
     private fun completeAfterQueuedAudio() {
-        val turn = synchronized(lock) { active?.takeIf { !it.finished } } ?: return
+        val turn = synchronized(lock) {
+            val current = active?.takeIf { !it.finished && !it.completionQueued } ?: return
+            // Gemini can repeat terminal metadata; enqueue exactly one drain and prevent
+            // the ordinary reply timeout from racing a long, already-complete playback.
+            current.completionQueued = true
+            current.timeout?.let(main::removeCallbacks)
+            current.timeout = null
+            current
+        }
         audioExecutor.execute {
             if (!isCurrent(turn)) return@execute
             val gotAudio = synchronized(lock) { turn.gotAudio }
-            if (!gotAudio) main.post { failActive("empty_audio") }
-            else main.post {
+            if (!gotAudio) {
+                main.post { failActive("empty_audio") }
+                return@execute
+            }
+
+            // Server turnComplete means all chunks arrived, not that Android finished playing them.
+            // Wait for AudioTrack's playback head before releasing/flushing the stream, otherwise
+            // the final buffered syllables are cut off on devices with a non-trivial HAL buffer.
+            val output = track
+            val targetFrames = turn.audioFramesWritten
+            val drained = output != null && awaitPlaybackDrain(turn, output, targetFrames)
+            if (!isCurrent(turn)) return@execute
+            if (!drained) {
+                LiveDiagnosticsLog.record("audio_playback_drain_timeout", "target_frames=$targetFrames")
+                main.post { failActive("audio_playback_drain_timeout") }
+                return@execute
+            }
+            LiveDiagnosticsLog.record("audio_playback_drained", "frames=$targetFrames")
+            releaseTrack()
+            main.post {
                 synchronized(lock) {
                     if (active !== turn || turn.finished) return@post
                     turn.finished = true
@@ -686,11 +723,34 @@ class GeminiLiveVoiceClient(
                     if (turn.text.isNotBlank()) contextTurns.addLast(turn.text)
                     while (contextTurns.size > 12) contextTurns.removeFirst()
                     reconnectStartedAt = 0L
-                    releaseTrack()
                 }
                 turn.onComplete()
             }
         }
+    }
+
+    private fun awaitPlaybackDrain(turn: Turn, output: AudioTrack, targetFrames: Long): Boolean {
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        val expectedPlaybackMs = targetFrames * 1_000L / 24_000L
+        val deadline = startedAt + maxOf(5_000L, expectedPlaybackMs + 5_000L)
+        while (isCurrent(turn)) {
+            val playedFrames = (output.playbackHeadPosition.toLong() and 0xFFFF_FFFFL)
+            if (AudioPlaybackDrainPolicy.hasDrained(targetFrames, output.playbackHeadPosition)) {
+                LiveDiagnosticsLog.record("audio_playback_head_reached", "frames=$playedFrames elapsed_ms=${android.os.SystemClock.elapsedRealtime()-startedAt}")
+                return true
+            }
+            if (output.state != AudioTrack.STATE_INITIALIZED || android.os.SystemClock.elapsedRealtime() >= deadline) {
+                LiveDiagnosticsLog.record("audio_playback_drain_incomplete", "target_frames=$targetFrames played_frames=$playedFrames play_state=${output.playState}")
+                return false
+            }
+            try {
+                Thread.sleep(8L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+        }
+        return false
     }
 
     private fun failActive(reason: String) {

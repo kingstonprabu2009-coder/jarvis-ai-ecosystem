@@ -142,7 +142,7 @@ test('Gemini Live uses manual VAD, immediate barge-in queue clearing, and voice 
   assert.match(client, /pendingActivityStart/);
   assert.match(client, /clearQueuedAudioWrites\("mic_barge_in"\)/);
   assert.match(client, /AudioAttributes\.USAGE_VOICE_COMMUNICATION/);
-  assert.match(client, /maxOf\(minimum, 1_200\)/);
+  assert.match(client, /maxOf\(minimum, 4_800\)/);
 });
 
 test('primary brain model remains GLM-4.7-flash', async () => {
@@ -160,5 +160,6 @@ test('manual-VAD PCM brackets streamed audio with activityStart and activityEnd'
   assert.doesNotMatch(smoke, /pcm \+= bytes\(/);
   assert.match(client, /put\("activityStart", JSONObject\(\)\)/);
   assert.match(client, /put\("activityEnd", JSONObject\(\)\)/);
-  assert.match(mic, /streaming && wasSpeech && VoiceActivityGate\.isSpeech\(level\)/);
+  assert.match(mic, /streaming && wasSpeech && VoiceActivityGate\.isSpeechContinuation\(level\)/);
+  assert.match(mic, /LIVE_MIC_PRE_ROLL_FRAMES = 10/);
 });
