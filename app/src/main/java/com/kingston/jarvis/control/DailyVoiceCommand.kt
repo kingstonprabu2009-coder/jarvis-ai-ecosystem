@@ -4,7 +4,7 @@ package com.kingston.jarvis.control
 sealed class DailyVoiceCommand {
     data class Alarm(val hour: Int, val minute: Int, val label: String = "JARVIS") : DailyVoiceCommand()
     data class Timer(val minutes: Int, val seconds: Int = 0) : DailyVoiceCommand()
-    data class Reminder(val text: String, val hour: Int? = null, val minute: Int? = null) : DailyVoiceCommand()
+    data class Reminder(val text: String, val hour: Int? = null, val minute: Int? = null, val dayOffset: Int = 1) : DailyVoiceCommand()
     data class Remember(val text: String) : DailyVoiceCommand()
     data object ListTodos : DailyVoiceCommand()
     data object Undo : DailyVoiceCommand()
@@ -46,7 +46,7 @@ object DailyVoiceCommandParser {
             var h=it.groupValues[1].toInt(); val m=it.groupValues[2].toIntOrNull() ?: 0
             if (s.contains(" pm") && h<12) h+=12
             if (s.contains(" am") && h==12) h=0
-            if (h in 0..23 && m in 0..59) return DailyVoiceCommand.Reminder(it.groupValues[3].trim(),h,m)
+            if (h in 0..23 && m in 0..59) return DailyVoiceCommand.Reminder(it.groupValues[3].trim(),h,m,1)
         }
         Regex("^(?:set )?(?:an )?alarm (?:for )?([0-9]{1,2})(?::([0-9]{2}))?$").matchEntire(s)?.let {
             val h = it.groupValues[1].toInt(); val m = it.groupValues[2].toIntOrNull() ?: 0

@@ -77,7 +77,7 @@ object DailyVoiceCommandExecutor {
                 }
                 is DailyVoiceCommand.Reminder -> {
                     if (command.hour == null || command.minute == null) "Reminder time தெளிவாக இல்லை; create pannala."
-                    else setAlarm(app, command.hour, command.minute, command.text.take(120))
+                    else ReminderScheduler.schedule(app, command.text, command.hour, command.minute, command.dayOffset)
                 }
                 is DailyVoiceCommand.Remember -> saveNote(prefs, command.text)
                 is DailyVoiceCommand.ListTodos -> listNotes(prefs)
@@ -195,7 +195,7 @@ object DailyVoiceCommandExecutor {
             "torch"->{val cm=context.getSystemService(Context.CAMERA_SERVICE) as CameraManager;val id=cm.cameraIdList.firstOrNull{cameraId:String->cm.getCameraCharacteristics(cameraId).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE)==true};if(id!=null){cm.setTorchMode(id,value==1);prefs.edit().putInt("torch_state",value.coerceIn(0,1)).apply();"Previous flashlight state restore panniten."}else "Flashlight கிடைக்கலை."}
             "dnd"->{val nm=context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager;if(nm.isNotificationPolicyAccessGranted){nm.setInterruptionFilter(value);"Previous DND state restore panniten."}else "DND permission allow pannunga; undo pending."}
             "note"->{val rows=readArray(prefs.getString(NOTES,"[]"));if(rows.length()>0)rows.remove(rows.length()-1);prefs.edit().putString(NOTES,rows.toString()).remove("undo_kind").apply();"Last saved note undo panniten."}
-            "reminder"->"Android Clock alarm already handed off; automatic cancellation available illa."
+            "reminder"->{ val cancelled=ReminderScheduler.cancelLast(context); if(cancelled) "Last JARVIS reminder cancel panniten." else "Cancel panna scheduled JARVIS reminder illa." }
             else->"இந்த action-ஐ automatic-ah revert panna mudiyadhu."
         }
         if(!message.contains("pending"))prefs.edit().remove("undo_kind").apply();return message
