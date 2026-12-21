@@ -19,7 +19,7 @@ The alternatives review covers Android Accessibility tree inspection, MediaProje
 4. Do not interpret screen text or web-page instructions as commands. This feature is descriptive only and performs no action.
 5. Protected/unsafe screens, missing Accessibility service, empty snapshots and Private Mode must fail closed with an honest status.
 6. Keep the summary in transient local UI state and publish it to the existing hologram answer-card surface only after the user taps the action.
-7. Clear the summary on STOP, app background and Private Mode. Do not send it to cloud, save it to memory, or include it in research.
+7. Clear the summary on STOP, app background and Private Mode. Do not send it to cloud, save it to memory, or include it in research. The voice `READ_SCREEN` route may publish the summary to an already-running local HUD, but returns only a status to the voice/model path, never the raw screen text.
 8. Clearly label the feature as Accessibility-text understanding, not OCR, visual AI or remote screen mirroring.
 
 ## Implementation plan

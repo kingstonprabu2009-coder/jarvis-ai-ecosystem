@@ -253,9 +253,13 @@ object DeviceActionExecutor {
             }
             DeviceCommandType.TYPE_TEXT->if(command.value.isBlank())DeviceActionResult("Tell me what text to type.") else if(service?.safeType(command.value)==true && service.focusedEditableText()==command.value)DeviceActionResult("Typed and verified the requested text in the focused non-password field.", verified = true) else DeviceActionResult("Could not safely type here. Check that a normal text field is focused; password and protected screens are blocked.")
             DeviceCommandType.READ_SCREEN->{
+                val privateMode=context.getSharedPreferences("jarvis_settings_v1",Context.MODE_PRIVATE).getBoolean("private_mode",false)
                 val snapshot=service?.captureAgentSnapshot()?:return DeviceActionResult("Could not read this screen safely. Check Accessibility permission and make sure the current screen is not protected.")
-                val summary=com.kingston.jarvis.agent.ScreenUnderstandingPolicy.summarize(snapshot)
-                DeviceActionResult(summary.text,sensitive=true,verified=true)
+                val summary=com.kingston.jarvis.agent.ScreenUnderstandingPolicy.summarize(snapshot,privateMode)
+                    ?:return DeviceActionResult("Local screen understanding is unavailable in Private Mode or on this protected/stale screen.")
+                if(!com.kingston.jarvis.control.HologramOverlayService.isRunning())return DeviceActionResult("Safe local screen snapshot captured. Open Settings and use UNDERSTAND CURRENT SCREEN to view it; screen text was not sent to cloud.")
+                com.kingston.jarvis.control.HologramOverlayService.publishVoiceAnswer(summary)
+                DeviceActionResult("Displayed a local screen summary card. Screen text was not sent to cloud.",verified=true)
             }
             DeviceCommandType.READ_DASHBOARD->{
                 val text=service?.readDashboardSnapshot()?:return accessibilityMissing()
