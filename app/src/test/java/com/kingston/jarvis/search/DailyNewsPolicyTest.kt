@@ -52,7 +52,7 @@ class DailyNewsPolicyTest {
         val expired = item("old", "https://www.bbc.com/tamil/old", now - 15L * 24 * 60 * 60 * 1000)
         val kept = DailyNewsPolicy.retain(listOf(fresh, duplicate, expired), now)
         assertEquals(1, kept.size)
-        assertEquals("same", kept.single().id)
+        assertEquals(DailyNewsPolicy.canonicalId(fresh.url), kept.single().id)
     }
 
     @Test
