@@ -80,6 +80,24 @@ class VideoExportRuntimeTest {
         assertTrue(VideoExportVerificationPolicy.error(1080,1920,10_000,1920,1080,90,0)!!.contains("duration"))
     }
 
+    @Test fun outputSampleTimesCoverStartMiddleAndEndWithoutDuplicates() {
+        assertEquals(listOf(0L,5_000L,9_999L),VideoExportVerificationPolicy.sampleTimes(10_000L))
+        assertEquals(listOf(0L),VideoExportVerificationPolicy.sampleTimes(1L))
+        assertTrue(VideoExportVerificationPolicy.sampleTimes(0L).isEmpty())
+    }
+
+    @Test fun outputStreamValidationRequiresVideoAndDecodableFrame() {
+        assertTrue(VideoExportVerificationPolicy.streamError(false,false,false,1,3)!!.contains("video stream"))
+        assertTrue(VideoExportVerificationPolicy.streamError(true,false,false,0,3)!!.contains("frame could be decoded"))
+        assertNull(VideoExportVerificationPolicy.streamError(true,false,false,1,3))
+    }
+
+    @Test fun outputStreamValidationRequiresAudioOnlyForAnExplicitSfxMix() {
+        assertTrue(VideoExportVerificationPolicy.streamError(true,true,false,2,3)!!.contains("audio track"))
+        assertNull(VideoExportVerificationPolicy.streamError(true,false,false,2,3))
+        assertNull(VideoExportVerificationPolicy.streamError(true,true,true,2,3))
+    }
+
     @Test fun lowStoragePreflightRejectsInsufficientSpace() {
         assertFalse(VideoExportPreflight.hasEnoughSpace(100L,101L))
         assertTrue(VideoExportPreflight.hasEnoughSpace(101L,101L))

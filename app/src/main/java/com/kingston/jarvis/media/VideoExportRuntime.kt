@@ -199,6 +199,18 @@ object VideoExportVerificationPolicy {
             else -> null
         }
     }
+
+    fun sampleTimes(durationMs:Long):List<Long>{
+        if(durationMs<=0L)return emptyList()
+        return listOf(0L,durationMs/2L,(durationMs-1L).coerceAtLeast(0L)).distinct().sorted()
+    }
+
+    fun streamError(hasVideoTrack:Boolean,expectedAudioTrack:Boolean,hasAudioTrack:Boolean,decodedSampleCount:Int,requestedSampleCount:Int):String?=when{
+        !hasVideoTrack->"Export verification failed: the output has no video stream."
+        expectedAudioTrack&&!hasAudioTrack->"Export verification failed: an audio track was expected from the selected SFX mix but is missing."
+        requestedSampleCount<=0||decodedSampleCount<=0->"Export verification failed: no representative video frame could be decoded."
+        else->null
+    }
 }
 
 object VideoExportSafety {

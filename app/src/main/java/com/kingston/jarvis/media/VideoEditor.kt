@@ -54,7 +54,7 @@ import java.io.File
 
 data class SpeedKeyframe(val timeMs:Long,val speed:Float)
 data class VideoExportResult(val file:File,val mediaStoreUri:Uri?)
-private data class VideoOutputCheck(val durationMs:Long,val error:String?=null,val actualFps:Int?=null,val actualMime:String?=null)
+private data class VideoOutputCheck(val durationMs:Long,val error:String?=null,val actualFps:Int?=null,val actualMime:String?=null,val audioTrackPresent:Boolean=false,val decodedSampleCount:Int=0,val sampleCount:Int=0)
 
 private data class ActiveVideoExport(
     val transformer: Transformer,
@@ -352,7 +352,7 @@ class VideoEditor(private val context:Context){
                     }.getOrNull()
                     Thread({
                         try {
-                        val verification = verifyOutput(output, width, height, estimatedDurationMs)
+                        val verification = verifyOutput(output, width, height, estimatedDurationMs, audioTracks.isNotEmpty())
                         if (verification.error != null) {
                             VideoExportSpeedLog.write(context, choice, verification.durationMs.takeIf { it > 0L } ?: estimatedDurationMs, renderMs, actualEncoder, null, "VERIFY_FAILED")
                             output.delete(); journal.fail()
@@ -367,7 +367,7 @@ class VideoEditor(private val context:Context){
                             val published=publishToMediaStore(output)
                             Handler(Looper.getMainLooper()).post {
                                 releaseProcessLock()
-                                onProgress(if(published!=null)"Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} export saved to Movies/JARVIS · ${output.length()} bytes · ${renderMs} ms$audioWarningSuffix" else "Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} export saved in app exports · ${output.length()} bytes · ${renderMs} ms$audioWarningSuffix")
+                                onProgress(if(published!=null)"Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} · decoded frames ${verification.decodedSampleCount}/${verification.sampleCount} · audio track ${if(verification.audioTrackPresent)"present" else "absent"} · export saved to Movies/JARVIS · ${output.length()} bytes · ${renderMs} ms$audioWarningSuffix" else "Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} · decoded frames ${verification.decodedSampleCount}/${verification.sampleCount} · audio track ${if(verification.audioTrackPresent)"present" else "absent"} · export saved in app exports · ${output.length()} bytes · ${renderMs} ms$audioWarningSuffix")
                                 onFinished(Result.success(VideoExportResult(output,published)))
                             }
                         }
@@ -433,7 +433,7 @@ class VideoEditor(private val context:Context){
         VideoExportActive.current?.let{it.handler.removeCallbacks(it.monitor)}
     }
 
-    private fun verifyOutput(file:File,width:Int,height:Int,expectedDurationMs:Long):VideoOutputCheck{
+    private fun verifyOutput(file:File,width:Int,height:Int,expectedDurationMs:Long,expectedAudioTrack:Boolean):VideoOutputCheck{
         if(!file.isFile||file.length()<=0L)return VideoOutputCheck(0L,"Export output file is missing or empty.")
         val retriever=MediaMetadataRetriever()
         return try{
@@ -442,21 +442,42 @@ class VideoEditor(private val context:Context){
             val encodedWidth=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()?:0
             val encodedHeight=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?:0
             val rotation=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()?:0
-            val actualWidth=if(rotation%180!=0)encodedHeight else encodedWidth
-            val actualHeight=if(rotation%180!=0)encodedWidth else encodedHeight
-            val error=VideoExportVerificationPolicy.error(width,height,expectedDurationMs,encodedWidth,encodedHeight,rotation,duration)
+            val metadataError=VideoExportVerificationPolicy.error(width,height,expectedDurationMs,encodedWidth,encodedHeight,rotation,duration)
+            val sampleTimes=VideoExportVerificationPolicy.sampleTimes(duration)
+            var decodedSampleCount=0
+            sampleTimes.forEach{timeMs->
+                val frame=runCatching{
+                    if(Build.VERSION.SDK_INT>=27)retriever.getScaledFrameAtTime(timeMs*1000L,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,64,36)
+                    else retriever.getFrameAtTime(timeMs*1000L,MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }.getOrNull()
+                if(frame!=null){
+                    try{if(frame.width>0&&frame.height>0)decodedSampleCount++}
+                    finally{runCatching{frame.recycle()}}
+                }
+            }
             val extractor=MediaExtractor()
+            var hasVideoTrack=false
+            var hasAudioTrack=false
             var actualMime:String?=null
-            val actualFps=runCatching {
+            var actualFps:Int?=null
+            try{
                 extractor.setDataSource(file.absolutePath)
-                val track=(0 until extractor.trackCount).firstOrNull { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/")==true } ?: return@runCatching null
-                val format=extractor.getTrackFormat(track)
-                actualMime=format.getString(MediaFormat.KEY_MIME)
-                if(format.containsKey(MediaFormat.KEY_FRAME_RATE))format.getInteger(MediaFormat.KEY_FRAME_RATE).takeIf{it>0} else null
-            }.getOrNull()
-            runCatching{extractor.release()}
-            VideoOutputCheck(duration,error,actualFps,actualMime)
-        }catch(error:Exception){VideoOutputCheck(0L,"Export verification failed: ${error.message?:"could not read output metadata"}.")}
+                for(index in 0 until extractor.trackCount){
+                    val format=extractor.getTrackFormat(index)
+                    val mime=format.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if(mime.startsWith("video/")){
+                        hasVideoTrack=true
+                        if(actualMime==null){
+                            actualMime=mime
+                            actualFps=if(format.containsKey(MediaFormat.KEY_FRAME_RATE))format.getInteger(MediaFormat.KEY_FRAME_RATE).takeIf{it>0}else null
+                        }
+                    }
+                    if(mime.startsWith("audio/"))hasAudioTrack=true
+                }
+            }finally{runCatching{extractor.release()}}
+            val streamError=VideoExportVerificationPolicy.streamError(hasVideoTrack,expectedAudioTrack,hasAudioTrack,decodedSampleCount,sampleTimes.size)
+            VideoOutputCheck(duration,metadataError?:streamError,actualFps,actualMime,hasAudioTrack,decodedSampleCount,sampleTimes.size)
+        }catch(error:Exception){VideoOutputCheck(0L,"Export verification failed: ${error.message?:"could not read or decode output metadata"}.")}
         finally{runCatching{retriever.release()}}
     }
 
