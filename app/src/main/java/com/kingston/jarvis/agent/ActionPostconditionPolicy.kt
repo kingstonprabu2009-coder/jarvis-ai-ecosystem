@@ -1,7 +1,15 @@
 package com.kingston.jarvis.agent
 
 /** Postconditions are evaluated against a fresh snapshot, never against the action's own success flag. */
-data class ActionCheckpoint(val actionId: String, val packageName: String, val expectedAnyLabel: Set<String>, val beforeFingerprint: String, val attempts: Int = 0)
+data class ActionCheckpoint(
+    val actionId: String,
+    val packageName: String,
+    val expectedAnyLabel: Set<String>,
+    val beforeFingerprint: String,
+    val attempts: Int = 0,
+    val beforeRevision: Long = -1L,
+    val beforeCapturedAtElapsedMs: Long = -1L
+)
 enum class PostconditionResult { VERIFIED, NO_CHANGE, WRONG_PACKAGE, STALE_OR_INVALID }
 
 data class RecoveryDecision(val retry: Boolean, val checkpointRequired: Boolean, val reason: String)
@@ -10,13 +18,17 @@ object ActionPostconditionPolicy {
     const val MAX_RECOVERY_ATTEMPTS = 2
     fun verify(checkpoint: ActionCheckpoint, after: ScreenSnapshot): PostconditionResult = when {
         checkpoint.actionId.isBlank() || checkpoint.packageName.isBlank() || checkpoint.beforeFingerprint.isBlank() -> PostconditionResult.STALE_OR_INVALID
+        !after.ref.isUsable() -> PostconditionResult.STALE_OR_INVALID
         after.ref.packageName != checkpoint.packageName -> PostconditionResult.WRONG_PACKAGE
+        checkpoint.beforeRevision >= 0L && after.ref.revision <= checkpoint.beforeRevision -> PostconditionResult.STALE_OR_INVALID
+        checkpoint.beforeCapturedAtElapsedMs >= 0L && after.ref.capturedAtElapsedMs < checkpoint.beforeCapturedAtElapsedMs -> PostconditionResult.STALE_OR_INVALID
         after.ref.fingerprint == checkpoint.beforeFingerprint -> PostconditionResult.NO_CHANGE
-        checkpoint.expectedAnyLabel.isEmpty() || after.visibleLabels.any { label -> checkpoint.expectedAnyLabel.any { it.equals(label, true) } } -> PostconditionResult.VERIFIED
+        checkpoint.expectedAnyLabel.isNotEmpty() && after.visibleLabels.any { label -> checkpoint.expectedAnyLabel.any { it.equals(label, true) } } -> PostconditionResult.VERIFIED
         else -> PostconditionResult.NO_CHANGE
     }
     fun verifyTransition(before: ScreenSnapshot, after: ScreenSnapshot): PostconditionResult = when {
         !before.ref.isUsable() || !after.ref.isUsable() -> PostconditionResult.STALE_OR_INVALID
+        after.ref.revision <= before.ref.revision || after.ref.capturedAtElapsedMs < before.ref.capturedAtElapsedMs -> PostconditionResult.STALE_OR_INVALID
         before.ref.fingerprint == after.ref.fingerprint -> PostconditionResult.NO_CHANGE
         else -> PostconditionResult.VERIFIED
     }

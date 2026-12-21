@@ -279,7 +279,14 @@ class JarvisAccessibilityService:AccessibilityService(){
    if(!isSafeWindow())return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
    val after=captureAgentSnapshot()
    if(after!=null){
-    val checkpoint=com.kingston.jarvis.agent.ActionCheckpoint("tap:${label.take(48)}",expected.packageName,expectedPostconditionLabels,expected.fingerprint)
+    val checkpoint=com.kingston.jarvis.agent.ActionCheckpoint(
+     actionId="tap:${label.take(48)}",
+     packageName=expected.packageName,
+     expectedAnyLabel=expectedPostconditionLabels,
+     beforeFingerprint=expected.fingerprint,
+     beforeRevision=expected.revision,
+     beforeCapturedAtElapsedMs=expected.capturedAtElapsedMs
+    )
     when(com.kingston.jarvis.agent.ActionPostconditionPolicy.verify(checkpoint,after)){
      com.kingston.jarvis.agent.PostconditionResult.VERIFIED -> return com.kingston.jarvis.agent.AgentTapOutcome.ACCEPTED_VISIBLE_CHANGE
      com.kingston.jarvis.agent.PostconditionResult.WRONG_PACKAGE,com.kingston.jarvis.agent.PostconditionResult.STALE_OR_INVALID -> return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
