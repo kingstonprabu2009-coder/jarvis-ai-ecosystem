@@ -96,7 +96,7 @@ object DailyNewsScheduler {
 }
 
 private object DailyNewsNotifier {
-    private const val CHANNEL = "jarvis_daily_news"
+    private const val CHANNEL = "jarvis_daily_news_silent_v1"
     private const val NOTIFICATION_ID = 73021
 
     fun show(context: Context, items: List<DailyNewsItem>) {
@@ -104,7 +104,12 @@ private object DailyNewsNotifier {
         if (!allowed || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "JARVIS Daily News", NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(CHANNEL, "JARVIS Daily News · Silent", NotificationManager.IMPORTANCE_LOW).apply {
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
+                setShowBadge(false)
+            }
         )
         val digest = DailyNewsPolicy.tamilDigest(items)
         val intent = PendingIntent.getActivity(
@@ -119,7 +124,9 @@ private object DailyNewsNotifier {
             .setStyle(NotificationCompat.BigTextStyle().bigText(digest))
             .setContentIntent(intent)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
             .build()
         runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification) }
     }

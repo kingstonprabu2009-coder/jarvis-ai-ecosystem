@@ -19,7 +19,7 @@ Collect a small daily digest from free, public, unauthenticated Tamil-language R
 8. News collection and digest creation do not require approval. Promoting an item into memory, knowledge, learning, training, or settings remains a separate explicit user-approved action and is not part of this feature.
 9. Store the source URL with each item. Deduplicate by normalized canonical URL. Automatically delete records older than 14 days and cap storage to 200 items.
 10. Produce a short Tamil digest using the Tamil text supplied by Tamil-language feeds and a fixed Tamil presentation template. Do not call a paid API or translate through a remote model.
-11. Show the latest digest in a JARVIS hologram-style card/screen and issue a daily notification when notifications are allowed. If notification permission is absent, retain the in-app digest and show a permission-neutral status; do not repeatedly prompt.
+11. Show the latest digest in a JARVIS hologram-style card/screen and issue a daily silent, low-priority notification when notifications are allowed. The notification must not sound, vibrate or show a heads-up interruption. If notification permission is absent, retain the in-app digest and show a permission-neutral status; do not repeatedly prompt.
 12. Handle unavailable feeds independently. Bound response size, connection/read timeouts, item count, retries, and stored bytes. One bad feed must not prevent other feeds from being processed.
 13. ON/OFF, topic, time, Wi-Fi, battery, and charging setting changes must reschedule/cancel unique work safely. Reboot/process restart must not lose the schedule.
 14. Private Mode pauses/cancels collection. Turning Private Mode off may resume only if the user's Daily News setting remains ON.
@@ -37,7 +37,7 @@ Collect a small daily digest from free, public, unauthenticated Tamil-language R
 - Add a separate `DailyNewsStore`; do not mix news with the existing approval-gated `SearchStore` staging queue.
 - Add bounded RSS fetch/parser for the allowlisted Tamil feeds only.
 - Add `DailyNewsWorker` + unique WorkManager scheduler with user-selected constraints and daily local-time rescheduling.
-- Add notification channel with permission-safe delivery.
+- Add a silent, low-priority notification channel with permission-safe delivery.
 - Add Compose Daily News screen with settings, latest digest, source links and status; link it from Workspace.
 - Show the latest digest in a hologram-style card without making it an instruction source.
 - Add JVM tests for validation, URL host restrictions, deduplication, retention, time scheduling, malformed feed safety and notification-summary formatting.
@@ -74,3 +74,5 @@ Collect a small daily digest from free, public, unauthenticated Tamil-language R
 - GitHub CI run `50774612864`: PASS, 343/343 JUnit, 0 failures, 0 errors, 0 skipped.
 - Android compile and cloud-worker checks passed. APK build/deploy/D1 jobs were skipped.
 - RSS endpoint live-fetch, notification delivery and WorkManager timing on the physical phone: NOT TESTED.
+
+- Notification channel hardened to silent/low priority to avoid interrupting active phone use; GitHub CI verification pending.
