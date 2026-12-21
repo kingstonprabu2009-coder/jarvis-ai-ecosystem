@@ -289,6 +289,8 @@ class HologramOverlayService : Service() {
         private const val KEY_X = "x"
         private const val KEY_Y = "y"
         private const val ACTION_STOP = "com.kingston.jarvis.hud.STOP"
+        private const val ACTION_SENSITIVE_SCREEN = "com.kingston.jarvis.hud.SENSITIVE_SCREEN"
+        private const val EXTRA_SENSITIVE = "com.kingston.jarvis.hud.extra.SENSITIVE"
         @Volatile private var instance: HologramOverlayService? = null
 
         fun isRunning(): Boolean = instance != null
