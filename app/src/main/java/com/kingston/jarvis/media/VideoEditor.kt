@@ -288,7 +288,7 @@ class VideoEditor(private val context:Context){
                         // Register a unity-channel-count matrix for common mono through 7.1 inputs.
                         // Scaling the identity matrix applies the track gain without changing layout.
                         for(channels in 1..8){
-                            AudioTrackPlanner.identityCoefficients(channels,gain)?.let { coefficients ->
+                            AudioTrackPlanner.balanceCoefficients(channels,gain,track.pan)?.let { coefficients ->
                                 putChannelMixingMatrix(ChannelMixingMatrix(channels,channels,coefficients))
                             }
                         }

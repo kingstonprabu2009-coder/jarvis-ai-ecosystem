@@ -32,6 +32,32 @@ class AudioTrackPlannerTest {
     }
 
     @Test
+    fun panBoundsClampAndNonFiniteValuesReturnCenter() {
+        assertEquals(-1f, AudioTrackPlanner.normalizedPan(-4f))
+        assertEquals(1f, AudioTrackPlanner.normalizedPan(4f))
+        assertEquals(0f, AudioTrackPlanner.normalizedPan(Float.NaN))
+        assertEquals(0f, AudioTrackPlanner.normalizedPan(Float.POSITIVE_INFINITY))
+    }
+
+    @Test
+    fun stereoBalanceAttenuatesOppositeChannelWithoutBoosting() {
+        assertEquals(listOf(1f, 0f, 0f, 0.5f), AudioTrackPlanner.balanceCoefficients(2, 1f, -0.5f)!!.toList())
+        assertEquals(listOf(0.5f, 0f, 0f, 1f), AudioTrackPlanner.balanceCoefficients(2, 1f, 0.5f)!!.toList())
+    }
+
+    @Test
+    fun balanceCombinesWithTrackGainAndPreservesCenterAndSurroundChannels() {
+        assertEquals(listOf(0.8f, 0f, 0f, 0.4f), AudioTrackPlanner.balanceCoefficients(2, 0.8f, -0.5f)!!.toList())
+        assertEquals(listOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f), AudioTrackPlanner.balanceCoefficients(4, 1f, -1f)!!.toList())
+    }
+
+    @Test
+    fun monoSourcesRemainCenteredForAnyPanValue() {
+        assertEquals(listOf(0.7f), AudioTrackPlanner.balanceCoefficients(1, 0.7f, 1f)!!.toList())
+        assertEquals(listOf(0.7f), AudioTrackPlanner.balanceCoefficients(1, 0.7f, -1f)!!.toList())
+    }
+
+    @Test
     fun headroomIsCalculatedOnlyFromAudibleTracks() {
         val tracks = listOf(track("muted", gain = 1f, muted = true), track("voice", gain = 0.8f), track("music", gain = 0.8f))
         val audible = AudioTrackPlanner.audibleTracks(tracks)

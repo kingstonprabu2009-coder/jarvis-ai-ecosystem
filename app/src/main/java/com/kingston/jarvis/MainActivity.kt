@@ -3099,6 +3099,14 @@ private fun VideoEditorScreen(
                     tracks[trackIndex]=track.copy(gain=AudioTrackPlanner.normalizedGain(value))
                     onUpdateProject(editProject.copy(audioTracks=tracks,sfxUris=tracks.flatMap{it.clips}))
                 },valueRange=0f..1f)
+                val pan=AudioTrackPlanner.normalizedPan(track.pan)
+                Text("STEREO BALANCE · ${when{pan < -0.01f -> "LEFT ${(kotlin.math.abs(pan)*100).toInt()}%";pan > 0.01f -> "RIGHT ${(pan*100).toInt()}%";else -> "CENTER"}}",color=cyan,fontSize=9.sp)
+                Slider(value=pan,onValueChange={value->
+                    val tracks=AudioTrackPlanner.effectiveTracks(editProject).toMutableList()
+                    tracks[trackIndex]=track.copy(pan=AudioTrackPlanner.normalizedPan(value))
+                    onUpdateProject(editProject.copy(audioTracks=tracks,sfxUris=tracks.flatMap{it.clips}))
+                },valueRange=-1f..1f,steps=39)
+                Text("Mono sources remain centered · export balance only; live preview mix is not wired.",color=muted,fontSize=8.sp)
                 Text("PER-CLIP FADE IN · ${com.kingston.jarvis.media.AudioEnvelopePlanner.boundedFadeMs(track.fadeInMs)} ms",color=muted,fontSize=9.sp)
                 Slider(value=com.kingston.jarvis.media.AudioEnvelopePlanner.boundedFadeMs(track.fadeInMs).toFloat(),onValueChange={value->
                     val tracks=AudioTrackPlanner.effectiveTracks(editProject).toMutableList()

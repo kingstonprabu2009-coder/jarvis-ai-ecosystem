@@ -41,7 +41,7 @@ data class VideoEditProject(
     val vfxGraphs:List<VfxGraph> = emptyList()
 )
 
-data class AudioTrack(val name:String,val clips:List<Uri>,val gain:Float=1f,val fadeInMs:Long=0L,val fadeOutMs:Long=0L,val muted:Boolean=false,val soloed:Boolean=false)
+data class AudioTrack(val name:String,val clips:List<Uri>,val gain:Float=1f,val fadeInMs:Long=0L,val fadeOutMs:Long=0L,val muted:Boolean=false,val soloed:Boolean=false,val pan:Float=0f)
 data class VideoTrack(val name:String,val segments:List<VideoSegment>,val offsetMs:Long=0L,val opacity:Float=0.85f,val scale:Float=0.38f)
 data class TimedCaption(
     val text:String,val startMs:Long,val endMs:Long,val animation:String="FADE",val positionX:Float=0f,val positionY:Float=-0.76f,val fontScale:Float=1f,
@@ -231,6 +231,21 @@ object AudioTrackPlanner {
         if(channels !in 1..8)return null
         val safeGain=normalizedGain(gain)
         return FloatArray(channels*channels){index->if(index/channels==index%channels)safeGain else 0f}
+    }
+    fun normalizedPan(pan:Float):Float = if(pan.isFinite())pan.coerceIn(-1f,1f) else 0f
+    /** Static stereo balance. Mono stays centered; center/surround channels are never attenuated. */
+    fun balanceCoefficients(channels:Int,gain:Float,pan:Float):FloatArray? {
+        if(channels !in 1..8)return null
+        val safeGain=normalizedGain(gain)
+        if(channels==1)return floatArrayOf(safeGain)
+        val safePan=normalizedPan(pan)
+        val leftGain=if(safePan>0f)1f-safePan else 1f
+        val rightGain=if(safePan<0f)1f+safePan else 1f
+        return FloatArray(channels*channels){index->
+            val input=index/channels
+            val output=index%channels
+            if(input!=output)0f else safeGain*when(input){0->leftGain;1->rightGain;else->1f}
+        }
     }
     fun parallelTrackCount(trackClipCounts:List<Int>,legacyClipCount:Int):Int {
         val active=trackClipCounts.count{it>0}
