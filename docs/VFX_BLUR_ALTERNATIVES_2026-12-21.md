@@ -1,0 +1,20 @@
+# VFX Blur Node — Alternatives Review
+
+Date: 2026-12-21. API/manual/source review only; no closed app was decompiled and no third-party implementation is copied.
+
+| # | Alternative / source | Working model | UI/settings | Failure handling / limits | Licence / decision |
+|---|---|---|---|---|---|
+| 1 | AndroidX Media3 `GaussianBlur` — https://developer.android.com/reference/androidx/media3/effect/GaussianBlur | `SeparableConvolution` applies horizontal then vertical Gaussian passes; `sigma` controls blur width in pixels. | JARVIS can expose one bounded sigma slider and an export-ready graph state. | GPU/frame processor failures must fail export clearly; sigma must be finite and bounded. API is marked `@UnstableApi`. | Apache-2.0 Media3 already in app; chosen, no new dependency. |
+| 2 | Media3 `GaussianBlurWithFrameOverlaid` — https://developer.android.com/reference/androidx/media3/effect/GaussianBlurWithFrameOverlaid | Blurs a background copy while overlaying a sharper frame. | Intended for blurred-background layouts, not a general blur slider. | Adds more compositing and scaling work; avoid claiming a background-fill effect from a simple blur node. | Apache-2.0; considered but not chosen for the basic node. |
+| 3 | FFmpeg `gblur` — https://www.ffmpeg.org/ffmpeg-filters.html | Gaussian blur filter supports horizontal/vertical sigma and steps. | CLI parameters and filter graphs, no JARVIS-native UI. | Filter syntax/build availability varies; large sigma costs processing time. | LGPL/GPL build-dependent; analysis only, no binary added. |
+| 4 | OpenGL ES / GLSL separable blur | Two-pass shader convolution with bounded kernel radius. | Custom shader uniforms and GPU render controls. | Device GPU limits, texture sizes, precision and shader compile errors require fallback/cleanup. | No third-party licence issue if original; Media3 already supplies the primitive, so custom shader is unnecessary. |
+| 5 | Kdenlive / MLT blur effects — https://docs.kdenlive.org/en/effects_and_filters/video_effects/blur_and_sharpen.html | Clip/track effect stack delegates to MLT/avfilter implementations. | Effect stack, presets, keyframes and per-clip parameters. | Runtime filter support varies; effect order matters. | GPL-family; analysis-only, no code copied. |
+| 6 | Blender compositor blur — https://docs.blender.org/manual/en/latest/compositing/types/filter/blur.html | Node-based Gaussian/box/fast-Gaussian blur in compositor graph. | Node editor, X/Y size, relative/absolute controls. | Render memory/time rises with resolution and kernel; node graph can be complex. | GPL; analysis-only. |
+| 7 | Natron blur nodes — https://natron.readthedocs.io/en/rb-2.5/plugins/fr.inria.openfx.GaussianBlur.html | OpenFX Gaussian blur node with per-axis size and edge behavior. | Node graph and viewer with parameters. | Plugin/version compatibility and render cost require explicit validation. | GPL-family; analysis-only. |
+| 8 | DaVinci Resolve blur effects — https://www.blackmagicdesign.com/products/davinciresolve | Built-in blur tools are GPU-accelerated and can be keyframed. | Inspector/Color/Fusion controls and render cache. | GPU memory, node order and project settings affect output. | Proprietary; documentation only, no decompilation. |
+| 9 | Remotion — https://www.remotion.dev/docs | React/CSS blur can be animated in a frame-driven render. | Code-based parameters and composition timeline. | Browser rendering and frame capture costs; not a native Android runtime. | MIT; reference only. |
+| 10 | MoviePy — https://zulko.github.io/moviepy/ | Frame transforms can apply blur filters programmatically. | Python API, custom UI required. | CPU cost and memory rise with frame count/resolution; processing may be slow. | MIT; reference only, no Python runtime. |
+
+## JARVIS decision
+
+Use the existing Media3 `GaussianBlur` effect behind the existing bounded VFX graph. Add one `BLUR` node with a finite sigma range of 0.5–16 px and a default of 4 px. Keep the graph local and non-destructive. Do not add a shader, binary, service or dependency. Export preview parity is not claimed until separately implemented and phone-tested.

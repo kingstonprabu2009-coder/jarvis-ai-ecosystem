@@ -3022,6 +3022,13 @@ private fun VideoEditorScreen(
             OutlinedButton(onClick={onUpdateProject(editProject.copy(vfxGraphs=editProject.vfxGraphs+VfxGraph(listOf(VfxNode("in",VfxNodeType.INPUT),VfxNode("transform",VfxNodeType.TRANSFORM,listOf("in"),mapOf("scale" to 1.08f,"x" to 0f,"y" to 0f)),VfxNode("out",VfxNodeType.OUTPUT,listOf("transform"))),"out")))},modifier=Modifier.weight(1f),enabled=editProject.vfxGraphs.size<8){Text("ADD TRANSFORM")}
             OutlinedButton(onClick={onUpdateProject(editProject.copy(vfxGraphs=editProject.vfxGraphs.dropLast(1)))},modifier=Modifier.weight(1f),enabled=editProject.vfxGraphs.isNotEmpty()){Text("REMOVE LAST")}
         }
+        val existingBlurNode=editProject.vfxGraphs.firstOrNull{graph->graph.nodes.any{it.type==VfxNodeType.BLUR}}?.nodes?.firstOrNull{it.type==VfxNodeType.BLUR}
+        OutlinedButton(onClick={onUpdateProject(editProject.copy(vfxGraphs=editProject.vfxGraphs+VfxGraphRuntime.blurGraph()))},modifier=Modifier.fillMaxWidth(),enabled=existingBlurNode==null&&editProject.vfxGraphs.size<8){Text("ADD GAUSSIAN BLUR · EXPORT")}
+        if(existingBlurNode!=null){
+            Text("Gaussian blur · ${"%.1f".format(VfxGraphRuntime.normalizedBlurSigma(existingBlurNode.parameters["sigma"]?:4f))} px sigma",color=Color.White,fontSize=10.sp)
+            Slider(value=VfxGraphRuntime.normalizedBlurSigma(existingBlurNode.parameters["sigma"]?:4f),valueRange=0.5f..16f,onValueChange={sigma->onUpdateProject(editProject.copy(vfxGraphs=VfxGraphRuntime.withBlur(editProject.vfxGraphs,sigma)))})
+        }
+        Text("VFX graphs apply during export; live preview parity is not available yet.",color=muted,fontSize=9.sp)
         editProject.vfxGraphs.forEachIndexed{index,graph->Text("Graph ${index+1}: ${graph.nodes.joinToString(" → "){it.type.name}} · ${VfxGraphRuntime.exportability(graph)?:"EXPORT READY"}",color=muted,fontSize=9.sp)}
         Text("APP COMPATIBILITY · NOT DEVICE-VERIFIED",color=cyan,fontSize=10.sp)
         com.kingston.jarvis.media.AppCompatibilityPolicy.defaultMatrix().forEach{entry->Text("${entry.packageName} · ${entry.workflow} · ${entry.status.name}",color=muted,fontSize=9.sp)}

@@ -34,6 +34,7 @@ import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.RgbAdjustment
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
+import androidx.media3.effect.GaussianBlur
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
@@ -204,7 +205,8 @@ class VideoEditor(private val context:Context){
                                 val translateY=(node.parameters["y"]?:0f).coerceIn(-0.5f,0.5f)
                                 effects+=MatrixTransformation { _ -> Matrix().apply { setScale(scale,scale,width*0.5f,height*0.5f); postTranslate(translateX*width,translateY*height) } }
                             }
-                            VfxNodeType.INPUT,VfxNodeType.OUTPUT,VfxNodeType.BLUR->Unit
+                            VfxNodeType.BLUR->effects+=GaussianBlur(VfxGraphRuntime.normalizedBlurSigma(node.parameters["sigma"]?:4f))
+                            VfxNodeType.INPUT,VfxNodeType.OUTPUT->Unit
                         }
                     }}
                     val segmentOverlays=mutableListOf<androidx.media3.effect.TextureOverlay>()
