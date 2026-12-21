@@ -222,6 +222,11 @@ object AudioTrackPlanner {
         val master=if(peak>1f)1f/peak else 1f
         return requested.map{it*master}
     }
+    fun identityCoefficients(channels:Int,gain:Float):FloatArray? {
+        if(channels !in 1..8)return null
+        val safeGain=normalizedGain(gain)
+        return FloatArray(channels*channels){index->if(index/channels==index%channels)safeGain else 0f}
+    }
     fun parallelTrackCount(trackClipCounts:List<Int>,legacyClipCount:Int):Int {
         val active=trackClipCounts.count{it>0}
         return if(active>0)active else if(legacyClipCount>0)1 else 0

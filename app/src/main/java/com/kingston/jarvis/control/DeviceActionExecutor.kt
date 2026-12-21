@@ -16,9 +16,12 @@ import android.provider.Settings
 import com.kingston.jarvis.security.SafetyPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
- data class DeviceActionResult(
+ data class PreparedDeviceAction internal constructor(val input: String, val commands: List<DeviceCommand>)
+
+data class DeviceActionResult(
     val message:String,
     val sensitive:Boolean=false,
     val stopSession:Boolean=false,
@@ -101,7 +104,7 @@ object DeviceActionExecutor {
         }
     }
 
-    fun execute(context:Context,input:String):DeviceActionResult? {
+    fun prepare(context:Context,input:String):PreparedDeviceAction? {
         val quickCommands=DeviceCommandParser.parse(input)
         // STOP and known local commands never wait for package discovery. Only unknown or
         // ambiguous short phrases consult launchable app labels before falling through to cloud.
@@ -110,6 +113,14 @@ object DeviceActionExecutor {
         val commands=(if(needsAppLookup && normalized.length<=64 && normalized.split(Regex("\\s+")).size<=6){
             DeviceCommandParser.parse(input, installedLaunchableAppLabels(context))?:quickCommands
         }else quickCommands)?:return null
+        return PreparedDeviceAction(input,commands)
+    }
+
+    fun execute(context:Context,input:String):DeviceActionResult? = prepare(context,input)?.let { execute(context,it) }
+
+    fun execute(context:Context,prepared:PreparedDeviceAction):DeviceActionResult {
+        val input=prepared.input
+        val commands=prepared.commands
         when(DeviceActionSafetyGate.evaluate(commands)) {
             DeviceActionGateDecision.STOP -> {cancelPendingActions();return DeviceActionResult("Stopping the Live session.",stopSession=true)}
             DeviceActionGateDecision.BLOCKED -> return DeviceActionResult("Blocked by JARVIS safety policy.")
@@ -166,7 +177,7 @@ object DeviceActionExecutor {
                     return DeviceActionResult("Blocked: screen target became stale before the tap.")
                 }
             }
-            val result=executeOne(context,command,mediaDelay,tapSnapshot?.ref)
+            val result=runBlocking { executeOne(context,command,mediaDelay,tapSnapshot?.ref) }
             messages+=result.message
             lastStepVerified+=result.verified
             sensitive=sensitive||result.sensitive

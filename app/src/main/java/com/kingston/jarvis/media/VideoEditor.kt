@@ -24,6 +24,8 @@ import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.OverlaySettings
+import androidx.media3.common.VideoCompositorSettings
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
@@ -44,8 +46,7 @@ import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EncoderSelector
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Size
-import androidx.media3.effect.OverlaySettings
-import androidx.media3.effect.VideoCompositorSettings
+import androidx.media3.effect.StaticOverlaySettings
 import java.io.File
 
 data class SpeedKeyframe(val timeMs:Long,val speed:Float)
@@ -285,9 +286,11 @@ class VideoEditor(private val context:Context){
                     val mixer=ChannelMixingAudioProcessor().apply{
                         // Register a unity-channel-count matrix for common mono through 7.1 inputs.
                         // Scaling the identity matrix applies the track gain without changing layout.
-                        for(channels in 1..8)putChannelMixingMatrix(
-                            ChannelMixingMatrix.create(channels,channels).scaleBy(gain)
-                        )
+                        for(channels in 1..8){
+                            AudioTrackPlanner.identityCoefficients(channels,gain)?.let { coefficients ->
+                                putChannelMixingMatrix(ChannelMixingMatrix(channels,channels,coefficients))
+                            }
+                        }
                     }
                     EditedMediaItem.Builder(MediaItem.fromUri(uri))
                         .setRemoveVideo(true)
@@ -305,11 +308,11 @@ class VideoEditor(private val context:Context){
                         val local=(presentationTimeUs/1000L-placement.startMs).coerceAtLeast(0L)
                         val type=if(local<segment.transitionInMs)segment.transitionTypeIn else segment.transitionTypeOut
                         val state=ClipTransitionPlanner.visual(type,local,placement.durationMs,segment.transitionInMs,segment.transitionOutMs)
-                        return OverlaySettings.Builder().setAlphaScale(state.alpha).setScale(state.scale,state.scale).setBackgroundFrameAnchor(0f,0f).setOverlayFrameAnchor(state.anchorX,state.anchorY).build()
+                        return StaticOverlaySettings.Builder().setAlphaScale(state.alpha).setScale(state.scale,state.scale).setBackgroundFrameAnchor(0f,0f).setOverlayFrameAnchor(state.anchorX,state.anchorY).build()
                     }
-                    val track=compositorTracks[inputId]?:return OverlaySettings.Builder().build()
+                    val track=compositorTracks[inputId]?:return StaticOverlaySettings.Builder().build()
                     val scale=track.scale.coerceIn(0.15f,1f)
-                    return OverlaySettings.Builder().setAlphaScale(track.opacity.coerceIn(0f,1f)).setScale(scale,scale).setBackgroundFrameAnchor(0f,0f).setOverlayFrameAnchor(0f,0f).build()
+                    return StaticOverlaySettings.Builder().setAlphaScale(track.opacity.coerceIn(0f,1f)).setScale(scale,scale).setBackgroundFrameAnchor(0f,0f).setOverlayFrameAnchor(0f,0f).build()
                 }
             }
             val composition=Composition.Builder(sequences).setVideoCompositorSettings(compositorSettings).build()
@@ -514,7 +517,7 @@ class VideoEditor(private val context:Context){
         }
         override fun getOverlaySettings(presentationTimeUs:Long):OverlaySettings{
             val state=TimedCaptionPlanner.state(caption,presentationTimeUs/1000L)
-            return OverlaySettings.Builder().setAlphaScale(state.alpha).setScale(state.scale,state.scale).setBackgroundFrameAnchor(state.anchorX,state.anchorY).setOverlayFrameAnchor(0f,0f).build()
+            return StaticOverlaySettings.Builder().setAlphaScale(state.alpha).setScale(state.scale,state.scale).setBackgroundFrameAnchor(state.anchorX,state.anchorY).setOverlayFrameAnchor(0f,0f).build()
         }
     }
 
@@ -560,7 +563,7 @@ class VideoEditor(private val context:Context){
         override fun getBitmap(presentationTimeUs:Long)=bitmap
         override fun getOverlaySettings(presentationTimeUs:Long):OverlaySettings{
             val state=MotionGraphicsPlanner.state(graphic,presentationTimeUs/1000L)
-            return OverlaySettings.Builder().setAlphaScale(state.alpha).setScale(state.scale,state.scale)
+            return StaticOverlaySettings.Builder().setAlphaScale(state.alpha).setScale(state.scale,state.scale)
                 .setBackgroundFrameAnchor(state.anchorX,state.anchorY).setOverlayFrameAnchor(0f,0f).build()
         }
     }
@@ -569,7 +572,7 @@ class VideoEditor(private val context:Context){
         override fun getBitmap(presentationTimeUs:Long)=bitmap
         override fun getOverlaySettings(presentationTimeUs:Long):OverlaySettings{
             val alpha=TransitionPlanner.blackAlpha(presentationTimeUs/1000L,durationMs,fadeInMs,fadeOutMs)
-            return OverlaySettings.Builder().setAlphaScale(alpha).build()
+            return StaticOverlaySettings.Builder().setAlphaScale(alpha).build()
         }
     }
 
@@ -579,7 +582,7 @@ class VideoEditor(private val context:Context){
             val time=presentationTimeUs/1000L
             val inAlpha=if(flashIn&&fadeInMs>0L&&time<fadeInMs)0.9f*(1f-time.toFloat()/fadeInMs) else 0f
             val outAlpha=if(flashOut&&fadeOutMs>0L&&time>durationMs-fadeOutMs)0.9f*(time-(durationMs-fadeOutMs)).toFloat()/fadeOutMs else 0f
-            return OverlaySettings.Builder().setAlphaScale(maxOf(inAlpha,outAlpha).coerceIn(0f,0.9f)).build()
+            return StaticOverlaySettings.Builder().setAlphaScale(maxOf(inAlpha,outAlpha).coerceIn(0f,0.9f)).build()
         }
     }
 
