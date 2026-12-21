@@ -84,4 +84,28 @@ class CapCutEditBrainTest {
         assertEquals("use hard cuts", CapCutVoiceWorkflow.correctionText("CapCut correction: use hard cuts"))
         assertEquals("use hard cuts", CapCutVoiceWorkflow.correctionText("cap cut correction - use hard cuts"))
     }
+    @Test fun cachedEditPlanRejectsInvalidDurationAndReference() {
+        val valid = CapCutEditPlanBuilder.from("ref-safe", profile())
+        assertTrue(CapCutEditPlanPolicy.isValid(valid))
+        assertFalse(CapCutEditPlanPolicy.isValid(valid.copy(referenceKey = " ")))
+        assertFalse(CapCutEditPlanPolicy.isValid(valid.copy(durationMs = -1L)))
+    }
+
+    @Test fun cachedEditPlanRejectsOutOfRangeTimingAndNonFiniteConfidence() {
+        val valid = CapCutEditPlanBuilder.from("ref-safe", profile())
+        val badTiming = valid.copy(steps = valid.steps + CapCutPlanStep(CapCutStepKind.SPLIT_CLIP,
+            valid.durationMs + 10L, null, "Split", listOf("Split"), 0.5f, false))
+        val badConfidence = valid.copy(steps = valid.steps + CapCutPlanStep(CapCutStepKind.EFFECT,
+            null, null, "Inspect effect", listOf("Effects"), Float.NaN, false))
+        assertFalse(CapCutEditPlanPolicy.isValid(badTiming))
+        assertFalse(CapCutEditPlanPolicy.isValid(badConfidence))
+    }
+
+    @Test fun cachedEditPlanRejectsUnboundedStepPayloads() {
+        val valid = CapCutEditPlanBuilder.from("ref-safe", profile())
+        val oversized = valid.copy(steps = listOf(CapCutPlanStep(CapCutStepKind.CAPTION,
+            0L, 100L, "x".repeat(601), listOf("Text"), 0.5f, false)))
+        assertFalse(CapCutEditPlanPolicy.isValid(oversized))
+    }
+
 }

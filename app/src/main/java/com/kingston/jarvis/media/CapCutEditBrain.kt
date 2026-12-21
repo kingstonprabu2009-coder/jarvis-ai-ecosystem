@@ -46,6 +46,7 @@ data class CapCutEditPlan(
                 json.optLong("generated_at_ms"),
                 (0 until similar.length()).map { similar.optString(it) },
                 (0 until corrections.length()).map { corrections.optString(it) })
+                .takeIf(CapCutEditPlanPolicy::isValid)
         }.getOrNull()
     }
 
@@ -60,6 +61,27 @@ data class CapCutEditPlan(
                 .put("labels", JSONArray(step.labelCandidates)).put("confidence", step.confidence.toDouble())
                 .put("supported", step.supported))
         } }).put("unresolved", JSONArray(unresolved)).toString(2)
+}
+
+/** Rejects corrupt or unbounded cached plans before they are reused by the editor. */
+object CapCutEditPlanPolicy {
+    private const val MAX_DURATION_MS = 24L * 60L * 60L * 1000L
+    fun isValid(plan: CapCutEditPlan): Boolean {
+        if (plan.referenceKey.isBlank() || plan.referenceKey.length > 200) return false
+        if (plan.durationMs !in 1L..MAX_DURATION_MS || plan.steps.size > 500) return false
+        if (plan.unresolved.size > 100 || plan.unresolved.any { it.isBlank() || it.length > 500 }) return false
+        if (plan.similarStyleReferences.size > 3 || plan.approvedCorrections.size > 20) return false
+        return plan.steps.all { step ->
+            val at = step.atMs
+            val duration = step.durationMs
+            (at == null || at in 0L..plan.durationMs) &&
+                (duration == null || duration in 0L..MAX_DURATION_MS) &&
+                (at == null || duration == null || at + duration <= plan.durationMs + 1_000L) &&
+                step.instruction.isNotBlank() && step.instruction.length <= 600 &&
+                step.labelCandidates.size <= 20 && step.labelCandidates.all { it.isNotBlank() && it.length <= 80 } &&
+                step.confidence.isFinite() && step.confidence in 0f..1f
+        }
+    }
 }
 
 object CapCutEditPlanBuilder {
@@ -124,6 +146,7 @@ class CapCutEditBrainStore(context: Context) {
 
     fun saveReference(referenceKey: String, profile: VideoStyleProfile, plan: CapCutEditPlan): CapCutEditPlan {
         require(referenceKey.isNotBlank())
+        require(plan.referenceKey == referenceKey && CapCutEditPlanPolicy.isValid(plan)) { "Edit plan failed local validation." }
         val previous = readKnowledge().filterNot { it.referenceKey == referenceKey }
         val similar = previous.map { it to similarity(profile, it) }.filter { it.second >= 0.45f }
             .sortedByDescending { it.second }.take(3).map { it.first.referenceKey }
