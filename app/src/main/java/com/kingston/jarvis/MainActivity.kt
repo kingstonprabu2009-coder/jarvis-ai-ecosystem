@@ -3065,8 +3065,15 @@ private fun VideoEditorScreen(
             Text("FULL TIMELINE PREVIEW · ${editProject.segments.size} clips · cuts / captions / transition motion",color=cyan,fontSize=9.sp)
             HardwareVideoTimelinePreview(editProject.segments,editProject.meeshoMode||editProject.muteSourceAudio,onPositionChanged={index,position->if(index==0)previewPlayheadMs=segment.startMs+position})
         }
+        val audioTracksForEditing=AudioTrackPlanner.effectiveTracks(editProject)
+        if(audioTracksForEditing.any{it.soloed}){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text("SOLO ACTIVE · EXPORT ONLY",color=cyan,fontSize=9.sp,modifier=Modifier.weight(1f))
+                TextButton(onClick={val tracks=AudioTrackPlanner.effectiveTracks(editProject).map{it.copy(soloed=false)};onUpdateProject(editProject.copy(audioTracks=tracks,sfxUris=tracks.flatMap{it.clips}))}){Text("CLEAR SOLO",color=cyan,fontSize=9.sp)}
+            }
+        }
         Text("AUDIO EXPORT MIX · MUTE always wins · multiple SOLO tracks play together · preview mix not claimed",color=cyan,fontSize=9.sp)
-        AudioTrackPlanner.effectiveTracks(editProject).forEachIndexed{trackIndex,track->
+        audioTracksForEditing.forEachIndexed{trackIndex,track->
             Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(8.dp)){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text("${track.name} · ${track.clips.size} clip(s) · parallel from start",color=Color.White,fontSize=10.sp,modifier=Modifier.weight(1f))
@@ -3358,53 +3365,104 @@ private fun HardwareVideoTimelinePreview(segments:List<VideoSegment>,muted:Boole
             if(segment.endMs!=null)setClippingConfiguration(androidx.media3.common.MediaItem.ClippingConfiguration.Builder().setStartPositionMs(segment.startMs).setEndPositionMs(segment.endMs).build())
             else if(segment.startMs>0L)setClippingConfiguration(androidx.media3.common.MediaItem.ClippingConfiguration.Builder().setStartPositionMs(segment.startMs).build())
         }.build()}
-        setMediaItems(items);playWhenReady=false;prepare()
+        setMediaItems(items);setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT);playWhenReady=false;prepare()
     }}
     var currentIndex by remember(player){mutableIntStateOf(0)}
     var currentPosition by remember(player){mutableLongStateOf(0L)}
+    var currentDuration by remember(player){mutableLongStateOf(0L)}
+    var isPlaying by remember(player){mutableStateOf(false)}
+    var isBuffering by remember(player){mutableStateOf(false)}
+    var playbackError by remember(player){mutableStateOf("")}
+    var previewFrameRate by remember(player){mutableFloatStateOf(30f)}
+    var scrubbing by remember(player){mutableStateOf(false)}
+    var scrubFraction by remember(player){mutableFloatStateOf(0f)}
+    var showSafeArea by remember(player){mutableStateOf(false)}
     SideEffect{player.volume=if(muted)0f else 1f}
-    LaunchedEffect(player){while(true){currentIndex=player.currentMediaItemIndex.coerceIn(0,(segments.size-1).coerceAtLeast(0));currentPosition=player.currentPosition.coerceAtLeast(0L);onPositionChanged(currentIndex,currentPosition);delay(50L)}}
+    LaunchedEffect(player){while(true){
+        currentIndex=player.currentMediaItemIndex.coerceIn(0,(segments.size-1).coerceAtLeast(0))
+        currentPosition=player.currentPosition.coerceAtLeast(0L)
+        currentDuration=player.duration.takeIf{it>0L}?:0L
+        isPlaying=player.isPlaying
+        isBuffering=player.isLoading||player.playbackState==androidx.media3.common.Player.STATE_BUFFERING
+        playbackError=player.playerError?.message.orEmpty()
+        if(!scrubbing) scrubFraction=EditorPreviewPolicy.fraction(currentPosition,currentDuration)?:0f
+        onPositionChanged(currentIndex,currentPosition)
+        delay(50L)
+    }}
     DisposableEffect(player){onDispose{player.release()}}
     val segment=segments.getOrNull(currentIndex)
-    val duration=segment?.let{(it.endMs?.minus(it.startMs)?:30_000L).coerceAtLeast(1L)}?:1L
+    val duration=segment?.let{(it.endMs?.minus(it.startMs)?:currentDuration).coerceAtLeast(0L)}?:0L
     val transitionType=segment?.let{if(currentPosition<it.transitionInMs)it.transitionTypeIn else it.transitionTypeOut}?:"NONE"
     val transition=segment?.let{com.kingston.jarvis.media.ClipTransitionPlanner.visual(transitionType,currentPosition,duration,it.transitionInMs,it.transitionOutMs)}
     val caption=segment?.timedCaptions?.firstOrNull{currentPosition>=it.startMs&&currentPosition<=it.endMs}
     val motionGraphics=segment?.motionGraphics?.filter{currentPosition>=it.startMs&&currentPosition<it.endMs}.orEmpty()
-    BoxWithConstraints(Modifier.fillMaxWidth().height(210.dp).background(Color.Black,RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center){
-        AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true}},update={it.player=player},modifier=Modifier.fillMaxSize().graphicsLayer{
-            alpha=transition?.alpha?:1f;scaleX=transition?.scale?:1f;scaleY=transition?.scale?:1f
-            translationX=(transition?.anchorX?:0f)*size.width*0.5f;translationY=(transition?.anchorY?:0f)*size.height*0.5f
-            rotationZ=transition?.rotationDegrees?:0f
-        })
-        if((transition?.flashAlpha?:0f)>0f)Box(Modifier.fillMaxSize().background(Color.White.copy(alpha=transition?.flashAlpha?:0f)))
-        motionGraphics.forEach{graphic->
-            val visual=MotionGraphicsPlanner.state(graphic,currentPosition)
-            Text(graphic.text,color=Color(graphic.accentColorArgb),fontSize=(24f*graphic.fontScale).coerceIn(12f,64f).sp,
-                style=TextStyle(shadow=androidx.compose.ui.graphics.Shadow(Color.Black,androidx.compose.ui.geometry.Offset(2f,2f),5f)),
-                modifier=Modifier.offset(x=maxWidth*(graphic.positionX-0.5f),y=maxHeight*(graphic.positionY-0.5f))
-                    .graphicsLayer{alpha=visual.alpha;scaleX=visual.scale;scaleY=visual.scale}
-                    .background(Color(graphic.backgroundColorArgb),RoundedCornerShape(8.dp)).padding(horizontal=10.dp,vertical=6.dp))
-        }
-        if(caption!=null){
-            val visual=TimedCaptionPlanner.state(caption,currentPosition)
-            val previewCaption=remember(caption,currentPosition){
-                buildAnnotatedString{
-                    val words=caption.text.split(Regex("\\s+")).filter{it.isNotBlank()}
-                    val active=if(caption.wordByWord&&words.isNotEmpty())(((currentPosition-caption.startMs).coerceAtLeast(0L).toFloat()/caption.endMs.minus(caption.startMs).coerceAtLeast(1L))*words.size).toInt().coerceIn(0,words.lastIndex) else -1
-                    words.forEachIndexed{wordIndex,word->
-                        withStyle(SpanStyle(color=if(wordIndex==active)Color(0xFFFFD54F) else Color(caption.textColorArgb))){append(word)}
-                        if(wordIndex<words.lastIndex)append(" ")
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(5.dp)){
+        BoxWithConstraints(Modifier.fillMaxWidth().height(210.dp).background(Color.Black,RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center){
+            AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true}},update={it.player=player},modifier=Modifier.fillMaxSize().graphicsLayer{
+                alpha=transition?.alpha?:1f;scaleX=transition?.scale?:1f;scaleY=transition?.scale?:1f
+                translationX=(transition?.anchorX?:0f)*size.width*0.5f;translationY=(transition?.anchorY?:0f)*size.height*0.5f
+                rotationZ=transition?.rotationDegrees?:0f
+            })
+            if((transition?.flashAlpha?:0f)>0f)Box(Modifier.fillMaxSize().background(Color.White.copy(alpha=transition?.flashAlpha?:0f)))
+            motionGraphics.forEach{graphic->
+                val visual=MotionGraphicsPlanner.state(graphic,currentPosition)
+                Text(graphic.text,color=Color(graphic.accentColorArgb),fontSize=(24f*graphic.fontScale).coerceIn(12f,64f).sp,
+                    style=TextStyle(shadow=androidx.compose.ui.graphics.Shadow(Color.Black,androidx.compose.ui.geometry.Offset(2f,2f),5f)),
+                    modifier=Modifier.offset(x=maxWidth*(graphic.positionX-0.5f),y=maxHeight*(graphic.positionY-0.5f))
+                        .graphicsLayer{alpha=visual.alpha;scaleX=visual.scale;scaleY=visual.scale}
+                        .background(Color(graphic.backgroundColorArgb),RoundedCornerShape(8.dp)).padding(horizontal=10.dp,vertical=6.dp))
+            }
+            if(caption!=null){
+                val visual=TimedCaptionPlanner.state(caption,currentPosition)
+                val previewCaption=remember(caption,currentPosition){
+                    buildAnnotatedString{
+                        val words=caption.text.split(Regex("\\s+")).filter{it.isNotBlank()}
+                        val active=if(caption.wordByWord&&words.isNotEmpty())(((currentPosition-caption.startMs).coerceAtLeast(0L).toFloat()/caption.endMs.minus(caption.startMs).coerceAtLeast(1L))*words.size).toInt().coerceIn(0,words.lastIndex) else -1
+                        words.forEachIndexed{wordIndex,word->
+                            withStyle(SpanStyle(color=if(wordIndex==active)Color(0xFFFFD54F) else Color(caption.textColorArgb))){append(word)}
+                            if(wordIndex<words.lastIndex)append(" ")
+                        }
                     }
                 }
+                Text(previewCaption,fontSize=(18f*caption.fontScale).coerceIn(12f,38f).sp,
+                    style=TextStyle(shadow=androidx.compose.ui.graphics.Shadow(Color.Black,androidx.compose.ui.geometry.Offset(2f,2f),4f)),
+                    modifier=Modifier.offset(x=maxWidth*(caption.positionX/2f),y=maxHeight*(caption.positionY/2f))
+                        .graphicsLayer{alpha=visual.alpha;scaleX=visual.scale;scaleY=visual.scale}
+                        .background(Color(caption.backgroundColorArgb),RoundedCornerShape(8.dp)).padding(horizontal=10.dp,vertical=6.dp))
             }
-            Text(previewCaption,fontSize=(18f*caption.fontScale).coerceIn(12f,38f).sp,
-                style=TextStyle(shadow=androidx.compose.ui.graphics.Shadow(Color.Black,androidx.compose.ui.geometry.Offset(2f,2f),4f)),
-                modifier=Modifier.offset(x=maxWidth*(caption.positionX/2f),y=maxHeight*(caption.positionY/2f))
-                    .graphicsLayer{alpha=visual.alpha;scaleX=visual.scale;scaleY=visual.scale}
-                    .background(Color(caption.backgroundColorArgb),RoundedCornerShape(8.dp)).padding(horizontal=10.dp,vertical=6.dp))
+            if(showSafeArea){
+                Box(Modifier.fillMaxWidth(0.9f).fillMaxHeight(0.9f).border(1.dp,Color(0xCC62E6FF),RoundedCornerShape(2.dp)))
+                Box(Modifier.fillMaxWidth(0.8f).fillMaxHeight(0.8f).border(1.dp,Color(0x88FFFFFF),RoundedCornerShape(2.dp)))
+            }
+            Text("CLIP ${currentIndex+1}/${segments.size} · ${currentPosition} ms",color=Color.White,fontSize=9.sp,modifier=Modifier.align(Alignment.BottomStart).background(Color.Black.copy(alpha=0.65f)).padding(5.dp))
         }
-        Text("CLIP ${currentIndex+1}/${segments.size} · ${currentPosition} ms",color=Color.White,fontSize=9.sp,modifier=Modifier.align(Alignment.BottomStart).background(Color.Black.copy(alpha=0.65f)).padding(5.dp))
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically){
+            TextButton(onClick={player.seekTo(0L)},enabled=currentDuration>0L){Text("START",fontSize=9.sp)}
+            TextButton(onClick={EditorPreviewPolicy.stepPosition(currentPosition,-1,currentDuration,previewFrameRate)?.let(player::seekTo)},enabled=currentDuration>0L){Text("−1 FRAME",fontSize=9.sp)}
+            Button(onClick={if(player.isPlaying)player.pause() else player.play()},enabled=segments.isNotEmpty()){Text(if(isPlaying)"PAUSE" else "PLAY",fontSize=9.sp)}
+            TextButton(onClick={EditorPreviewPolicy.stepPosition(currentPosition,1,currentDuration,previewFrameRate)?.let(player::seekTo)},enabled=currentDuration>0L){Text("+1 FRAME",fontSize=9.sp)}
+            TextButton(onClick={showSafeArea=!showSafeArea}){Text(if(showSafeArea)"HIDE GUIDES" else "SAFE AREA",fontSize=9.sp)}
+            TextButton(onClick={previewFrameRate=when(previewFrameRate.toInt()){24->25f;25->30f;30->50f;50->60f;else->24f}}){Text("FPS ${previewFrameRate.toInt()}",fontSize=9.sp)}
+        }
+        Slider(value=scrubFraction.coerceIn(0f,1f),onValueChange={fraction->
+            scrubbing=true;scrubFraction=fraction
+            EditorPreviewPolicy.clampPosition((fraction*currentDuration).toLong(),currentDuration)?.let(player::seekTo)
+        },onValueChangeFinished={scrubbing=false},enabled=currentDuration>0L)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
+            Text("FRAME STEP",color=Color(0xFF9DB4C5),fontSize=8.sp)
+            listOf(24f,25f,30f,50f,60f).forEach{rate->
+                TextButton(onClick={previewFrameRate=rate},contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)){
+                    Text("${rate.toInt()}${if(previewFrameRate==rate)"✓" else ""}",color=if(previewFrameRate==rate)Color(0xFF62E6FF) else Color(0xFF9DB4C5),fontSize=8.sp)
+                }
+            }
+        }
+        Text("${currentPosition} ms / ${if(currentDuration>0L)"$currentDuration ms" else "duration unknown"} · ${previewFrameRate.toInt()} fps step basis · ${if(showSafeArea)"safe-area guides ON" else "guides OFF"}",color=Color(0xFF9DB4C5),fontSize=9.sp)
+        if(segments.isEmpty())Text("No clips in preview. Add a clip to begin.",color=Color(0xFFFFC66D),fontSize=9.sp)
+        else if(isBuffering)Text("Preview buffering…",color=Color(0xFFFFC66D),fontSize=9.sp)
+        if(playbackError.isNotBlank())Row(verticalAlignment=Alignment.CenterVertically){
+            Text("Preview error · $playbackError",color=Color(0xFFFFC66D),fontSize=9.sp,modifier=Modifier.weight(1f))
+            TextButton(onClick={player.prepare();player.play()}){Text("RETRY",fontSize=9.sp)}
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 # Per-Track Stereo Balance
 
-**Status:** Existing partial implementation found in the preserved worktree; complete and verify without replacing other pending editor work.
+**Status:** Implemented in source; GitHub CI verification pending.
 **Branch:** `ui-auth-cloud-smoke`
 **Verification:** JVM tests through GitHub CI only. No Termux Gradle, emulator, instrumentation, ADB or APK build.
 
@@ -29,8 +29,9 @@ Add a local per-track stereo balance control to the existing audio-track editor 
 - Persist the bounded value in `EditProjectStore`; default old projects to center.
 - Apply balance in the existing `ChannelMixingAudioProcessor` matrix alongside track gain.
 - Keep the per-track balance slider in the existing editor card.
-- Add JVM tests for clamp/non-finite values, mono center, stereo left/right extremes and multichannel channel preservation.
-- Compare implementation to this spec and verify through GitHub CI; phone playback remains NOT TESTED until user testing.
+- JVM tests cover clamp/non-finite values, mono center, stereo left/right extremes and multichannel channel preservation.
+- Source wiring applies the balance matrix in the existing Media3 processor alongside gain, fades and mute/solo filtering.
+- GitHub CI verification for this change: PENDING; phone playback remains NOT TESTED until user testing.
 
 ## Acceptance criteria
 
