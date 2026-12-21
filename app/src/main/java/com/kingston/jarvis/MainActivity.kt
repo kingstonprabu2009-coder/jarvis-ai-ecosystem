@@ -611,8 +611,6 @@ private data class JarvisAppState(
     val chatImageAttachments=remember{mutableStateMapOf<String,List<Uri>>()}
     var chatSources by remember{mutableStateOf(emptyList<KnowledgeSource>())}
     val chatScope=rememberCoroutineScope()
-    var memoryDrafts by remember{mutableStateOf(emptyMap<Int,String>())}
-    var newMemoryDraft by remember{mutableStateOf("")}
     val taskStore=remember{BrainTaskStore(context)}
     var brainTasks by remember{mutableStateOf(taskStore.load())}
     var taskDraft by remember{mutableStateOf("")}
@@ -743,8 +741,6 @@ private data class JarvisAppState(
     var taskSource by remember{mutableStateOf("None")}
     var taskStatus by remember{mutableStateOf("No task submitted")}
     var taskPlan by remember{mutableStateOf(emptyList<String>())}
-    var memoryItems by remember{mutableStateOf(emptyList<Pair<Int,String>>())}
-    var memoryStatus by remember{mutableStateOf("Memory is stored privately in your cloud account.")}
     var endpoint by remember{mutableStateOf(cloud.endpoint())}
     var email by remember{mutableStateOf("")}
     var name by remember{mutableStateOf("")}
@@ -2113,16 +2109,6 @@ private data class JarvisAppState(
             cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}
         }
     }
-    LaunchedEffect(tab,authenticated){
-        if(tab=="MEMORY" && authenticated){
-            memoryStatus="SYNCING CLOUD MEMORY…"
-            cloud.loadMemory{ok,items->main.post{
-                memoryItems=items
-                memoryDrafts=items.associate{it.first to it.second}
-                memoryStatus=if(ok)if(items.isEmpty())"No saved interactions yet." else "${items.size} editable entries · cloud synced" else "Could not load cloud memory. Check connection."
-            }}
-        }
-    }
     BackHandler(enabled=tab=="DASHBOARD"){tab=dashboardReturnTab}
     BackHandler(enabled=tab=="SET" && advancedSettingsOpen){advancedSettingsOpen=false}
     val activeBackground=if(themeChoice=="Deep Space")Color(0xFF061525) else bg
@@ -2520,7 +2506,6 @@ private data class JarvisAppState(
                                                         cloudStatus=if(model=="LOCAL CACHE")cloudStatus else "CLOUD CONNECTED"
                                                         taskStatus=if(model=="LOCAL CACHE")"Answered from local cache · no cloud request" else "Completed · real cloud response received"
                                                         mode=3
-                                                        if(model!="LOCAL CACHE")cloud.loadMemory{saved,items->if(saved)main.post{memoryItems=items}}
                                                     }else{chatDraft=prompt;chatAttachmentStatus=if(userFacingCloudError.contains("temporarily unavailable",true))"Cloud is temporarily unavailable. Your message and selected files remain here; the app already retried once. Tap SEND to retry again." else "Cloud request failed. Your message and selected files remain here; tap SEND to retry.";reply=userFacingCloudError;taskStatus="Failed · $userFacingCloudError";modelLabel="CLOUD ERROR";cloudStatus="CLOUD ERROR";mode=5}
                                                 }}
                                             }catch(e:Exception){main.post{
@@ -2585,58 +2570,7 @@ private data class JarvisAppState(
                         onCancelSrtImport={pendingSrtImport=null;srtStatus="SRT import cancelled; project unchanged."},
                         onBack={tab="WORKSPACE"}
                     )
-                    "MEMORY"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                        TextButton(onClick={tab="WORKSPACE"}){Text("← WORKSPACE",color=cyan)}
-                        Text("CLOUD MEMORY VAULT",color=cyan,fontSize=18.sp)
-                        Text("Editable entries belong to your signed-in cloud account. Save only information you want JARVIS to reuse.",color=muted,fontSize=10.sp)
-                        Text(memoryStatus,color=muted,fontSize=11.sp)
-                        OutlinedButton(onClick={cloud.exportMemory{ok,json->main.post{if(ok){val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS memory export",json));memoryStatus="Account memory export copied to clipboard."}else memoryStatus="Memory export failed · $json"}}},modifier=Modifier.fillMaxWidth(),enabled=authenticated){Text("EXPORT ACCOUNT MEMORY")}
-                        OutlinedButton(onClick={tab="KNOWLEDGE"},modifier=Modifier.fillMaxWidth()){Text("OPEN KNOWLEDGE STAGING + APPROVAL")}
-                        OutlinedTextField(value=newMemoryDraft,onValueChange={newMemoryDraft=it},modifier=Modifier.fillMaxWidth(),label={Text("New memory or correction")},maxLines=3)
-                        Button(onClick={
-                            val value=newMemoryDraft.trim()
-                            if(value.isNotBlank())cloud.addMemory(value){ok,status->main.post{
-                                memoryStatus=status
-                                if(ok){newMemoryDraft="";cloud.loadMemory{loaded,items->main.post{if(loaded){memoryItems=items;memoryDrafts=items.associate{it.first to it.second};memoryStatus="${items.size} editable entries · cloud synced"}}}}
-                            }}
-                        },modifier=Modifier.fillMaxWidth(),enabled=newMemoryDraft.isNotBlank()&&authenticated){Text("ADD MEMORY")}
-                        memoryItems.forEachIndexed{index,item->
-                            Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                                Text("MEMORY ${memoryItems.size-index} · ID ${item.first}",color=cyan,fontSize=9.sp)
-                                OutlinedTextField(value=memoryDrafts[item.first]?:item.second,onValueChange={memoryDrafts=memoryDrafts+(item.first to it)},modifier=Modifier.fillMaxWidth(),label={Text("Edit memory")},maxLines=4)
-                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                    OutlinedButton(
-                                        onClick = {
-                                            val value = (memoryDrafts[item.first] ?: item.second).trim()
-                                            cloud.updateMemory(item.first, value) { ok, status ->
-                                                main.post {
-                                                    memoryStatus = status
-                                                    if (ok) memoryItems = memoryItems.map { itemRow -> if (itemRow.first == item.first) item.first to value else itemRow }
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text("SAVE EDIT") }
-                                    TextButton(
-                                        onClick = {
-                                            cloud.deleteMemory(item.first) { ok ->
-                                                main.post {
-                                                    if (ok) {
-                                                        memoryItems = memoryItems.filterNot { itemRow -> itemRow.first == item.first }
-                                                        memoryDrafts = memoryDrafts - item.first
-                                                        memoryStatus = "Memory entry deleted."
-                                                    } else {
-                                                        memoryStatus = "Delete failed. Cloud did not confirm deletion."
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text("DELETE", color = Color(0xFFFF9B9B), fontSize = 10.sp) }
-                                }
-                            }
-                        }
-                    }
+                    "MEMORY"->com.kingston.jarvis.ui.LocalMemoryScreen(privateMode=privateMode,onBack={tab="WORKSPACE"})
                     "VOICE"->VoiceScreen { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("GEMINI LIVE VOICE",color=cyan,fontSize=18.sp)
                         Text("SELECTED · GEMINI LIVE · ta-IN",color=green,fontSize=12.sp)
@@ -2677,7 +2611,7 @@ private data class JarvisAppState(
                         Text("Tasks are stored locally and work offline. Planner output is a suggested checklist only; JARVIS does not claim to have executed the steps.",color=muted,fontSize=10.sp)
                     }
                     "KNOWLEDGE"->KnowledgeReviewScreen(context,"guest",false,onClose={tab="WORKSPACE"})
-                    "REEL_STUDIO"->com.kingston.jarvis.ui.ReelStudioScreen(onBack={tab="WORKSPACE"})
+                    "REEL_STUDIO"->com.kingston.jarvis.ui.ReelStudioScreen(privateMode=privateMode,onBack={tab="WORKSPACE"})
                     "SELF_IMPROVEMENT"->com.kingston.jarvis.ui.DailySelfImprovementScreen(privateMode=privateMode,onBack={tab="WORKSPACE"})
                     "DAILY_TOOLS"->com.kingston.jarvis.ui.DailyToolsScreen(privateMode=privateMode,onBack={tab="WORKSPACE"})
                     "DAILY_NEWS"->com.kingston.jarvis.ui.DailyNewsScreen(privateMode=privateMode,onBack={tab="WORKSPACE"})
@@ -2852,7 +2786,7 @@ private data class JarvisAppState(
                             Text("LIVE CURSOR",color=cyan,fontSize=13.sp)
                             SettingToggle("Automatic action cursor","Show when Live starts; animate to tap, type, scroll and swipe targets. Requires JARVIS Accessibility permission.",liveCursorEnabled){enabled->liveCursorEnabled=enabled;settingsPrefs.edit().putBoolean("live_cursor_enabled",enabled).apply();com.kingston.jarvis.control.JarvisAccessibilityService.active?.setLiveCursorActive(liveSessionActive&&enabled)}
                             Text("PRIVACY",color=cyan,fontSize=13.sp)
-                            SettingToggle("Private mode","Keep new chat history off on this device.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply();if(it){searchStore.setEnabled(false);NightSearchScheduler.disable(context);ApprovedDatasetScheduler.stop(context);com.kingston.jarvis.search.DailyNewsScheduler.disable(context);localScreenSummary=null;com.kingston.jarvis.control.HologramOverlayService.clearPublishedVoiceAnswer()}else com.kingston.jarvis.search.DailyNewsScheduler.ensureScheduled(context)}
+                            SettingToggle("Private mode","Keep new chat history off on this device.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply();if(it){searchStore.setEnabled(false);NightSearchScheduler.disable(context);ApprovedDatasetScheduler.stop(context);com.kingston.jarvis.search.DailyNewsScheduler.disable(context);com.kingston.jarvis.control.WatchLearnStore.stop(context);localScreenSummary=null;com.kingston.jarvis.control.HologramOverlayService.clearPublishedVoiceAnswer()}else com.kingston.jarvis.search.DailyNewsScheduler.ensureScheduled(context)}
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(onClick={advancedSettingsOpen=true},modifier=Modifier.fillMaxWidth()) { Text("ADVANCED SETTINGS  →") }
                         } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){

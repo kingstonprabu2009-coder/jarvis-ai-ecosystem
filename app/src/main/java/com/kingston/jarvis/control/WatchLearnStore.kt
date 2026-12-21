@@ -12,6 +12,7 @@ object WatchLearnStore {
     private const val ACTIVE = "learn_active"
     private const val APPROVED = "approved_notes"
     private const val DISCARD_PENDING = "discard_pending"
+    private const val MAX_APPROVED_NOTES = 200
     private val blocked = Regex("(?i)(bank|upi|payment|pay now|otp|password|passcode|pin|account|card number|phone number|email|message|chat|comment|inbox|contact|\\b\\d{3,}\\b|@)")
     private val useful = Regex("(?i)(cut|trim|split|speed|ramp|caption|text|font|effect|transition|filter|zoom|keyframe|overlay|mask|beat|timing|fade|animation|export|menu|template|hook|crop)")
 
@@ -34,7 +35,11 @@ object WatchLearnStore {
         return "Learn Mode off. $count step notes kathukitten. Kingston approve sonna mattum Edit Brain-ku pogum."
     }
     fun captureVisibleText(context: Context, raw: String, eventType: Int) {
-        if(!isActive(context)) return
+        val privateMode=context.getSharedPreferences("jarvis_settings_v1",Context.MODE_PRIVATE).getBoolean("private_mode",false)
+        if(!WatchLearnCapturePolicy.canCapture(isActive(context),privateMode)){
+            if(privateMode&&isActive(context))stop(context)
+            return
+        }
         val clean=raw.lineSequence().map{it.trim().replace(Regex("\\s+")," ")}
             .filter{it.length in 3..100 && !blocked.containsMatchIn(it) && useful.containsMatchIn(it)}
             .distinct().take(8).toList()
@@ -53,10 +58,14 @@ object WatchLearnStore {
             return if(privateMode) "Private Mode active; staged learning-ai approve/promote pannala." else "Approve panna step notes illa."
         val approved=runCatching{JSONArray(p.getString(APPROVED,"[]")?:"[]")}.getOrDefault(JSONArray())
         val known=(0 until approved.length()).mapNotNull{approved.optJSONObject(it)?.optString("step")}.toSet()
-        for(i in 0 until notes.length()) { val item=notes.optJSONObject(i)?:continue; if(item.optString("step") !in known) approved.put(JSONObject(item.toString())) }
+        var added=0
+        for(i in 0 until notes.length()) {
+            val item=notes.optJSONObject(i)?:continue
+            if(item.optString("step") !in known && approved.length()<MAX_APPROVED_NOTES){approved.put(JSONObject(item.toString()));added++}
+        }
         p.edit().putString(APPROVED,approved.toString()).apply()
         val promoted = com.kingston.jarvis.media.ReferenceStyleLibrary.promoteApprovedNotes(context, read(context, APPROVED))
-        return "${notes.length()} step notes Kingston approval-oda local style library-ku promote pannitten. $promoted"
+        return "$added new step note(s) explicit approval-oda local style library-ku promote pannitten. Approved note cap: $MAX_APPROVED_NOTES. $promoted"
     }
     fun requestDiscard(context: Context): String {
         val count=staged(context).size

@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.kingston.jarvis.brain.ReelsBrain
 
 @Composable
-fun ReelStudioScreen(accountNamespace: String = "guest", onBack: () -> Unit) {
+fun ReelStudioScreen(accountNamespace: String = "guest", privateMode: Boolean = false, onBack: () -> Unit) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val cyan = Color(0xFF62E6FF)
@@ -56,7 +56,7 @@ fun ReelStudioScreen(accountNamespace: String = "guest", onBack: () -> Unit) {
             modifier = Modifier.fillMaxWidth(), label = { Text("Reel topic or brief") },
             placeholder = { Text("Example: Tamil AI video editing tips") })
         Button(onClick = {
-            result = ReelsBrain.ideas(context, "$kind ${topic.trim()}", accountNamespace)
+            result = ReelsBrain.ideas(context, "$kind ${topic.trim()}", accountNamespace, privateMode)
             status = if ((result?.evidenceCount ?: 0) < 2) "Not enough approved evidence. Add and approve learning notes first." else "Draft generated from approved local evidence. Review before use."
         }, enabled = topic.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("GENERATE DRAFT") }
         Text(status, color = muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -70,7 +70,7 @@ fun ReelStudioScreen(accountNamespace: String = "guest", onBack: () -> Unit) {
                 }
             }
         }
-        Text("No account connection, publishing, analytics claims or automatic changes. Best-post-time data is shown only when a verified dashboard cache contains it.", color = muted)
+        Text(if(privateMode)"Private Mode · local memory and learning context are not used." else "Local-only memory and separately approved research may inform drafts. No account connection, publishing, analytics claims or automatic changes.", color = muted)
         OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("BACK TO WORKSPACE") }
     }
 }

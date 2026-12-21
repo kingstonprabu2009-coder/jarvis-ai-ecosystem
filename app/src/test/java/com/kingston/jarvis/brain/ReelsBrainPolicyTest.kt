@@ -24,4 +24,10 @@ class ReelsBrainPolicyTest {
         assertTrue(ReelsBrainPolicy.hasEnoughEvidence(1, 1, false))
         assertFalse(ReelsBrainPolicy.hasEnoughEvidence(0, 1, false))
     }
+
+    @Test fun localMemoryCanContributeOnlyWhenPolicyAllowsIt() {
+        assertTrue(ReelsBrainPolicy.hasEnoughEvidence(0, 0, false, 2))
+        assertTrue(LocalMemoryPolicy.canUseAsGenerationContext(false))
+        assertFalse(LocalMemoryPolicy.canUseAsGenerationContext(true))
+    }
 }

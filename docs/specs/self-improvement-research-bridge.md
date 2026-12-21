@@ -61,3 +61,11 @@ The alternatives review in `docs/research/remaining-features-alternatives-2026-1
 - GitHub CI run `50776760094`: PASS, 357/357 JUnit, 0 failures, 0 errors, 0 skipped.
 - Android compile and cloud-worker checks passed.
 - Physical-phone UI and approval interaction: NOT TESTED. No real account or cloud write was used.
+
+## Private Mode hardening
+
+- Toggling Private Mode OFF/ON does not retain an active Learn Mode capture: the settings action stops capture immediately, and the Accessibility event path rechecks Private Mode before accepting any text.
+- Approved local learning notes are bounded to 200 entries.
+- JVM regression test: `WatchLearnCapturePolicyTest`.
+
+- Latest Private Mode capture-stop and 200-note cap changes: GitHub CI verification pending.
