@@ -365,7 +365,7 @@ jobs:
 
   android-emulator-tests:
     needs: [android-build, deploy-cloud-brain]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && needs.android-build.result == 'success' && (needs.deploy-cloud-brain.result == 'success' || needs.deploy-cloud-brain.result == 'skipped') }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.run_emulator_smoke && needs.android-build.result == 'success' && (needs.deploy-cloud-brain.result == 'success' || needs.deploy-cloud-brain.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
