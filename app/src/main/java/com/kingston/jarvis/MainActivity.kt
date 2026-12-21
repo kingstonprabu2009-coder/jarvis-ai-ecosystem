@@ -2566,6 +2566,7 @@ private data class JarvisAppState(
                     }
                     "KNOWLEDGE"->KnowledgeReviewScreen(context,cloud.currentUserNamespace(),cloud.currentUserId()>0L,onClose={tab="WORKSPACE"})
                     "REEL_STUDIO"->com.kingston.jarvis.ui.ReelStudioScreen(onBack={tab="WORKSPACE"})
+                    "SELF_IMPROVEMENT"->com.kingston.jarvis.ui.DailySelfImprovementScreen(privateMode=privateMode,onBack={tab="WORKSPACE"})
                     "WORKSPACE"->WorkspaceScreen { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("WORKSPACE",color=cyan,fontSize=20.sp,modifier=Modifier.testTag("workspace-screen-title"))
                         OutlinedButton(onClick={tab="KNOWLEDGE"},modifier=Modifier.fillMaxWidth()){Text("KNOWLEDGE REVIEW · SOURCE APPROVAL")}

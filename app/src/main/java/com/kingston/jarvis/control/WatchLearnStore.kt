@@ -18,7 +18,8 @@ object WatchLearnStore {
     fun start(context: Context, privateMode: Boolean): String {
         if (privateMode) return "Private Mode active; Learn Mode start panna mudiyadhu."
         val p=context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        p.edit().putBoolean(ACTIVE,true).putString(NOTES,"[]").apply()
+        // Keep earlier staged notes until the user explicitly approves or discards them.
+        p.edit().putBoolean(ACTIVE,true).apply()
         return if (JarvisAccessibilityService.active==null) {
             p.edit().putBoolean(ACTIVE,false).apply()
             "Accessibility permission enable pannina mattum screen text learn panna mudiyum. Screen capture/video/audio record pannala."
@@ -47,7 +48,9 @@ object WatchLearnStore {
     fun approve(context: Context): String {
         val p=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
         val notes=runCatching{JSONArray(p.getString(NOTES,"[]")?:"[]")}.getOrDefault(JSONArray())
-        if(notes.length()==0)return "Approve panna step notes illa."
+        val privateMode=context.getSharedPreferences("jarvis_settings_v1",Context.MODE_PRIVATE).getBoolean("private_mode",false)
+        if(!DailyImprovementApprovalPolicy.canPromote(notes.length(),privateMode,explicitlyApproved=true))
+            return if(privateMode) "Private Mode active; staged learning-ai approve/promote pannala." else "Approve panna step notes illa."
         val approved=runCatching{JSONArray(p.getString(APPROVED,"[]")?:"[]")}.getOrDefault(JSONArray())
         val known=(0 until approved.length()).mapNotNull{approved.optJSONObject(it)?.optString("step")}.toSet()
         for(i in 0 until notes.length()) { val item=notes.optJSONObject(i)?:continue; if(item.optString("step") !in known) approved.put(JSONObject(item.toString())) }
