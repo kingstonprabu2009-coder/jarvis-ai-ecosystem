@@ -1,5 +1,5 @@
 from __future__ import annotations
-import hashlib,hmac,re,secrets,sqlite3,time
+import hashlib,hmac,json,re,secrets,sqlite3,time
 from pathlib import Path
 from dataclasses import dataclass
 SAFE_KNOWLEDGE_LICENSES={"CC-BY-4.0","CC-BY-SA-4.0","MIT","Apache-2.0","BSD-3-Clause","GPL-3.0","LGPL-3.0","reference-only"}
@@ -33,6 +33,8 @@ class BrainDB:
   CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL,expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS auth_rate_limits(key_hash TEXT NOT NULL,action TEXT NOT NULL,window_started INTEGER NOT NULL,attempts INTEGER NOT NULL,PRIMARY KEY(key_hash,action));
   CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL,kind TEXT NOT NULL,content TEXT NOT NULL,created INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS memory_consents(user_id INTEGER PRIMARY KEY,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),updated INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS memory_restore_receipts(user_id INTEGER NOT NULL,bundle_sha256 TEXT NOT NULL,imported INTEGER NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(user_id,bundle_sha256));
   CREATE TABLE IF NOT EXISTS knowledge(id INTEGER PRIMARY KEY,source TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,owner_user_id INTEGER,license TEXT NOT NULL DEFAULT '',content_sha256 TEXT NOT NULL DEFAULT '',approved_at INTEGER);
   CREATE TABLE IF NOT EXISTS staged_knowledge(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL,source TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,license TEXT NOT NULL DEFAULT '',content_sha256 TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'pending',created INTEGER NOT NULL,reviewed INTEGER);
   CREATE INDEX IF NOT EXISTS idx_staged_knowledge_user_status ON staged_knowledge(user_id,status,id);
@@ -97,10 +99,47 @@ class BrainDB:
  def revoke_token(self,token):
   if not isinstance(token,str) or not token.strip():return False
   with self.db() as c:return c.execute("DELETE FROM sessions WHERE token_hash=?",(self.token_hash(token),)).rowcount==1
+ def set_memory_consent(self,user,enabled):
+  if not isinstance(user,int) or user<1 or type(enabled) is not bool:raise ValueError("memory consent request is invalid")
+  now=int(time.time())
+  with self.db() as c:
+   if not c.execute("SELECT 1 FROM users WHERE id=?",(user,)).fetchone():raise ValueError("account not found")
+   c.execute("INSERT INTO memory_consents(user_id,enabled,updated) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled,updated=excluded.updated",(user,1 if enabled else 0,now))
+  return {"enabled":enabled,"updated":now}
+ def memory_consent_enabled(self,user):
+  if not isinstance(user,int) or user<1:return False
+  with self.db() as c:
+   row=c.execute("SELECT enabled FROM memory_consents WHERE user_id=?",(user,)).fetchone()
+   return bool(row and row["enabled"]==1)
+ def restore_memories(self,user,entries):
+  if not isinstance(user,int) or user<1 or not isinstance(entries,list) or len(entries)>200:raise ValueError("memory restore payload is invalid")
+  normalized=[]
+  for entry in entries:
+   if not isinstance(entry,dict):raise ValueError("memory restore entry must be an object")
+   kind=str(entry.get("kind", "")).strip()[:40]
+   content=str(entry.get("content", "")).strip()
+   if not kind or not content or len(content)>4000:raise ValueError("memory restore entry is invalid or too long")
+   normalized.append({"kind":kind,"content":content})
+  canonical=json.dumps(normalized,ensure_ascii=False,sort_keys=True,separators=(",",":"))
+  digest=hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+  now=int(time.time())
+  with self.db() as c:
+   if not c.execute("SELECT 1 FROM users WHERE id=?",(user,)).fetchone():raise ValueError("account not found")
+   consent=c.execute("SELECT enabled FROM memory_consents WHERE user_id=?",(user,)).fetchone()
+   if not consent or consent["enabled"]!=1:raise PermissionError("explicit memory consent is required before restore")
+   if c.execute("SELECT 1 FROM memory_restore_receipts WHERE user_id=? AND bundle_sha256=?",(user,digest)).fetchone():
+    return {"restored":False,"duplicate":True,"imported":0}
+   for entry in normalized:
+    c.execute("INSERT INTO memories(user_id,kind,content,created) VALUES(?,?,?,?)",(user,entry["kind"],entry["content"],now))
+   c.execute("DELETE FROM memories WHERE user_id=? AND id NOT IN (SELECT id FROM memories WHERE user_id=? ORDER BY id DESC LIMIT 200)",(user,user))
+   c.execute("INSERT INTO memory_restore_receipts(user_id,bundle_sha256,imported,created) VALUES(?,?,?,?)",(user,digest,len(normalized),now))
+  return {"restored":True,"duplicate":False,"imported":len(normalized)}
  def remember(self,user,kind,content):
   kind=str(kind).strip()[:40];content=str(content).strip()
   if not isinstance(user,int) or user<1 or not kind or not content or len(content)>4000:raise ValueError("memory entry is invalid or too long")
   with self.db() as c:
+   consent=c.execute("SELECT enabled FROM memory_consents WHERE user_id=?",(user,)).fetchone()
+   if not consent or consent["enabled"]!=1:raise PermissionError("explicit memory consent is required")
    c.execute("INSERT INTO memories(user_id,kind,content,created) VALUES(?,?,?,?)",(user,kind,content,int(time.time())))
    c.execute("DELETE FROM memories WHERE user_id=? AND id NOT IN (SELECT id FROM memories WHERE user_id=? ORDER BY id DESC LIMIT 200)",(user,user))
  def recall(self,user):
@@ -122,6 +161,9 @@ class BrainDB:
   with self.db() as c:c.execute("INSERT INTO actions(user_id,action,outcome,created) VALUES(?,?,?,?)",(user,action,outcome,int(time.time())))
  def delete_memory(self,user,memory_id):
   with self.db() as c:return c.execute("DELETE FROM memories WHERE user_id=? AND id=?",(user,memory_id)).rowcount
+ def delete_all_memories(self,user):
+  if not isinstance(user,int) or user<1:raise ValueError("user id is invalid")
+  with self.db() as c:return c.execute("DELETE FROM memories WHERE user_id=?",(user,)).rowcount
  def list_users(self):
   with self.db() as c:return [dict(x) for x in c.execute("SELECT id,email,name,role,created FROM users ORDER BY id")]
  def revoke_invite(self,code):

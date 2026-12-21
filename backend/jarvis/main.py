@@ -1,4 +1,4 @@
-import os,secrets
+import os,secrets,time
 from pathlib import Path
 from fastapi import FastAPI,Header,HTTPException,Request
 from pydantic import BaseModel,Field,field_validator
@@ -26,6 +26,9 @@ class InviteIn(BaseModel):
 class RegisterIn(BaseModel):email:str;name:str;password:str;invite_code:str
 class LoginIn(BaseModel):email:str;password:str
 class MemoryIn(BaseModel):kind:str="preference";content:str=Field(min_length=1,max_length=4000)
+class MemoryConsentIn(BaseModel):enabled:bool
+class MemoryRestoreItem(BaseModel):kind:str=Field(min_length=1,max_length=40);content:str=Field(min_length=1,max_length=4000)
+class MemoryRestoreIn(BaseModel):schema_version:int=1;memories:list[MemoryRestoreItem]=Field(default_factory=list,max_length=200)
 class KnowledgeStageIn(BaseModel):source:str=Field(min_length=1,max_length=500);title:str=Field(min_length=1,max_length=300);body:str=Field(min_length=1,max_length=12000);license:str=Field(min_length=1,max_length=80)
 class SafetyIn(BaseModel):action:str;package_name:str|None=None
 class AskIn(BaseModel):prompt:str=Field(min_length=1,max_length=8000)
@@ -88,14 +91,29 @@ def logout(authorization:str|None=Header(default=None)):
  if not authorization or not authorization.lower().startswith("bearer "):return {"revoked":False}
  token=authorization.split(" ",1)[1].strip()
  return {"revoked":db.revoke_token(token)}
+@app.get("/v1/memory/consent")
+def memory_consent(authorization:str|None=Header(default=None)):
+ uid=current_user(authorization)
+ return {"enabled":db.memory_consent_enabled(uid),"default":"off"}
+@app.post("/v1/memory/consent")
+def set_memory_consent(r:MemoryConsentIn,authorization:str|None=Header(default=None)):
+ uid=current_user(authorization)
+ try:return db.set_memory_consent(uid,r.enabled)
+ except ValueError as error:raise HTTPException(400,str(error)) from None
 @app.post("/v1/memory")
 def remember(r:MemoryIn,authorization:str|None=Header(default=None)):
- db.remember(current_user(authorization),r.kind,r.content);return {"saved":True}
+ uid=current_user(authorization)
+ if not db.memory_consent_enabled(uid):raise HTTPException(403,"Enable memory consent before saving personal memory.")
+ db.remember(uid,r.kind,r.content);return {"saved":True}
 @app.get("/v1/memory")
-def recall(authorization:str|None=Header(default=None)):return {"items":db.recall(current_user(authorization))}
+def recall(authorization:str|None=Header(default=None)):
+ uid=current_user(authorization)
+ if not db.memory_consent_enabled(uid):return {"items":[],"consent_required":True}
+ return {"items":db.recall(uid),"consent_required":False}
 @app.put("/v1/memory/{memory_id}")
 def update_memory(memory_id:int,r:MemoryIn,authorization:str|None=Header(default=None)):
     uid=current_user(authorization)
+    if not db.memory_consent_enabled(uid):raise HTTPException(403,"Enable memory consent before updating personal memory.")
     try:updated=db.update_memory(uid,memory_id,r.kind,r.content)
     except ValueError as error:raise HTTPException(400,str(error)) from None
     return {"updated":bool(updated)}
@@ -140,7 +158,16 @@ def export_data(authorization:str|None=Header(default=None)):
     uid=current_user(authorization)
     with db.db() as c:
         user=c.execute("SELECT id,email,name,created,role FROM users WHERE id=?",(uid,)).fetchone()
-    return {"profile":dict(user) if user else {}, "memories":db.recall(uid)}
+    memories=db.recall(uid)
+    return {"schema_version":1,"exported_at":int(time.time()),"profile":dict(user) if user else {},
+            "memory_consent_enabled":db.memory_consent_enabled(uid),"memories":memories}
+@app.post("/v1/data/restore")
+def restore_data(r:MemoryRestoreIn,authorization:str|None=Header(default=None)):
+    uid=current_user(authorization)
+    if r.schema_version!=1:raise HTTPException(400,"Unsupported restore schema version")
+    try:return db.restore_memories(uid,[item.model_dump() for item in r.memories])
+    except PermissionError as error:raise HTTPException(403,str(error)) from None
+    except ValueError as error:raise HTTPException(400,str(error)) from None
 
 def require_admin(uid):
     with db.db() as c: row=c.execute("SELECT role,email FROM users WHERE id=?",(uid,)).fetchone()
@@ -154,6 +181,10 @@ def admin_users(authorization:str|None=Header(default=None)):
 def admin_revoke_invite(r:InviteRevokeIn,authorization:str|None=Header(default=None)):
     require_admin(current_user(authorization))
     return {"revoked":bool(db.revoke_invite(r.invite_code))}
+@app.delete("/v1/memory")
+def delete_all_memory(authorization:str|None=Header(default=None)):
+    uid=current_user(authorization)
+    return {"deleted_count":db.delete_all_memories(uid)}
 @app.delete("/v1/memory/{memory_id}")
 def delete_memory(memory_id:int,authorization:str|None=Header(default=None)):
     uid=current_user(authorization)

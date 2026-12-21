@@ -85,6 +85,8 @@ class BrainOrchestrator:
                 "general": {"planner": "available", "model_inference": "ready" if self.inference.configured else "credentials_required", "provider": "cloudflare_workers_ai", "model": self.inference.model},
                 "memory": {
                     "storage": "sqlite_user_scoped",
+                    "consent": "explicit_opt_in_default_off",
+                    "export_restore": "versioned_json_user_scoped_idempotent_restore",
                     "retrieval": "available",
                     "model_context": "bounded_and_untrusted",
                     "deletion": "user_scoped",
@@ -136,6 +138,16 @@ class BrainOrchestrator:
             raise ValueError("authenticated user id is required")
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 8000:
             raise ValueError("prompt must be non-empty text up to 8000 characters")
+
+        # The pipeline is deliberately ordered: classify intent, prepare a pure plan,
+        # apply policy, retrieve consented context, choose the pinned model route,
+        # then construct specialist tool plans. No planner performs external actions.
+        intent = {
+            "creator": is_creator_request(prompt),
+            "editing": is_editing_request(prompt),
+            "phone_control": is_phone_control_request(prompt),
+        }
+        task_plan = plan(prompt)
         allowed, reason = authorize(prompt)
         if not allowed:
             self.db.log_action(user_id, prompt, "blocked: " + reason)
@@ -144,20 +156,19 @@ class BrainOrchestrator:
                 "editing_plan": None, "creator_plan": None, "phone_control_plan": None,
                 "media_capabilities": None, "media_route": None, "sources": [],
                 "route": {"provider": "none", "model": "none"},
+                "intent": intent, "pipeline": ["intent", "plan", "policy_blocked"],
+                "specialist_dispatch": {"creator": False, "editing": False, "phone_control": False},
             }
 
-        route = self.router.choose("general assistant request")
-        task_plan = plan(prompt)
-        editing = is_editing_request(prompt)
-        creator = is_creator_request(prompt)
-        phone_control = is_phone_control_request(prompt)
-        editing_plan = build_editing_plan(prompt) if editing else None
-        creator_plan = build_creator_plan(prompt) if creator else None
-        phone_control_plan = build_phone_control_plan(prompt) if phone_control else None
-        media_capabilities = inspect_media_toolchain() if editing or creator else None
-        media_route = route_media_task(prompt, media_capabilities) if media_capabilities and editing else None
-        memories = self.db.recall(user_id)
+        memories = self.db.recall(user_id) if self.db.memory_consent_enabled(user_id) else []
         sources = self.db.search_knowledge(prompt, user_id)
+        route = self.router.choose("general assistant request")
+
+        editing_plan = build_editing_plan(prompt) if intent["editing"] else None
+        creator_plan = build_creator_plan(prompt) if intent["creator"] else None
+        phone_control_plan = build_phone_control_plan(prompt) if intent["phone_control"] else None
+        media_capabilities = inspect_media_toolchain() if intent["editing"] or intent["creator"] else None
+        media_route = route_media_task(prompt, media_capabilities) if media_capabilities and intent["editing"] else None
 
         if route.provider == "none":
             answer = (
@@ -196,9 +207,7 @@ class BrainOrchestrator:
             "memory_context": [{"kind": m["kind"], "content": m["content"]} for m in memories[:10]],
             "route": asdict(route),
             "self_check": {"success": check.success, "attempts": check.attempts, "errors": check.errors},
-            "specialist_dispatch": {
-                "creator": creator,
-                "editing": editing,
-                "phone_control": phone_control,
-            },
+            "intent": intent,
+            "pipeline": ["intent", "plan", "policy", "memory", "model_routing", "tools"],
+            "specialist_dispatch": intent,
         }

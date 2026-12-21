@@ -46,6 +46,7 @@ def test_orchestrator_passes_user_scoped_memory_and_retrieved_knowledge_to_model
     db = BrainDB(str(tmp_path / "db.sqlite"))
     db.create_invite("owner")
     user_id = db.register("context@example.test", "Context", "LongPass!123", "owner")
+    db.set_memory_consent(user_id, True)
     db.remember(user_id, "preference", "Prefer concise Tanglish")
     staged_id = db.stage_knowledge(
         user_id,
@@ -98,6 +99,7 @@ def test_memory_store_retains_only_latest_200_entries_per_user(tmp_path):
     db = BrainDB(str(tmp_path / "db.sqlite"))
     db.create_invite("retention")
     user_id = db.register("retention@example.test", "Retention", "LongPass!123", "retention")
+    db.set_memory_consent(user_id, True)
     for index in range(205):
         db.remember(user_id, "note", f"entry-{index}")
 
@@ -115,3 +117,31 @@ def test_memory_store_retains_only_latest_200_entries_per_user(tmp_path):
     assert count == 200
     assert oldest == "entry-5"
     assert newest == "entry-204"
+
+
+def test_orchestrator_never_injects_memory_without_explicit_consent(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "test-token")
+    from jarvis.core import BrainDB
+    from jarvis.orchestrator import BrainOrchestrator
+
+    db = BrainDB(str(tmp_path / "db.sqlite"))
+    db.create_invite("owner")
+    user_id = db.register("no-consent@example.test", "No Consent", "LongPass!123", "owner")
+    with db.db() as connection:
+        connection.execute("INSERT INTO memories(user_id,kind,content,created) VALUES(?,?,?,?)", (user_id, "private", "Do not send this to the model", 1))
+    brain = BrainOrchestrator(db)
+    seen = {}
+
+    class FakeInference:
+        configured = True
+        model = "@cf/zai-org/glm-4.7-flash"
+        def ask(self, prompt):
+            seen["prompt"] = prompt
+            return "No memory context was supplied."
+
+    brain.inference = FakeInference()
+    result = brain.ask(user_id, "Answer without memory")
+    assert result["status"] == "ok"
+    assert "Do not send this to the model" not in seen["prompt"]
+    assert result["memory_context"] == []

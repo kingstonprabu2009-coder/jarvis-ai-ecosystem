@@ -8,6 +8,7 @@ def test_memory_is_user_scoped(tmp_path):
  with d.db() as c:
   c.execute("INSERT INTO users(email,name,salt,password_hash,created) VALUES('a@x.test','A','00','x',1)")
   c.execute("INSERT INTO users(email,name,salt,password_hash,created) VALUES('b@x.test','B','00','x',1)")
+ d.set_memory_consent(1,True);d.set_memory_consent(2,True)
  d.remember(1,"style","cyan");d.remember(2,"style","amber")
  assert [x["content"] for x in d.recall(1)]==["cyan"]
  assert [x["content"] for x in d.recall(2)]==["amber"]
@@ -37,6 +38,7 @@ def test_memory_delete_is_user_scoped(tmp_path):
  d=BrainDB(str(tmp_path/"db.sqlite"))
  for email in ("a@x.test","b@x.test"):
   d.create_invite(email);d.register(email,email,"LongPass!123",email)
+ d.set_memory_consent(1,True);d.set_memory_consent(2,True)
  d.remember(1,"note","private A");d.remember(2,"note","private B")
  assert d.delete_memory(1,2)==0
  assert d.delete_memory(1,1)==1
@@ -53,6 +55,8 @@ def test_orchestrator_blocks_financial_requests(tmp_path):
  d=BrainDB(str(tmp_path/"db.sqlite"));d.create_invite("abc");d.register("a@x.test","A","LongPass!123","abc")
  result=BrainOrchestrator(d).ask(1,"Please make a UPI payment")
  assert result["status"]=="blocked"
+ assert result["pipeline"]==["intent","plan","policy_blocked"]
+ assert result["creator_plan"] is None and result["phone_control_plan"] is None
 
 
 def test_financial_requests_blocked_in_tanglish_and_tamil():
@@ -114,6 +118,7 @@ def test_orchestrator_unifies_creator_editing_and_phone_control_planners(tmp_pat
  assert result["editing_plan"] is not None
  assert result["phone_control_plan"] is not None
  assert result["specialist_dispatch"]=={"creator":True,"editing":True,"phone_control":True}
+ assert result["pipeline"]==["intent","plan","policy","memory","model_routing","tools"]
  assert brain.capabilities()["orchestrator"]=="unified_specialist_router"
 
 
@@ -218,6 +223,7 @@ def test_memory_retention_is_200_and_update_is_user_scoped(tmp_path):
  d=BrainDB(str(tmp_path/"db.sqlite"))
  for email in ("a@x.test","b@x.test"):
   d.create_invite(email);d.register(email,email,"LongPass!123",email)
+ d.set_memory_consent(1,True);d.set_memory_consent(2,True)
  for i in range(205):d.remember(1,"note",f"entry-{i}")
  d.remember(2,"note","private-b")
  rows=d.recall(1)
@@ -314,3 +320,49 @@ def test_planner_bounds_goal_length_and_step_count():
  assert plan(";".join([f"step {i}" for i in range(80)]))["steps"][-1]["description"]=="Verify result"
  with pytest.raises(ValueError):plan("x"*8001)
  with pytest.raises(ValueError):plan(" ; , ")
+
+
+def test_memory_consent_defaults_off_and_is_user_scoped(tmp_path):
+ d=BrainDB(str(tmp_path/"db.sqlite"))
+ for email in ("a@x.test","b@x.test"):
+  d.create_invite(email);d.register(email,email,"LongPass!123",email)
+ assert d.memory_consent_enabled(1) is False
+ assert d.memory_consent_enabled(2) is False
+ d.set_memory_consent(1,True)
+ assert d.memory_consent_enabled(1) is True
+ assert d.memory_consent_enabled(2) is False
+ d.set_memory_consent(1,False)
+ assert d.memory_consent_enabled(1) is False
+
+
+def test_memory_restore_requires_consent_is_scoped_bounded_and_idempotent(tmp_path):
+ d=BrainDB(str(tmp_path/"db.sqlite"))
+ for email in ("a@x.test","b@x.test"):
+  d.create_invite(email);d.register(email,email,"LongPass!123",email)
+ bundle=[{"kind":"preference","content":"Use concise Tanglish"},{"kind":"note","content":"Keep edits non-destructive"}]
+ with pytest.raises(PermissionError,match="consent"):
+  d.restore_memories(1,bundle)
+ d.set_memory_consent(1,True)
+ restored=d.restore_memories(1,bundle)
+ assert restored=={"restored":True,"duplicate":False,"imported":2}
+ assert d.restore_memories(1,bundle)=={"restored":False,"duplicate":True,"imported":0}
+ assert len(d.recall(1))==2 and d.recall(2)==[]
+ with pytest.raises(ValueError):d.restore_memories(1,[{"kind":"note","content":"x"*4001}])
+ with pytest.raises(ValueError):d.restore_memories(1,[{"kind":"note","content":"ok"}]*201)
+
+
+def test_delete_all_memories_only_deletes_authenticated_users_rows(tmp_path):
+ d=BrainDB(str(tmp_path/"db.sqlite"))
+ for email in ("a@x.test","b@x.test"):
+  d.create_invite(email);d.register(email,email,"LongPass!123",email)
+ d.set_memory_consent(1,True);d.set_memory_consent(2,True)
+ d.remember(1,"note","A1");d.remember(1,"note","A2");d.remember(2,"note","B1")
+ assert d.delete_all_memories(1)==2
+ assert d.recall(1)==[]
+ assert [item["content"] for item in d.recall(2)]==["B1"]
+
+
+def test_memory_write_is_rejected_without_explicit_consent(tmp_path):
+ d=BrainDB(str(tmp_path/"db.sqlite"));d.create_invite("a");d.register("a@x.test","A","LongPass!123","a")
+ with pytest.raises(PermissionError,match="consent"):
+  d.remember(1,"note","must not be saved")
