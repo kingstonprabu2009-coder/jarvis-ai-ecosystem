@@ -26,8 +26,11 @@ def test_restricted_actions_keep_worker_safety_gate():
 
 def test_model_response_extraction_uses_first_non_empty_supported_shape():
     assert 'function extractModelText(out:any)' in SOURCE
-    assert 'out?.response,out?.choices?.[0]?.message?.content,out?.result?.response,out?.output_text,out?.text,out?.response?.text,out?.result?.response?.text' in SOURCE
-    assert 'candidates.find((value:any)=>typeof value==="string"&&value.trim().length>0)' in SOURCE
+    assert 'const textFrom=(value:any,depth=0):string=>' in SOURCE
+    assert 'value.response,value.choices?.[0]?.message?.content,value.result,value.output_text,value.text,value.generated_text,value.content' in SOURCE
+    assert 'choice.message?.content??choice.delta?.content??choice.text' in SOURCE
+    assert 'if(value.result)' in SOURCE and 'if(value.output)' in SOURCE
+    assert 'return textFrom(out);' in SOURCE
 
 
 def test_internal_auth_self_test_uses_isolated_trusted_rate_limit_identity():
