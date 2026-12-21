@@ -5,6 +5,11 @@ import com.kingston.jarvis.control.WatchLearnStore
 import com.kingston.jarvis.search.SearchStore
 
 /** Evidence-bounded idea prompts. It never fabricates performance or posting-time metrics. */
+object ReelsBrainPolicy {
+    fun hasEnoughEvidence(approvedLearnNotes: Int, approvedResearchItems: Int, cachedAnswerAvailable: Boolean): Boolean =
+        approvedLearnNotes.coerceAtLeast(0) + approvedResearchItems.coerceAtLeast(0) + if (cachedAnswerAvailable) 1 else 0 >= 2
+}
+
 object ReelsBrain {
     data class Ideas(val message:String, val evidenceCount:Int)
     fun ideas(context:Context, request:String):Ideas {
@@ -12,7 +17,7 @@ object ReelsBrain {
         val staged=SearchStore(context).latest().filter{it.approved}.take(20)
         val cache=CommonAnswerCache.get("what is a reel hook")
         val evidence=notes.size+staged.size+(if(cache!=null)1 else 0)
-        if(evidence<2) return Ideas("Data pothaadhu. Learn Mode step notes approve pannunga; illa approved public-source research add pannunga.",evidence)
+        if(!ReelsBrainPolicy.hasEnoughEvidence(notes.size,staged.size,cache!=null)) return Ideas("Data pothaadhu. Learn Mode step notes approve pannunga; illa approved public-source research add pannunga.",evidence)
         val pattern=notes.take(5).joinToString("; ").ifBlank{"approved short-form editing notes"}
         val source=staged.take(3).joinToString("; "){it.title}.ifBlank{"approved local learning notes"}
         val hooks=listOf("Oru kelvi: ${notes.firstOrNull()?:"Indha trick theriyuma?"}","Idha paakkaama pogaadheenga: ${notes.getOrNull(1)?:"oru simple editing idea"}","Before vs after: ${notes.getOrNull(2)?:"oru quick transformation"}")

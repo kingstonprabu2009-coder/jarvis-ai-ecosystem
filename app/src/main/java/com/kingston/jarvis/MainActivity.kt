@@ -2565,9 +2565,15 @@ private data class JarvisAppState(
                         Text("Tasks are stored locally and work offline. Planner output is a suggested checklist only; JARVIS does not claim to have executed the steps.",color=muted,fontSize=10.sp)
                     }
                     "KNOWLEDGE"->KnowledgeReviewScreen(context,cloud.currentUserNamespace(),cloud.currentUserId()>0L,onClose={tab="WORKSPACE"})
+                    "REEL_STUDIO"->com.kingston.jarvis.ui.ReelStudioScreen(onBack={tab="WORKSPACE"})
                     "WORKSPACE"->WorkspaceScreen { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("WORKSPACE",color=cyan,fontSize=20.sp,modifier=Modifier.testTag("workspace-screen-title"))
                         OutlinedButton(onClick={tab="KNOWLEDGE"},modifier=Modifier.fillMaxWidth()){Text("KNOWLEDGE REVIEW · SOURCE APPROVAL")}
+                        OutlinedButton(onClick={tab="REEL_STUDIO"},modifier=Modifier.fillMaxWidth()){Text("OPEN REEL STUDIO")}
+                        OutlinedButton(onClick={tab="CHAT";chatDraft="Prepare a non-destructive local edit plan for my selected source clips. Do not export until I explicitly confirm."},modifier=Modifier.fillMaxWidth()){Text("OPEN EDITING BRAIN")}
+                        OutlinedButton(onClick={tab="SELF_IMPROVEMENT"},modifier=Modifier.fillMaxWidth()){Text("DAILY SELF-IMPROVEMENT")}
+                        OutlinedButton(onClick={tab="DAILY_TOOLS"},modifier=Modifier.fillMaxWidth()){Text("ALARMS · REMINDERS · CALENDAR")}
+                        OutlinedButton(onClick={tab="SEARCH"},modifier=Modifier.fillMaxWidth()){Text("RESEARCH · PUBLIC SOURCES")}
                         Text("Private files stored on this device.",color=muted,fontSize=11.sp)
                         Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             Text("FILES",color=cyan,fontSize=13.sp)
