@@ -75,6 +75,8 @@ class SpeedRampProvider(keyframes:List<SpeedKeyframe>):SpeedProvider{
 
 @OptIn(UnstableApi::class)
 class VideoEditor(private val context:Context){
+    private var processLock: VideoExportProcessLock? = null
+    private fun releaseProcessLock(){ processLock?.close(); processLock=null }
     fun exportSequence(segments:List<VideoSegment>,onProgress:(String)->Unit,onFinished:(Result<VideoExportResult>)->Unit){
         exportProject(VideoEditProject(segments=segments,meeshoMode=false,muteSourceAudio=false),onProgress,onFinished)
     }
@@ -92,6 +94,10 @@ class VideoEditor(private val context:Context){
         val videoTracks=VideoTrackPlanner.effectiveTracks(project)
         if(videoTracks.isEmpty()){onFinished(Result.failure(IllegalArgumentException("At least one video track is required")));return}
         if(videoTracks.any{track->track.segments.any{it.motionGraphics.size>8}}){onFinished(Result.failure(IllegalArgumentException("Each clip supports at most eight motion-graphic layers.")));return}
+        if(project.vfxGraphs.size>8){onFinished(Result.failure(IllegalArgumentException("At most eight VFX graphs are supported per project.")));return}
+        val validatedVfx=project.vfxGraphs.map{VfxGraphRuntime.validate(it)}
+        if(validatedVfx.any{!it.valid}){onFinished(Result.failure(IllegalArgumentException("VFX graph rejected · ${validatedVfx.first{result->!result.valid}.error}")));return}
+        if(project.vfxGraphs.any{VfxGraphRuntime.exportability(it)!=null}){onFinished(Result.failure(IllegalArgumentException("VFX graph export rejected · ${project.vfxGraphs.first{VfxGraphRuntime.exportability(it)!=null}.let{VfxGraphRuntime.exportability(it)}}")));return}
         val capabilities = runCatching { VideoExportPolicy.detect(context) }.getOrElse { onFinished(Result.failure(IllegalStateException("Could not inspect this device's video codecs. / இந்த சாதனத்தின் வீடியோ கோடெக்குகளைச் சரிபார்க்க முடியவில்லை."))); return }
         val choice = runCatching { VideoExportPolicy.choose(capabilities, project.aspectRatio, VideoExportOverrideStore.get(context)) }.getOrElse { onFinished(Result.failure(it)); return }
         val thermal = VideoExportSafety.thermalStatus(context)
@@ -113,13 +119,20 @@ class VideoEditor(private val context:Context){
             onFinished(Result.failure(IllegalStateException("Low storage. Free space and retry. / சேமிப்பிடம் போதவில்லை; இடத்தை காலி செய்து மீண்டும் முயற்சிக்கவும்."))); return
         }
         val output=File(exportDir,"JARVIS-REEL-${choice.width}x${choice.height}-${choice.fps}fps-${System.currentTimeMillis()}.mp4")
+        processLock = VideoExportProcessLock.acquire(context.filesDir)
+        if (processLock == null) {
+            onFinished(Result.failure(IllegalStateException("Another JARVIS export is active in the app or render process.")))
+            return
+        }
         val journal = VideoExportJournal(context)
         try { journal.begin(output.absolutePath, project) } catch (error: Exception) {
+            releaseProcessLock()
             onFinished(Result.failure(IllegalStateException("Could not save export recovery state. / ஏற்றுமதி மீட்பு நிலையைச் சேமிக்க முடியவில்லை.",error)))
             return
         }
         val exportStartedAtMs=SystemClock.elapsedRealtime()
         val audioTracks=AudioTrackPlanner.effectiveTracks(project)
+        val audioMixGains=AudioTrackPlanner.safeMixGains(audioTracks)
         val overlays=mutableListOf<Pair<BitmapOverlay,Bitmap>>()
         val temporaryFiles=mutableListOf<File>()
         try{
@@ -165,6 +178,21 @@ class VideoEditor(private val context:Context){
                     if(project.hue!=0f||project.saturation!=0f||project.lightness!=0f){
                         effects+=HslAdjustment.Builder().adjustHue(project.hue.coerceIn(-180f,180f)).adjustSaturation(project.saturation.coerceIn(-100f,100f)).adjustLightness(project.lightness.coerceIn(-100f,100f)).build()
                     }
+                    validatedVfx.forEach{validation->validation.orderedNodes.forEach{node->
+                        when(node.type){
+                            VfxNodeType.COLOR->effects+=HslAdjustment.Builder()
+                                .adjustHue((node.parameters["hue"]?:0f).coerceIn(-180f,180f))
+                                .adjustSaturation((node.parameters["saturation"]?:0f).coerceIn(-100f,100f))
+                                .adjustLightness((node.parameters["lightness"]?:0f).coerceIn(-100f,100f)).build()
+                            VfxNodeType.TRANSFORM->{
+                                val scale=(node.parameters["scale"]?:1f).coerceIn(0.5f,2f)
+                                val translateX=(node.parameters["x"]?:0f).coerceIn(-0.5f,0.5f)
+                                val translateY=(node.parameters["y"]?:0f).coerceIn(-0.5f,0.5f)
+                                effects+=MatrixTransformation { _ -> Matrix().apply { setScale(scale,scale,width*0.5f,height*0.5f); postTranslate(translateX*width,translateY*height) } }
+                            }
+                            VfxNodeType.INPUT,VfxNodeType.OUTPUT,VfxNodeType.BLUR->Unit
+                        }
+                    }}
                     val segmentOverlays=mutableListOf<androidx.media3.effect.TextureOverlay>()
                     if(trackIndex==0){
                         val overlayBitmap=createOverlay(project,segment,width,height)
@@ -251,8 +279,8 @@ class VideoEditor(private val context:Context){
                     compositorTracks[inputId]=track
                 }
             }
-            audioTracks.forEach{track->
-                val gain=AudioTrackPlanner.normalizedGain(track.gain)
+            audioTracks.forEachIndexed{trackIndex,track->
+                val gain=audioMixGains.getOrElse(trackIndex){AudioTrackPlanner.normalizedGain(track.gain)}
                 val sfxItems=track.clips.map{uri->
                     val mixer=ChannelMixingAudioProcessor().apply{
                         // Register a unity-channel-count matrix for common mono through 7.1 inputs.
@@ -301,11 +329,13 @@ class VideoEditor(private val context:Context){
                             ?: exportResult.javaClass.fields.firstOrNull { it.name == "videoEncoderName" }?.get(exportResult)?.toString()
                     }.getOrNull()
                     Thread({
+                        try {
                         val verification = verifyOutput(output, width, height, estimatedDurationMs)
                         if (verification.error != null) {
                             VideoExportSpeedLog.write(context, choice, verification.durationMs.takeIf { it > 0L } ?: estimatedDurationMs, renderMs, actualEncoder, null, "VERIFY_FAILED")
                             output.delete(); journal.fail()
                             Handler(Looper.getMainLooper()).post {
+                                releaseProcessLock()
                                 onProgress("Export verification failed: ${verification.error} / ஏற்றுமதி சரிபார்ப்பு தோல்வியடைந்தது.")
                                 onFinished(Result.failure(IllegalStateException(verification.error)))
                             }
@@ -314,11 +344,22 @@ class VideoEditor(private val context:Context){
                             journal.complete()
                             val published=publishToMediaStore(output)
                             Handler(Looper.getMainLooper()).post {
+                                releaseProcessLock()
                                 onProgress(if(published!=null)"Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} export saved to Movies/JARVIS · ${output.length()} bytes · ${renderMs} ms" else "Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} export saved in app exports · ${output.length()} bytes · ${renderMs} ms")
                                 onFinished(Result.success(VideoExportResult(output,published)))
                             }
                         }
+                        } catch (error: Exception) {
+                            output.delete()
+                            journal.fail()
+                            Handler(Looper.getMainLooper()).post {
+                                releaseProcessLock()
+                                onProgress("Export finalization failed: ${error.message ?: "unknown error"}")
+                                onFinished(Result.failure(error))
+                            }
+                        }
                     },"JarvisExportFinalize").start()
+
                 }
                 override fun onError(composition:Composition,exportResult:ExportResult,exportException:ExportException){
                     stopSafetyMonitor();releaseOverlays(overlays);temporaryFiles.forEach{runCatching{it.delete()}};output.delete()
@@ -330,6 +371,7 @@ class VideoEditor(private val context:Context){
                     VideoExportSpeedLog.write(context, choice, estimatedDurationMs, renderMs, null, null, if(active?.userCancelled==true)"CANCELLED" else if(reason!=null)"SAFETY_STOP" else "FAILED")
                     onProgress("$message · ${renderMs} ms")
                     VideoExportActive.current=null
+                    releaseProcessLock()
                     onFinished(Result.failure(IllegalStateException(message,exportException)))
                 }
             }).build()
@@ -358,6 +400,7 @@ class VideoEditor(private val context:Context){
         }catch(e:Exception){
             VideoExportActive.current?.takeIf { it.output == output }?.let { active -> active.handler.removeCallbacks(active.monitor) }
             if(VideoExportActive.current?.output==output)VideoExportActive.current=null
+            releaseProcessLock()
             journal.fail();output.delete();releaseOverlays(overlays);temporaryFiles.forEach{runCatching{it.delete()}}
             VideoExportSpeedLog.write(context, choice, estimatedDurationMs, SystemClock.elapsedRealtime()-exportStartedAtMs, null, null, "SETUP_FAILED")
             onFinished(Result.failure(e))

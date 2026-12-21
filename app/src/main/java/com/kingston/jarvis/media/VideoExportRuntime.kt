@@ -2,6 +2,7 @@ package com.kingston.jarvis.media
 
 import android.app.ActivityManager
 import android.content.Context
+import android.util.AtomicFile
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.net.Uri
@@ -10,6 +11,10 @@ import android.os.PowerManager
 import android.os.StatFs
 import org.json.JSONObject
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.channels.OverlappingFileLockException
 import java.security.MessageDigest
 
 /** Runtime codec inventory; capabilities are queried from the device, never from a model allow-list. */
@@ -118,18 +123,42 @@ object VideoExportOverrideStore {
 
 /** A pending export is replayed from the saved edit project after process death; Transformer has no frame checkpoint API. */
 class VideoExportJournal(private val context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("jarvis_video_export_journal_v1", Context.MODE_PRIVATE)
-    fun begin(outputPath: String, project: VideoEditProject) {
-        if (needsRecovery()) this.outputPath()?.let { File(it).takeIf { file -> file.isFile }?.delete() }
-        EditProjectStore(context).save(project, durable = true)
-        prefs.edit().putString("state", "RUNNING").putString("output", outputPath).putLong("started_at", System.currentTimeMillis()).commit()
+    private val atomicFile = AtomicFile(File(context.applicationContext.filesDir, "jarvis-video-export-journal.json"))
+
+    @Synchronized private fun read(): JSONObject? = runCatching {
+        atomicFile.openRead().bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
+    }.getOrNull()
+
+    @Synchronized private fun write(json: JSONObject) {
+        val stream = atomicFile.startWrite()
+        try {
+            stream.write(json.toString().toByteArray(Charsets.UTF_8))
+            stream.fd.sync()
+            atomicFile.finishWrite(stream)
+        } catch (error: Exception) {
+            atomicFile.failWrite(stream)
+            throw error
+        }
     }
-    fun complete() { prefs.edit().putString("state", "COMPLETE").commit() }
-    fun cancel() { prefs.edit().putString("state", "CANCELLED").commit() }
-    fun fail() { prefs.edit().putString("state", "FAILED").commit() }
-    fun needsRecovery(): Boolean = VideoExportRecoveryPolicy.canResume(prefs.getString("state", ""))
+
+    fun begin(outputPath: String, project: VideoEditProject) {
+        if (needsRecovery()) outputPath()?.let { path -> File(path).takeIf { file -> file.isFile }?.delete() }
+        EditProjectStore(context).saveRenderSnapshot(project)
+        write(JSONObject().put("state", "RUNNING").put("output", outputPath).put("started_at", System.currentTimeMillis()).put("completed_at", 0L))
+    }
+
+    fun complete() { val json = read() ?: JSONObject(); write(json.put("state", "COMPLETE").put("completed_at", System.currentTimeMillis())) }
+    fun cancel() { val json = read() ?: JSONObject(); write(json.put("state", "CANCELLED")) }
+    fun fail() { val json = read() ?: JSONObject(); write(json.put("state", "FAILED")) }
+    fun needsRecovery(): Boolean = VideoExportRecoveryPolicy.canResume(read()?.optString("state"))
     fun recoveryMessage(): String? = if (needsRecovery()) "A previous export was interrupted. Resume restarts the render from the beginning. / முந்தைய ஏற்றுமதி தடைப்பட்டது. Resume செய்தால் தொடக்கம் முதல் மீண்டும் உருவாக்கும்." else null
-    fun outputPath(): String? = prefs.getString("output", null)
+    fun outputPath(): String? = read()?.optString("output")?.takeIf { it.isNotBlank() }
+    fun completedOutputPath(queuedAtMs: Long): String? {
+        val json = read() ?: return null
+        if (!VideoExportRecoveryPolicy.canReuseCompletedOutput(json.optString("state"), json.optLong("completed_at", 0L), queuedAtMs)) return null
+        return outputPath()?.takeIf { path -> File(path).isFile && File(path).length() > 0L }
+    }
+
     companion object { fun hasPending(context: Context) = VideoExportJournal(context).needsRecovery() }
 }
 
@@ -147,6 +176,7 @@ object VideoExportPreflight {
 
 object VideoExportRecoveryPolicy {
     fun canResume(state: String?): Boolean = state == "RUNNING"
+    fun canReuseCompletedOutput(state: String?, completedAtMs: Long, queuedAtMs: Long): Boolean = state == "COMPLETE" && queuedAtMs > 0L && completedAtMs > queuedAtMs
 }
 
 object VideoExportSafetyPolicy {
@@ -216,5 +246,34 @@ object VideoAnalysisCacheKey {
     fun create(uriIdentity: String, durationMs: Long, sizeBytes: Long): String {
         val raw = "${uriIdentity}|${durationMs}|${sizeBytes}"
         return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    }
+}
+
+/** Prevents a stopped or timed-out WorkManager task from starting a late export on the main looper. */
+object RenderWorkerGate {
+    fun mayStart(isStopped: Boolean, abandoned: Boolean): Boolean = !isStopped && !abandoned
+}
+
+/** OS-level lock shared by the UI process and the dedicated render process. */
+class VideoExportProcessLock private constructor(
+    private val file: RandomAccessFile,
+    private val channel: FileChannel,
+    private val lock: FileLock
+) : AutoCloseable {
+    override fun close() {
+        runCatching { lock.release() }
+        runCatching { channel.close() }
+        runCatching { file.close() }
+    }
+
+    companion object {
+        fun acquire(directory: File): VideoExportProcessLock? {
+            if (!directory.exists() && !directory.mkdirs()) return null
+            val file = runCatching { RandomAccessFile(File(directory, "jarvis-video-export.lock"), "rw") }.getOrNull() ?: return null
+            val channel = file.channel
+            val lock = try { channel.tryLock() } catch (_: OverlappingFileLockException) { null } catch (_: Exception) { null }
+            if (lock == null) { runCatching { channel.close() }; runCatching { file.close() }; return null }
+            return VideoExportProcessLock(file, channel, lock)
+        }
     }
 }

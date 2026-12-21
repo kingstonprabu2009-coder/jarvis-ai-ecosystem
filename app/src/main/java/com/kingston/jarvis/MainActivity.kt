@@ -86,6 +86,10 @@ import com.kingston.jarvis.control.DeviceActionExecutor
 import com.kingston.jarvis.control.ScreenCaptureService
 import com.kingston.jarvis.control.SpeechCommandNormalizer
 import com.kingston.jarvis.media.VideoEditor
+import com.kingston.jarvis.media.VfxGraph
+import com.kingston.jarvis.media.VfxNode
+import com.kingston.jarvis.media.VfxNodeType
+import com.kingston.jarvis.media.VfxGraphRuntime
 import com.kingston.jarvis.media.VideoExportResult
 import com.kingston.jarvis.media.VideoExportPolicy
 import com.kingston.jarvis.media.VideoExportChoice
@@ -386,11 +390,14 @@ class MainActivity:ComponentActivity(){
     private fun stopScreenCapture(){ScreenCaptureService.stop(this)}
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState)
         activityCreatedAtMs=SystemClock.elapsedRealtime()
+        val startupTrace=com.kingston.jarvis.observability.PerformanceTrace.begin("activity_startup")
+        com.kingston.jarvis.observability.PerformanceTrace.memorySnapshot()
         screenCaptureActive=ScreenCaptureService.isActive
         screenCaptureFrame=ScreenCaptureService.latestFrame
         ScreenCaptureService.frameListener={bitmap->runOnUiThread{screenCaptureFrame=bitmap;screenCaptureActive=true}}
         ScreenCaptureService.statusListener={status->runOnUiThread{screenCaptureStatus=status;screenCaptureActive=ScreenCaptureService.isActive}}
         android.util.Log.i("JarvisStartup","activity_create at_elapsed_realtime_ms=$activityCreatedAtMs")
+        com.kingston.jarvis.observability.PerformanceTrace.end(startupTrace,"activity_created")
         getSharedPreferences("jarvis_daily_commands_v1",MODE_PRIVATE).edit().remove("pending_action").remove("pending_number").remove("pending_text").remove("contact_candidates").apply()
         getSharedPreferences("jarvis_reference_style_library_v1",MODE_PRIVATE).edit().remove("pending_delete").apply()
         getSharedPreferences("jarvis_watch_learn_v1",MODE_PRIVATE).edit().putBoolean("discard_pending",false).putBoolean("learn_active",false).apply()
@@ -869,6 +876,7 @@ private data class JarvisAppState(
             .build()
     }
     DisposableEffect(micCapture,audioManager,audioFocusRequest,geminiLive){onDispose{
+        cloud.cancelChatRequests()
         setupWizardActive=false
         if(LiveSessionRuntime.isActive && ownsLiveSessionState) LiveSessionRuntime.markActivityDisposed()
         else { geminiLive.close();audioManager.abandonAudioFocusRequest(audioFocusRequest);micCapture.shutdown() }
@@ -894,6 +902,7 @@ private data class JarvisAppState(
         liveTurnDedupeGate.clear()
         liveReplyGeneration.incrementAndGet()
         cloud.cancelVoiceRequests()
+        cloud.cancelChatRequests()
         geminiLive.stopSession()
         pendingYouTubeSongQuery=null
         ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
@@ -2211,7 +2220,7 @@ private data class JarvisAppState(
                                 Surface(shape=RoundedCornerShape(16.dp),color=panel) {
                                     Column(Modifier.fillMaxWidth().padding(10.dp),horizontalAlignment=Alignment.End) {
                                         TextButton(onClick={previewAttachmentUri=null}) { Text("CLOSE") }
-                                        AttachmentThumbnail(uri=previewUri,onClick={},large=true)
+                                        AttachmentThumbnail(uri=previewUri,onClick={previewAttachmentUri=null},large=true)
                                     }
                                 }
                             }
@@ -2430,6 +2439,8 @@ private data class JarvisAppState(
                         Text("CLOUD MEMORY VAULT",color=cyan,fontSize=18.sp)
                         Text("Editable entries belong to your signed-in cloud account. Save only information you want JARVIS to reuse.",color=muted,fontSize=10.sp)
                         Text(memoryStatus,color=muted,fontSize=11.sp)
+                        OutlinedButton(onClick={cloud.exportMemory{ok,json->main.post{if(ok){val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS memory export",json));memoryStatus="Account memory export copied to clipboard."}else memoryStatus="Memory export failed · $json"}}},modifier=Modifier.fillMaxWidth(),enabled=authenticated){Text("EXPORT ACCOUNT MEMORY")}
+                        OutlinedButton(onClick={tab="KNOWLEDGE"},modifier=Modifier.fillMaxWidth()){Text("OPEN KNOWLEDGE STAGING + APPROVAL")}
                         OutlinedTextField(value=newMemoryDraft,onValueChange={newMemoryDraft=it},modifier=Modifier.fillMaxWidth(),label={Text("New memory or correction")},maxLines=3)
                         Button(onClick={
                             val value=newMemoryDraft.trim()
@@ -2514,8 +2525,10 @@ private data class JarvisAppState(
                         }
                         Text("Tasks are stored locally and work offline. Planner output is a suggested checklist only; JARVIS does not claim to have executed the steps.",color=muted,fontSize=10.sp)
                     }
+                    "KNOWLEDGE"->KnowledgeReviewScreen(context,cloud.currentUserNamespace(),cloud.currentUserId()>0L,onClose={tab="WORKSPACE"})
                     "WORKSPACE"->WorkspaceScreen { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("WORKSPACE",color=cyan,fontSize=20.sp,modifier=Modifier.testTag("workspace-screen-title"))
+                        OutlinedButton(onClick={tab="KNOWLEDGE"},modifier=Modifier.fillMaxWidth()){Text("KNOWLEDGE REVIEW · SOURCE APPROVAL")}
                         Text("Private files stored on this device.",color=muted,fontSize=11.sp)
                         Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             Text("FILES",color=cyan,fontSize=13.sp)
@@ -2617,6 +2630,26 @@ private data class JarvisAppState(
                             screenCaptureFrame?.let{frame->Image(bitmap=frame.asImageBitmap(),contentDescription="Live screen preview",modifier=Modifier.fillMaxWidth().heightIn(max=180.dp),contentScale=ContentScale.Fit)}
                             Button(onClick={if(screenCaptureActive)onStopScreenCapture() else onStartScreenCapture()},modifier=Modifier.fillMaxWidth()){Text(if(screenCaptureActive)"STOP LIVE SCREEN SHARING" else "START LIVE SCREEN SHARING")}
                         }
+                        var pluginGrantRows by remember(cloud.currentUserNamespace()){mutableStateOf(com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).grants())}
+                        var pluginIdInput by remember(cloud.currentUserNamespace()){mutableStateOf("")}
+                        var pluginScopesInput by remember(cloud.currentUserNamespace()){mutableStateOf("")}
+                        var pluginConsentStatus by remember(cloud.currentUserNamespace()){mutableStateOf("No new plugin access is granted automatically.")}
+                        Text("PLUGIN PERMISSION CENTER",color=cyan,fontSize=13.sp)
+                        OutlinedTextField(pluginIdInput,{pluginIdInput=it},Modifier.fillMaxWidth(),label={Text("Connected plugin ID")},singleLine=true)
+                        OutlinedTextField(pluginScopesInput,{pluginScopesInput=it},Modifier.fillMaxWidth(),label={Text("Exact scopes · comma separated")},singleLine=true)
+                        if(cloud.currentUserId()<=0L)Text("Sign in to manage account-scoped plugin permissions.",color=Color(0xFFFFC17A),fontSize=10.sp)
+                        Button(onClick={val scopes=pluginScopesInput.split(',').map{it.trim()}.filter{it.isNotBlank()}.toSet();val ok=com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).grant(pluginIdInput,scopes);pluginConsentStatus=if(ok)"Scoped consent saved for 30 days. Plugin calls must match these exact scopes." else "Grant rejected. Check plugin ID and scope names.";pluginGrantRows=com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).grants()},modifier=Modifier.fillMaxWidth(),enabled=cloud.currentUserId()>0L){Text("GRANT SCOPED ACCESS · 30 DAYS")}
+                        Text(pluginConsentStatus,color=muted,fontSize=10.sp)
+                        Text("Each plugin must receive explicit, scoped, expiring consent. Revoking a grant blocks future calls and is written to the local audit log.",color=muted,fontSize=10.sp)
+                        if(pluginGrantRows.isEmpty())Text("No plugin permissions granted. Plugins remain disabled until an explicit consent flow grants a scope.",color=muted,fontSize=11.sp)
+                        pluginGrantRows.forEach{grant->Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Text(grant.pluginId,color=Color.White,fontSize=12.sp)
+                            Text("Scopes: ${grant.scopes.joinToString()} · ${if(grant.revoked)"REVOKED" else "EXPIRES ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(grant.expiresAtMs))}"}",color=muted,fontSize=10.sp)
+                            Button(onClick={com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).revoke(grant.pluginId);pluginGrantRows=com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).grants()},modifier=Modifier.fillMaxWidth(),enabled=!grant.revoked&&cloud.currentUserId()>0L){Text("REVOKE PLUGIN ACCESS")}
+                        }}
+                        val recentPluginAudit=com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).audit().takeLast(5).asReversed()
+                        Text("PLUGIN AUDIT · ${com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).audit().size} recent events retained",color=cyan,fontSize=10.sp)
+                        recentPluginAudit.forEach{event->Text("${event.action} · ${event.pluginId} · ${event.scope} · ${if(event.allowed)"ALLOWED" else "DENIED"}",color=muted,fontSize=9.sp)}
                         Text("Return here after changing an Android setting. Status is re-read from Android; JARVIS never fakes a grant. Required for Live: Microphone + Accessibility. Notifications enable panna visible background STOP control kidaikkum.",color=muted,fontSize=10.sp)
                     }
                     "DIAGNOSTICS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){
@@ -2734,8 +2767,8 @@ private data class JarvisAppState(
                         Text("API Key Vault is preserved but hidden. Third-party AI remains disabled; Kingston approval is required before exposing or changing this vault.",color=muted,fontSize=10.sp)
                         Text("About",color=cyan,fontSize=14.sp)
                         Text("JARVIS ${com.kingston.jarvis.BuildConfig.VERSION_NAME} · versionCode ${com.kingston.jarvis.BuildConfig.VERSION_CODE} · build ${com.kingston.jarvis.BuildConfig.BUILD_NUMBER} · Cloud-first Android assistant",color=muted,fontSize=10.sp)
-                        Button(onClick={cloud.setEndpoint(endpoint);verifyBusy=true;connectionStatus="CHECKING CLOUD CONNECTION…";cloud.check{ok,s->main.post{verifyBusy=false;connectionStatus=s;cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"}}},modifier=Modifier.fillMaxWidth(),enabled=!verifyBusy){if(verifyBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp);else Text("VERIFY CLOUD CONNECTION")}
-                        if(authenticated)OutlinedButton(onClick={cloud.logout();authenticated=false;tab="LIVE";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
+                        Button(onClick={if(cloud.setEndpoint(endpoint)){verifyBusy=true;connectionStatus="CHECKING CLOUD CONNECTION…";cloud.check{ok,s->main.post{verifyBusy=false;connectionStatus=s;cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"}}}else connectionStatus="INVALID ENDPOINT · HTTPS required"},modifier=Modifier.fillMaxWidth(),enabled=!verifyBusy){if(verifyBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp);else Text("VERIFY CLOUD CONNECTION")}
+                        if(authenticated)OutlinedButton(onClick={stopVoiceSession();cloud.logout();authenticated=false;tab="LIVE";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
                         }
                     }
                     else->Column(Modifier.fillMaxSize().padding(bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -2743,11 +2776,11 @@ private data class JarvisAppState(
                         Text("Cloud-first · Cloudflare Workers AI + D1. The app never invents offline replies.",color=muted,fontSize=11.sp)
                         Text("ADVANCED",color=cyan,fontSize=14.sp)
                         OutlinedTextField(value=endpoint,onValueChange={endpoint=it},modifier=Modifier.fillMaxWidth(),label={Text("Cloud Brain URL")},singleLine=true)
-                        Button(onClick={cloud.setEndpoint(endpoint);verifyBusy=true;connectionStatus="CHECKING CLOUD CONNECTION…";cloud.check{ok,s->main.post{verifyBusy=false;connectionStatus=s;cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"}}},modifier=Modifier.fillMaxWidth(),enabled=!verifyBusy){if(verifyBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp);else Text("VERIFY CLOUD CONNECTION")}
+                        Button(onClick={if(cloud.setEndpoint(endpoint)){verifyBusy=true;connectionStatus="CHECKING CLOUD CONNECTION…";cloud.check{ok,s->main.post{verifyBusy=false;connectionStatus=s;cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"}}}else connectionStatus="INVALID ENDPOINT · HTTPS required"},modifier=Modifier.fillMaxWidth(),enabled=!verifyBusy){if(verifyBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp);else Text("VERIFY CLOUD CONNECTION")}
                         Spacer(Modifier.fillMaxWidth().height(1.dp).background(muted.copy(alpha=.25f)))
                         Text("ACCOUNT",color=cyan,fontSize=14.sp)
                         Text(if(authenticated)"Signed in to the cloud brain." else "Signed out.",color=muted,fontSize=11.sp)
-                        if(authenticated)Button(onClick={cloud.logout();authenticated=false;tab="LIVE";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
+                        if(authenticated)Button(onClick={stopVoiceSession();cloud.logout();authenticated=false;tab="LIVE";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
                         Spacer(Modifier.fillMaxWidth().height(1.dp).background(muted.copy(alpha=.25f)))
                         Text("Banking/payment actions: BLOCKED",color=green,fontSize=11.sp)
                     }
@@ -2773,6 +2806,32 @@ private data class JarvisAppState(
 
 
 @Composable
+private fun KnowledgeReviewScreen(context:android.content.Context,accountNamespace:String,authenticated:Boolean,onClose:()->Unit){
+    val store=remember(context,accountNamespace){com.kingston.jarvis.brain.KnowledgeStagingStore(context,accountNamespace)}
+    var title by remember(accountNamespace){mutableStateOf("")};var content by remember(accountNamespace){mutableStateOf("")};var sourceName by remember(accountNamespace){mutableStateOf("")};var sourceUrl by remember(accountNamespace){mutableStateOf("")};var licence by remember(accountNamespace){mutableStateOf("")}
+    var pending by remember(accountNamespace){mutableStateOf(store.pending())};var status by remember(accountNamespace){mutableStateOf("Knowledge is staged locally; nothing is learned until you approve it.")}
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("KNOWLEDGE REVIEW",color=cyan,fontSize=18.sp);TextButton(onClick=onClose){Text("CLOSE",color=cyan)}}
+        Text("SOURCE + LICENCE REQUIRED · USER APPROVAL REQUIRED",color=muted,fontSize=10.sp)
+        if(!authenticated)Text("Sign in first. Each account and cloud endpoint has a separate local knowledge queue.",color=Color(0xFFFFC17A),fontSize=10.sp)
+        OutlinedTextField(title,{title=it},Modifier.fillMaxWidth(),label={Text("Knowledge title")},singleLine=true)
+        OutlinedTextField(content,{content=it},Modifier.fillMaxWidth(),label={Text("Knowledge content")},minLines=3,maxLines=6)
+        OutlinedTextField(sourceName,{sourceName=it},Modifier.fillMaxWidth(),label={Text("Source name")},singleLine=true)
+        OutlinedTextField(sourceUrl,{sourceUrl=it},Modifier.fillMaxWidth(),label={Text("HTTPS source URL")},singleLine=true)
+        OutlinedTextField(licence,{licence=it},Modifier.fillMaxWidth(),label={Text("Licence / permission")},singleLine=true)
+        Button(onClick={val item=store.stage(title,content,sourceName,sourceUrl,licence);if(item==null)status="Could not stage: check content, HTTPS provenance and licence." else{status="Staged ${item.id.take(8)} · SHA-256 recorded · pending approval";title="";content="";sourceName="";sourceUrl="";licence="";pending=store.pending()}},modifier=Modifier.fillMaxWidth(),enabled=authenticated){Text("STAGE FOR REVIEW")}
+        Text(status,color=muted,fontSize=11.sp)
+        Text("PENDING APPROVAL · ${pending.size}",color=cyan,fontSize=13.sp)
+        pending.forEach{item->Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).border(1.dp,cyan.copy(alpha=.25f),RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Text(item.title,color=Color.White,fontSize=14.sp);Text("${item.sourceName} · ${item.licence}",color=muted,fontSize=10.sp);Text(item.sourceUrl,color=cyan,fontSize=9.sp,maxLines=2);Text("SHA-256 ${item.contentSha256.take(16)}…",color=muted,fontSize=9.sp)
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={status=if(store.approve(item.id))"Approved; available to knowledge consumers." else "Approval failed; item unchanged.";pending=store.pending()},enabled=authenticated){Text("APPROVE")};OutlinedButton(onClick={status=if(store.reject(item.id))"Rejected; excluded from approved knowledge." else "Reject failed.";pending=store.pending()},enabled=authenticated){Text("REJECT")}}
+        }}
+        Button(onClick={val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS approved knowledge",store.exportApproved()));status="Approved knowledge export copied. Pending/rejected entries excluded."},modifier=Modifier.fillMaxWidth(),enabled=authenticated){Text("EXPORT APPROVED KNOWLEDGE ONLY")}
+        Text("Approved: ${store.approved().size} · Rejected entries can be cleared from local review storage.",color=muted,fontSize=10.sp)
+    }
+}
+
+@Composable
 private fun VideoEditorScreen(
     editProject:VideoEditProject,
     onUpdateProject:(VideoEditProject)->Unit,
@@ -2787,10 +2846,28 @@ private fun VideoEditorScreen(
     onBack:()->Unit
 ){
     val context=androidx.compose.ui.platform.LocalContext.current
+    val scope=androidx.compose.runtime.rememberCoroutineScope()
     val firstPreviewUri=editProject.segments.firstOrNull()?.uri
     var meeshoPrompt by remember{mutableStateOf("")}
     var lastExportUri by remember{mutableStateOf<Uri?>(null)}
     var editorMessage by remember{mutableStateOf("")}
+    var backgroundRenderStatus by remember{mutableStateOf("No background render queued")}
+    LaunchedEffect(Unit){
+        while(true){
+            val work=withContext(Dispatchers.IO){runCatching{androidx.work.WorkManager.getInstance(context).getWorkInfosForUniqueWork(com.kingston.jarvis.media.VideoRenderWorker.UNIQUE_NAME).get().firstOrNull()}.getOrNull()}
+            if(work!=null){
+                backgroundRenderStatus=when(work.state){
+                    androidx.work.WorkInfo.State.ENQUEUED->"Queued · waiting for render worker"
+                    androidx.work.WorkInfo.State.RUNNING->work.progress.getString("status")?:"Rendering in background"
+                    androidx.work.WorkInfo.State.SUCCEEDED->"Background export completed · ${work.outputData.getString("output")?:"output path unavailable"}"
+                    androidx.work.WorkInfo.State.FAILED->"Background export failed · ${work.outputData.getString("error")?:"unknown error"}"
+                    androidx.work.WorkInfo.State.CANCELLED->"Background export cancelled"
+                    else->work.state.name
+                }
+            }
+            delay(1000L)
+        }
+    }
     var exportOverride by remember{mutableStateOf(VideoExportOverrideStore.get(context))}
     var detectedExportChoice by remember{mutableStateOf<VideoExportChoice?>(null)}
     var detectedCapabilities by remember{mutableStateOf<DeviceVideoCapabilities?>(null)}
@@ -2815,6 +2892,18 @@ private fun VideoEditorScreen(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
         TextButton(onClick=onBack){Text("← WORKSPACE",color=cyan)}
         Text("VIDEO WORKBENCH · ADAPTIVE EXPORT",color=cyan,fontSize=18.sp)
+        Text("EXECUTABLE VFX GRAPH · ${editProject.vfxGraphs.size} graph(s)",color=cyan,fontSize=10.sp)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            OutlinedButton(onClick={onUpdateProject(editProject.copy(vfxGraphs=editProject.vfxGraphs+VfxGraph(listOf(VfxNode("in",VfxNodeType.INPUT),VfxNode("grade",VfxNodeType.COLOR,listOf("in"),mapOf("saturation" to 12f,"lightness" to 2f)),VfxNode("out",VfxNodeType.OUTPUT,listOf("grade"))),"out")))},modifier=Modifier.weight(1f),enabled=editProject.vfxGraphs.size<8){Text("ADD COLOR GRAPH")}
+            OutlinedButton(onClick={onUpdateProject(editProject.copy(vfxGraphs=editProject.vfxGraphs+VfxGraph(listOf(VfxNode("in",VfxNodeType.INPUT),VfxNode("transform",VfxNodeType.TRANSFORM,listOf("in"),mapOf("scale" to 1.08f,"x" to 0f,"y" to 0f)),VfxNode("out",VfxNodeType.OUTPUT,listOf("transform"))),"out")))},modifier=Modifier.weight(1f),enabled=editProject.vfxGraphs.size<8){Text("ADD TRANSFORM")}
+            OutlinedButton(onClick={onUpdateProject(editProject.copy(vfxGraphs=editProject.vfxGraphs.dropLast(1)))},modifier=Modifier.weight(1f),enabled=editProject.vfxGraphs.isNotEmpty()){Text("REMOVE LAST")}
+        }
+        editProject.vfxGraphs.forEachIndexed{index,graph->Text("Graph ${index+1}: ${graph.nodes.joinToString(" → "){it.type.name}} · ${VfxGraphRuntime.exportability(graph)?:"EXPORT READY"}",color=muted,fontSize=9.sp)}
+        Text("APP COMPATIBILITY · NOT DEVICE-VERIFIED",color=cyan,fontSize=10.sp)
+        com.kingston.jarvis.media.AppCompatibilityPolicy.defaultMatrix().forEach{entry->Text("${entry.packageName} · ${entry.workflow} · ${entry.status.name}",color=muted,fontSize=9.sp)}
+        OutlinedButton(onClick={backgroundRenderStatus="Checking background render queue…";scope.launch(Dispatchers.IO){val outcome=runCatching{com.kingston.jarvis.media.VideoRenderWorker.enqueue(context,editProject)};withContext(Dispatchers.Main){backgroundRenderStatus=when{outcome.isFailure->"Could not queue isolated render · ${outcome.exceptionOrNull()?.message?:"error"}";outcome.getOrNull()==true->"Queued · isolated render process will recover after process restart";else->"A background render is already queued or running; existing project was preserved."}}}},modifier=Modifier.fillMaxWidth(),enabled=editProject.segments.isNotEmpty()&&!backgroundRenderStatus.startsWith("Checking")&&!backgroundRenderStatus.startsWith("Queued")&&!backgroundRenderStatus.startsWith("Rendering")){Text("QUEUE BACKGROUND RENDER")}
+        if(backgroundRenderStatus.startsWith("Queued")||backgroundRenderStatus.startsWith("Rendering")) OutlinedButton(onClick={com.kingston.jarvis.media.VideoRenderWorker.cancel(context);backgroundRenderStatus="Cancelling isolated render…"},modifier=Modifier.fillMaxWidth()){Text("CANCEL BACKGROUND RENDER")}
+        Text(backgroundRenderStatus,color=muted,fontSize=10.sp)
         Text("Device codec detection · automatic quality · local autosave + undo",color=muted,fontSize=10.sp)
         Text("Export quality override",color=Color.White,fontSize=10.sp)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)) {

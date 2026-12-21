@@ -37,7 +37,8 @@ data class VideoEditProject(
     val muteSourceAudio:Boolean = true,
     val audioTracks:List<AudioTrack> = emptyList(),
     val beatBpm:Float = 120f,
-    val videoTracks:List<VideoTrack> = emptyList()
+    val videoTracks:List<VideoTrack> = emptyList(),
+    val vfxGraphs:List<VfxGraph> = emptyList()
 )
 
 data class AudioTrack(val name:String,val clips:List<Uri>,val gain:Float=1f)
@@ -213,6 +214,14 @@ object BeatCutPlanner {
 
 object AudioTrackPlanner {
     fun normalizedGain(gain:Float):Float = if(gain.isFinite()) gain.coerceIn(0f,1f) else 1f
+    /** Conservative master headroom for parallel tracks; keeps the sum of track peaks at or below unity. */
+    fun safeMixGains(tracks:List<AudioTrack>):List<Float> = safeMixGainsFromLevels(tracks.map{it.gain})
+    fun safeMixGainsFromLevels(levels:List<Float>):List<Float> {
+        val requested=levels.map(::normalizedGain)
+        val peak=requested.sum()
+        val master=if(peak>1f)1f/peak else 1f
+        return requested.map{it*master}
+    }
     fun parallelTrackCount(trackClipCounts:List<Int>,legacyClipCount:Int):Int {
         val active=trackClipCounts.count{it>0}
         return if(active>0)active else if(legacyClipCount>0)1 else 0

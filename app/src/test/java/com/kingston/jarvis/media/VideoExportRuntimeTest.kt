@@ -62,6 +62,10 @@ class VideoExportRuntimeTest {
         assertTrue(VideoExportRecoveryPolicy.canResume("RUNNING"))
         assertFalse(VideoExportRecoveryPolicy.canResume("COMPLETE"))
         assertFalse(VideoExportRecoveryPolicy.canResume("CANCELLED"))
+        assertTrue(VideoExportRecoveryPolicy.canReuseCompletedOutput("COMPLETE", 200L, 100L))
+        assertFalse(VideoExportRecoveryPolicy.canReuseCompletedOutput("COMPLETE", 100L, 100L))
+        assertFalse(VideoExportRecoveryPolicy.canReuseCompletedOutput("COMPLETE", 90L, 100L))
+        assertFalse(VideoExportRecoveryPolicy.canReuseCompletedOutput("RUNNING", 200L, 100L))
     }
 
     @Test fun thermalAndMemoryGuardsStopOnlyAtSafetyThresholds() {
@@ -84,5 +88,28 @@ class VideoExportRuntimeTest {
     @Test fun analysisCacheKeyChangesWithSourceMetadata() {
         assertEquals(VideoAnalysisCacheKey.create("content://media/external/video/7", 12_000L, 500L), VideoAnalysisCacheKey.create("content://media/external/video/7", 12_000L, 500L))
         assertFalse(VideoAnalysisCacheKey.create("content://media/external/video/7", 12_000L, 500L) == VideoAnalysisCacheKey.create("content://media/external/video/7", 12_000L, 501L))
+    }
+}
+
+class RenderWorkerGateTest {
+    @org.junit.Test fun stoppedOrAbandonedWorkersCannotStartLateExports() {
+        org.junit.Assert.assertTrue(RenderWorkerGate.mayStart(false, false))
+        org.junit.Assert.assertFalse(RenderWorkerGate.mayStart(true, false))
+        org.junit.Assert.assertFalse(RenderWorkerGate.mayStart(false, true))
+        org.junit.Assert.assertFalse(RenderWorkerGate.mayStart(true, true))
+    }
+}
+
+class VideoExportProcessLockTest {
+    @org.junit.Test fun onlyOneProcessCanOwnTheExportLockAtATime() {
+        val directory = java.nio.file.Files.createTempDirectory("jarvis-render-lock").toFile()
+        val first = VideoExportProcessLock.acquire(directory)
+        org.junit.Assert.assertNotNull(first)
+        org.junit.Assert.assertNull(VideoExportProcessLock.acquire(directory))
+        first!!.close()
+        val second = VideoExportProcessLock.acquire(directory)
+        org.junit.Assert.assertNotNull(second)
+        second!!.close()
+        directory.deleteRecursively()
     }
 }

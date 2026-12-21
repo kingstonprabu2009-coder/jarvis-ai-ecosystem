@@ -2,12 +2,16 @@ package com.kingston.jarvis.media
 
 import android.content.Context
 import android.net.Uri
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** Local autosave store for the complete edit timeline; media bytes are never copied here. */
 class EditProjectStore(context:Context){
-    private val prefs=context.applicationContext.getSharedPreferences("jarvis_video_edit_project_v1",Context.MODE_PRIVATE)
+    private val appContext=context.applicationContext
+    private val prefs=appContext.getSharedPreferences("jarvis_video_edit_project_v1",Context.MODE_PRIVATE)
 
     private fun encodeSegments(segments:List<VideoSegment>)=JSONArray().apply{segments.forEach{clip->
         put(JSONObject()
@@ -38,7 +42,18 @@ class EditProjectStore(context:Context){
         val sfx=JSONArray().apply{project.sfxUris.forEach{put(it.toString())}}
         val audioTracks=JSONArray().apply{project.audioTracks.forEach{track->put(JSONObject().put("name",track.name).put("clips",JSONArray().apply{track.clips.forEach{put(it.toString())}}).put("gain",AudioTrackPlanner.normalizedGain(track.gain).toDouble()))}}
         val videoTracks=JSONArray().apply{project.videoTracks.forEach{track->put(JSONObject().put("name",track.name).put("segments",encodeSegments(track.segments)).put("offset_ms",track.offsetMs).put("opacity",track.opacity.toDouble()).put("scale",track.scale.toDouble()))}}
-        val json=JSONObject().put("clips",clips).put("sfx",sfx).put("audio_tracks",audioTracks).put("video_tracks",videoTracks).put("beat_bpm",project.beatBpm.toDouble()).put("aspect",project.aspectRatio)
+        val vfxGraphs = JSONArray().apply {
+            project.vfxGraphs.forEach { graph ->
+                val nodes = JSONArray().apply {
+                    graph.nodes.forEach { node ->
+                        val parameters = JSONObject().apply { node.parameters.forEach { (key, value) -> put(key, value.toDouble()) } }
+                        put(JSONObject().put("id", node.id).put("type", node.type.name).put("inputs", JSONArray(node.inputs)).put("parameters", parameters))
+                    }
+                }
+                put(JSONObject().put("output", graph.outputNodeId).put("nodes", nodes))
+            }
+        }
+        val json=JSONObject().put("clips",clips).put("sfx",sfx).put("audio_tracks",audioTracks).put("video_tracks",videoTracks).put("vfx_graphs",vfxGraphs).put("beat_bpm",project.beatBpm.toDouble()).put("aspect",project.aspectRatio)
             .put("speed",project.speed.toDouble()).put("speed_ramp",project.speedRamp)
             .put("saturation",project.saturation.toDouble()).put("lightness",project.lightness.toDouble()).put("hue",project.hue.toDouble())
             .put("title",project.title).put("caption",project.caption).put("meesho",project.meeshoMode).put("mute_source_audio",project.muteSourceAudio)
@@ -46,8 +61,34 @@ class EditProjectStore(context:Context){
         if(durable)editor.commit() else editor.apply()
     }
 
-    fun load():VideoEditProject? = runCatching{
-        val raw=prefs.getString("project",null)?:return null
+    /** Writes a cross-process snapshot so the :render process never relies on stale SharedPreferences caches. */
+    fun saveRenderSnapshot(project:VideoEditProject){
+        save(project,durable=true)
+        val raw=prefs.getString("project",null)?:throw IOException("Saved edit project snapshot is missing")
+        if(raw.toByteArray(Charsets.UTF_8).size>MAX_RENDER_PROJECT_BYTES)throw IOException("Edit project exceeds the 8 MiB render snapshot limit")
+        val target=File(appContext.filesDir,RENDER_PROJECT_FILE)
+        val temp=File(appContext.filesDir,"$RENDER_PROJECT_FILE.tmp")
+        val backup=File(appContext.filesDir,"$RENDER_PROJECT_FILE.bak")
+        try{
+            FileOutputStream(temp).use{stream->stream.write(raw.toByteArray(Charsets.UTF_8));stream.fd.sync()}
+            if(backup.exists())backup.delete()
+            if(target.exists()&&!target.renameTo(backup))throw IOException("Could not preserve the previous render snapshot")
+            if(!temp.renameTo(target)){
+                if(backup.exists())backup.renameTo(target)
+                throw IOException("Could not atomically publish the render snapshot")
+            }
+            backup.delete()
+        }finally{if(temp.exists())temp.delete()}
+    }
+
+    fun load():VideoEditProject? = decode(prefs.getString("project",null))
+    fun loadForRender():VideoEditProject? = runCatching {
+        val file=File(appContext.filesDir,RENDER_PROJECT_FILE)
+        if(!file.isFile||file.length() !in 1..MAX_RENDER_PROJECT_BYTES) null else decode(file.readText())
+    }.getOrNull()
+
+    private fun decode(rawValue:String?):VideoEditProject? = runCatching{
+        val raw=rawValue?:return null
         val json=JSONObject(raw)
         val segments=decodeSegments(json.optJSONArray("clips")?:JSONArray())
         val sfx=json.optJSONArray("sfx")?:JSONArray()
@@ -56,8 +97,15 @@ class EditProjectStore(context:Context){
         val audioTracks=buildList{for(i in 0 until audioJson.length()){val item=audioJson.optJSONObject(i)?:continue;val files=item.optJSONArray("clips")?:JSONArray();val clips=buildList{for(j in 0 until files.length())files.optString(j).takeIf{it.isNotBlank()}?.let{add(Uri.parse(it))}};if(clips.isNotEmpty())add(AudioTrack(item.optString("name","SFX Track ${i+1}"),clips,AudioTrackPlanner.normalizedGain(item.optDouble("gain",1.0).toFloat())))}}
         val videoJson=json.optJSONArray("video_tracks")?:JSONArray()
         val videoTracks=buildList{for(i in 0 until videoJson.length()){val item=videoJson.optJSONObject(i)?:continue;val trackSegments=decodeSegments(item.optJSONArray("segments")?:JSONArray());if(trackSegments.isNotEmpty())add(VideoTrack(item.optString("name","Video Track ${i+2}"),trackSegments,item.optLong("offset_ms",0L).coerceAtLeast(0L),item.optDouble("opacity",0.85).toFloat().coerceIn(0f,1f),item.optDouble("scale",0.38).toFloat().coerceIn(0.15f,1f)))}}
-        VideoEditProject(segments,sfxUris,json.optString("aspect","9:16"),json.optDouble("speed",1.0).toFloat(),json.optBoolean("speed_ramp",false),json.optDouble("saturation",0.0).toFloat(),json.optDouble("lightness",0.0).toFloat(),json.optDouble("hue",0.0).toFloat(),json.optString("title"),json.optString("caption"),json.optBoolean("meesho",true),json.optBoolean("mute_source_audio",true),audioTracks,json.optDouble("beat_bpm",120.0).toFloat(),videoTracks)
+        val vfxJson=json.optJSONArray("vfx_graphs")?:JSONArray()
+        val vfxGraphs=buildList{for(i in 0 until vfxJson.length()){val graph=vfxJson.optJSONObject(i)?:continue;val nodeJson=graph.optJSONArray("nodes")?:JSONArray();val nodes=buildList{for(j in 0 until nodeJson.length()){val node=nodeJson.optJSONObject(j)?:continue;val inputsJson=node.optJSONArray("inputs")?:JSONArray();val params=node.optJSONObject("parameters")?:JSONObject();val inputs=(0 until inputsJson.length()).map{inputsJson.optString(it)};val values=params.keys().asSequence().associateWith{params.optDouble(it,Double.NaN).toFloat()};val type=runCatching{VfxNodeType.valueOf(node.optString("type"))}.getOrNull()?:continue;add(VfxNode(node.optString("id"),type,inputs,values))}};if(nodes.isNotEmpty())add(VfxGraph(nodes,graph.optString("output")))}}
+        VideoEditProject(segments,sfxUris,json.optString("aspect","9:16"),json.optDouble("speed",1.0).toFloat(),json.optBoolean("speed_ramp",false),json.optDouble("saturation",0.0).toFloat(),json.optDouble("lightness",0.0).toFloat(),json.optDouble("hue",0.0).toFloat(),json.optString("title"),json.optString("caption"),json.optBoolean("meesho",true),json.optBoolean("mute_source_audio",true),audioTracks,json.optDouble("beat_bpm",120.0).toFloat(),videoTracks,vfxGraphs)
     }.getOrNull()
 
-    fun clear(){prefs.edit().remove("project").apply()}
+    fun clear(){prefs.edit().remove("project").apply();File(appContext.filesDir,RENDER_PROJECT_FILE).delete()}
+
+    companion object {
+        private const val RENDER_PROJECT_FILE="jarvis-render-project.json"
+        private const val MAX_RENDER_PROJECT_BYTES=8L*1024L*1024L
+    }
 }
