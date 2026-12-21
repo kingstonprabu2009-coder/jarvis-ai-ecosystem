@@ -45,7 +45,7 @@ object VfxGraphRuntime {
         return graphs.mapIndexed{graphIndex,graph->if(graphIndex!=index)graph else graph.copy(nodes=graph.nodes.map{node->if(node.type==VfxNodeType.BLUR)node.copy(parameters=node.parameters+ ("sigma" to bounded))else node})}
     }
 
-    fun withoutBlur(graphs:List<VfxGraph>):List<VfxGraph>=graphs.mapNotNull{graph->
+    fun withoutBlur(graphs:List<VfxGraph>):List<VfxGraph> = graphs.mapNotNull{graph->
         val blur=graph.nodes.firstOrNull{it.type==VfxNodeType.BLUR}?:return@mapNotNull graph
         val input=blur.inputs.firstOrNull()?:return@mapNotNull graph
         val nodes=graph.nodes.filterNot{it.id==blur.id}.map{node->if(blur.id in node.inputs)node.copy(inputs=node.inputs.flatMap{dependency->if(dependency==blur.id)listOf(input)else listOf(dependency)})else node}
