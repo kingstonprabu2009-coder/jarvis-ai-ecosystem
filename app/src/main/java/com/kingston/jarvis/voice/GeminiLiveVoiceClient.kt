@@ -27,6 +27,10 @@ import java.net.URLEncoder
 
 internal const val LIVE_BARGE_IN_DISCARD_FAILSAFE_MS = 1_500L
 
+/** Runs potentially blocking OkHttp disposal away from the Android main looper. */
+internal fun dispatchGeminiCloseCleanup(cleanup: () -> Unit): Thread =
+    Thread(cleanup, "JarvisGeminiLiveClose").apply { start() }
+
 internal object AudioPlaybackDrainPolicy {
     fun hasDrained(targetFrames: Long, playbackHeadPosition: Int): Boolean =
         (playbackHeadPosition.toLong() and 0xFFFF_FFFFL) >= targetFrames
@@ -884,6 +888,8 @@ class GeminiLiveVoiceClient(
 
     /** Final disposal when the owning UI is destroyed. */
     override fun close() {
+        var callToCancel: Call? = null
+        var socketToClose: WebSocket? = null
         synchronized(lock) {
             if (closed) return
             closed = true
@@ -895,14 +901,20 @@ class GeminiLiveVoiceClient(
             releaseDiscardAudioGateLocked("dispose")
             contextTurns.clear()
             pendingMicMessages.clear()
-            tokenCall?.cancel(); tokenCall = null; tokenRequestInFlight = false
-            socket?.close(1000, "voice client disposed"); socket = null
+            callToCancel = tokenCall; tokenCall = null; tokenRequestInFlight = false
+            socketToClose = socket; socket = null
             publishConnectionStatus("Gemini Live disposed")
         }
         clearQueuedAudioWrites("dispose")
         audioExecutor.execute { releaseTrack() }
         audioExecutor.shutdown()
-        http.dispatcher.executorService.shutdown()
-        http.connectionPool.evictAll()
+        // OkHttp cancellation and connection-pool eviction can close network sockets.
+        // Keep all such teardown off the main thread because close() runs from UI disposal.
+        dispatchGeminiCloseCleanup {
+            runCatching { callToCancel?.cancel() }
+            runCatching { socketToClose?.close(1000, "voice client disposed") }
+            runCatching { http.dispatcher.executorService.shutdown() }
+            runCatching { http.connectionPool.evictAll() }
+        }
     }
 }
