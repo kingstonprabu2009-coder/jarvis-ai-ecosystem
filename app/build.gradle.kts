@@ -5,7 +5,7 @@ plugins {
 }
 android {
     namespace = "com.kingston.jarvis"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.kingston.jarvis"
         minSdk = 26

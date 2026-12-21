@@ -39,6 +39,11 @@ on:
         required: false
         type: boolean
         default: false
+      run_live_pcm_smoke:
+        description: "Run the live Gemini PCM smoke test only when explicitly authorized"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: jarvis-ci-${{ github.ref }}
@@ -179,11 +184,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install real PCM and Worker log tools
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_live_pcm_smoke }}
         run: |
           sudo apt-get update
           sudo apt-get install -y espeak-ng ffmpeg
           python3 -m pip install --user websocket-client==1.8.0
       - name: Capture Cloudflare logs and test real 16 kHz PCM through the deployed Worker
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_live_pcm_smoke }}
         env:
           JARVIS_WORKER_URL: https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev
           JARVIS_BENCH_BEARER: ${{ secrets.JARVIS_BENCH_BEARER }}
@@ -235,15 +242,13 @@ jobs:
           cache-dependency-path: |
             **/*.gradle*
             **/gradle.properties
+      - name: Ensure Android API 36 platform is installed
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
-      - name: Download verified sherpa-onnx Android runtime
-        run: |
-          set -euo pipefail
-          mkdir -p app/libs
-          curl -fL --retry 2 --retry-all-errors --retry-delay 60 --retry-max-time 900 --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar -o app/libs/sherpa-onnx-2.0.3.aar
-          echo '4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  app/libs/sherpa-onnx-2.0.3.aar' | sha256sum -c -
+          gradle-version: '8.11.1'
       - name: Build Android APK and unit tests
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
@@ -416,7 +421,7 @@ jobs:
           if [ -e /dev/kvm ]; then stat -c '%A %a %U %G' /dev/kvm; else echo "/dev/kvm not present"; fi
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.11.1'
       - name: Download verified sherpa-onnx Android runtime for instrumentation build
         run: |
           set -euo pipefail
@@ -791,7 +796,7 @@ jobs:
           cache: gradle
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.11.1'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
