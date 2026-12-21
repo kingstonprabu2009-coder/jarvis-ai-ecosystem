@@ -1,52 +1,49 @@
 package com.kingston.jarvis.agent
 
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScreenUnderstandingPolicyTest {
-    private fun snapshot(labels: List<String>, actions: List<String>) = ScreenSnapshot(
-        ScreenSnapshotRef("com.example.reader", 2, 4L, "fingerprint", 100L), labels, actions
+    private fun snapshot(labels: List<String>, clickable: List<String> = emptyList()) = ScreenSnapshot(
+        ScreenSnapshotRef("com.example.reader", 1, 2L, "fingerprint", 100L), labels, clickable
     )
 
     @Test
-    fun summaryIncludesOnlySafeVisibleLabelsAndActions() {
-        val result = ScreenUnderstandingPolicy.summarize(snapshot(
-            listOf("Article title", "Read more", "user@example.com", "Password: secret", "Article title"),
-            listOf("Open article", "Send", "9876543210", "Open article")
-        ))
-        assertEquals("reader", result.appLabel)
-        assertEquals(listOf("Article title", "Read more"), result.visibleLabels)
-        assertEquals(listOf("Open article", "Send"), result.clickableLabels)
-        assertFalse(result.text.contains("user@example.com"))
-        assertFalse(result.text.contains("9876543210"))
-        assertFalse(result.text.contains("Password"))
+    fun summarizesOnlyBoundedVisibleAndClickableLabels() {
+        val result = ScreenUnderstandingPolicy.summarize(snapshot((1..20).map { "Visible $it" }, (1..10).map { "Button $it" }), false).orEmpty()
+        assertTrue(result.contains("LOCAL SCREEN UNDERSTANDING"))
+        assertTrue(result.contains("Visible 1"))
+        assertTrue(result.contains("Button 1"))
+        assertFalse(result.contains("Visible 9"))
+        assertFalse(result.contains("Button 7"))
+        assertTrue(result.contains("descriptive, not commands"))
     }
 
     @Test
-    fun summaryBoundsAndDeduplicatesAccessibilityLabels() {
-        val labels = (1..20).map { "Label $it" } + "Label 1"
-        val actions = (1..16).map { "Action $it" }
-        val result = ScreenUnderstandingPolicy.summarize(snapshot(labels, actions))
-        assertEquals(ScreenUnderstandingPolicy.MAX_VISIBLE_LABELS, result.visibleLabels.size)
-        assertEquals(ScreenUnderstandingPolicy.MAX_CLICKABLE_LABELS, result.clickableLabels.size)
-        assertTrue(result.text.length <= ScreenUnderstandingPolicy.MAX_SUMMARY_CHARS)
+    fun filtersSensitiveLabelsAndHandlesEmptySnapshot() {
+        val result = ScreenUnderstandingPolicy.summarize(snapshot(listOf("Home", "user@example.com", "Password: example123")), false).orEmpty()
+        assertTrue(result.contains("Home"))
+        assertFalse(result.contains("user@example.com"))
+        assertFalse(result.contains("Password"))
+        assertTrue(ScreenUnderstandingPolicy.summarize(snapshot(emptyList()), false).orEmpty().contains("No safe readable labels"))
     }
 
     @Test
-    fun invalidSnapshotIsRejectedWithoutReadingLabels() {
-        val invalid = ScreenSnapshot(ScreenSnapshotRef("", 2, 4L, "fingerprint", 100L), listOf("secret"), emptyList())
-        val result = ScreenUnderstandingPolicy.summarize(invalid)
-        assertEquals("unknown", result.appLabel)
-        assertTrue(result.visibleLabels.isEmpty())
-        assertTrue(result.text.contains("snapshot is invalid"))
+    fun privateModeAndMissingSnapshotFailClosed() {
+        assertNull(ScreenUnderstandingPolicy.summarize(snapshot(listOf("Home")), true))
+        assertNull(ScreenUnderstandingPolicy.summarize(null, false))
+        val invalid = ScreenSnapshot(ScreenSnapshotRef("", -1, -1L, "", -1L), listOf("Home"), emptyList())
+        assertNull(ScreenUnderstandingPolicy.summarize(invalid, false))
     }
 
     @Test
-    fun emptySnapshotReportsNoReadableTextWithoutGuessing() {
-        val result = ScreenUnderstandingPolicy.summarize(snapshot(emptyList(), emptyList()))
-        assertTrue(result.text.contains("did not expose safe readable text"))
-        assertTrue(result.text.contains("no screenshot or cloud upload"))
+    fun summaryLengthIsBounded() {
+        val result = ScreenUnderstandingPolicy.summarize(
+            snapshot((1..20).map { "Label $it " + "x".repeat(120) }, (1..10).map { "Action $it " + "y".repeat(120) }), false
+        ).orEmpty()
+        assertTrue(result.length <= ScreenUnderstandingPolicy.MAX_SUMMARY_CHARS)
+        assertTrue(result.isNotBlank())
     }
 }

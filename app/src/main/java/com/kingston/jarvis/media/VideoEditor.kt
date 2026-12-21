@@ -134,6 +134,7 @@ class VideoEditor(private val context:Context){
         val exportStartedAtMs=SystemClock.elapsedRealtime()
         val audioTracks=AudioTrackPlanner.effectiveTracks(project)
         val audioMixGains=AudioTrackPlanner.safeMixGains(audioTracks)
+        val audioWarnings=mutableListOf<String>()
         val overlays=mutableListOf<Pair<BitmapOverlay,Bitmap>>()
         val temporaryFiles=mutableListOf<File>()
         try{
@@ -292,9 +293,14 @@ class VideoEditor(private val context:Context){
                             }
                         }
                     }
+                    val durationMs=audioDurationMs(uri)
+                    val fadeOutMs=if(durationMs>0L)AudioEnvelopePlanner.boundedFadeMs(track.fadeOutMs) else 0L
+                    if(track.fadeOutMs>0L&&durationMs<=0L)audioWarnings+="Fade-out skipped for ${track.name}: source duration metadata unavailable."
+                    val processors=mutableListOf<androidx.media3.common.audio.AudioProcessor>(mixer)
+                    if(track.fadeInMs>0L||fadeOutMs>0L)processors+=FadeAudioProcessor(track.fadeInMs,fadeOutMs,durationMs)
                     EditedMediaItem.Builder(MediaItem.fromUri(uri))
                         .setRemoveVideo(true)
-                        .setEffects(Effects(listOf(mixer), emptyList()))
+                        .setEffects(Effects(processors, emptyList()))
                         .build()
                 }
                 if(sfxItems.isNotEmpty())sequences+=EditedMediaItemSequence.Builder().addItems(sfxItems).build()
@@ -327,6 +333,7 @@ class VideoEditor(private val context:Context){
                     temporaryFiles.forEach{runCatching{it.delete()}}
                     VideoExportActive.current = null
                     val renderMs=SystemClock.elapsedRealtime()-exportStartedAtMs
+                    val audioWarningSuffix=audioWarnings.takeIf{it.isNotEmpty()}?.joinToString(prefix=" · Warnings: ",separator="; ").orEmpty()
                     val actualEncoder = runCatching {
                         exportResult.javaClass.methods.firstOrNull { it.name == "getVideoEncoderName" }?.invoke(exportResult)?.toString()
                             ?: exportResult.javaClass.fields.firstOrNull { it.name == "videoEncoderName" }?.get(exportResult)?.toString()
@@ -348,7 +355,7 @@ class VideoEditor(private val context:Context){
                             val published=publishToMediaStore(output)
                             Handler(Looper.getMainLooper()).post {
                                 releaseProcessLock()
-                                onProgress(if(published!=null)"Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} export saved to Movies/JARVIS · ${output.length()} bytes · ${renderMs} ms" else "Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} export saved in app exports · ${output.length()} bytes · ${renderMs} ms")
+                                onProgress(if(published!=null)"Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} export saved to Movies/JARVIS · ${output.length()} bytes · ${renderMs} ms$audioWarningSuffix" else "Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} export saved in app exports · ${output.length()} bytes · ${renderMs} ms$audioWarningSuffix")
                                 onFinished(Result.success(VideoExportResult(output,published)))
                             }
                         }
@@ -457,6 +464,22 @@ class VideoEditor(private val context:Context){
             file.outputStream().use{stream->check(bitmap.compress(Bitmap.CompressFormat.PNG,100,stream)){"Could not write transparent overlay timing frame"}}
         }catch(error:Exception){file.delete();throw error}finally{bitmap.recycle()}
         return file
+    }
+
+    private fun audioDurationMs(uri:Uri):Long{
+        val extractor=MediaExtractor()
+        return try{
+            extractor.setDataSource(context,uri,null)
+            var durationMs=0L
+            for(index in 0 until extractor.trackCount){
+                val format=extractor.getTrackFormat(index)
+                if(format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/")==true&&format.containsKey(MediaFormat.KEY_DURATION)){
+                    durationMs=(format.getLong(MediaFormat.KEY_DURATION)/1000L).coerceAtLeast(0L)
+                    break
+                }
+            }
+            durationMs
+        }catch(_:Exception){0L}finally{runCatching{extractor.release()}}
     }
 
     private fun clipDurationMs(segment:VideoSegment):Long{

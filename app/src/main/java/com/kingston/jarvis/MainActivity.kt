@@ -2724,6 +2724,18 @@ private data class JarvisAppState(
                             Text(screenCaptureStatus,color=if(screenCaptureActive)green else muted,fontSize=10.sp)
                             screenCaptureFrame?.let{frame->Image(bitmap=frame.asImageBitmap(),contentDescription="Live screen preview",modifier=Modifier.fillMaxWidth().heightIn(max=180.dp),contentScale=ContentScale.Fit)}
                             Button(onClick={if(screenCaptureActive)onStopScreenCapture() else onStartScreenCapture()},modifier=Modifier.fillMaxWidth()){Text(if(screenCaptureActive)"STOP LIVE SCREEN SHARING" else "START LIVE SCREEN SHARING")}
+                            Text("LOCAL SCREEN UNDERSTANDING · Accessibility labels only. No screenshot/OCR/cloud upload.",color=muted,fontSize=10.sp)
+                            Button(onClick={
+                                val snapshot=com.kingston.jarvis.control.JarvisAccessibilityService.active?.captureAgentSnapshot()
+                                val summary=com.kingston.jarvis.agent.ScreenUnderstandingPolicy.summarize(snapshot,privateMode)
+                                localScreenSummary=summary?:"Could not capture a safe screen snapshot. Check Accessibility, Private Mode and protected-screen status."
+                                if(summary!=null)com.kingston.jarvis.control.HologramOverlayService.publishVoiceAnswer(summary)
+                            },enabled=accessibilityEnabled&&!privateMode,modifier=Modifier.fillMaxWidth()){Text("UNDERSTAND CURRENT SCREEN · LOCAL")}
+                            if(privateMode)Text("Private Mode active · screen understanding is disabled.",color=Color(0xFFFFC36A),fontSize=10.sp)
+                            localScreenSummary?.let{summary->
+                                Text(summary,color=Color.White,fontSize=11.sp,lineHeight=15.sp)
+                                TextButton(onClick={localScreenSummary=null;com.kingston.jarvis.control.HologramOverlayService.clearPublishedVoiceAnswer()}){Text("CLEAR SCREEN SUMMARY",color=muted,fontSize=9.sp)}
+                            }
                         }
                         var pluginGrantRows by remember(cloud.currentUserNamespace()){mutableStateOf(com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).grants())}
                         var pluginIdInput by remember(cloud.currentUserNamespace()){mutableStateOf("")}
@@ -3070,6 +3082,18 @@ private fun VideoEditorScreen(
                     tracks[trackIndex]=track.copy(gain=AudioTrackPlanner.normalizedGain(value))
                     onUpdateProject(editProject.copy(audioTracks=tracks,sfxUris=tracks.flatMap{it.clips}))
                 },valueRange=0f..1f)
+                Text("PER-CLIP FADE IN · ${com.kingston.jarvis.media.AudioEnvelopePlanner.boundedFadeMs(track.fadeInMs)} ms",color=muted,fontSize=9.sp)
+                Slider(value=com.kingston.jarvis.media.AudioEnvelopePlanner.boundedFadeMs(track.fadeInMs).toFloat(),onValueChange={value->
+                    val tracks=AudioTrackPlanner.effectiveTracks(editProject).toMutableList()
+                    tracks[trackIndex]=track.copy(fadeInMs=com.kingston.jarvis.media.AudioEnvelopePlanner.boundedFadeMs(value.toLong()))
+                    onUpdateProject(editProject.copy(audioTracks=tracks,sfxUris=tracks.flatMap{it.clips}))
+                },valueRange=0f..5_000f,steps=49)
+                Text("PER-CLIP FADE OUT · ${com.kingston.jarvis.media.AudioEnvelopePlanner.boundedFadeMs(track.fadeOutMs)} ms",color=muted,fontSize=9.sp)
+                Slider(value=com.kingston.jarvis.media.AudioEnvelopePlanner.boundedFadeMs(track.fadeOutMs).toFloat(),onValueChange={value->
+                    val tracks=AudioTrackPlanner.effectiveTracks(editProject).toMutableList()
+                    tracks[trackIndex]=track.copy(fadeOutMs=com.kingston.jarvis.media.AudioEnvelopePlanner.boundedFadeMs(value.toLong()))
+                    onUpdateProject(editProject.copy(audioTracks=tracks,sfxUris=tracks.flatMap{it.clips}))
+                },valueRange=0f..5_000f,steps=49)
             }
         }
         editProject.videoTracks.forEachIndexed{trackIndex,track->

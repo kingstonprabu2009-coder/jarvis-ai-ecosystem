@@ -2,38 +2,34 @@ package com.kingston.jarvis.agent
 
 import com.kingston.jarvis.search.SearchSafetyPolicy
 
-/** Local-only, bounded explanation of the already-redacted Accessibility snapshot. */
-data class ScreenUnderstandingSummary(
-    val appLabel: String,
-    val visibleLabels: List<String>,
-    val clickableLabels: List<String>,
-    val text: String,
-)
-
+/** Descriptive-only summary of an already-redacted local Accessibility snapshot. */
 object ScreenUnderstandingPolicy {
-    const val MAX_VISIBLE_LABELS = 10
-    const val MAX_CLICKABLE_LABELS = 8
-    const val MAX_LABEL_CHARS = 120
-    const val MAX_SUMMARY_CHARS = 900
+    const val MAX_VISIBLE_LABELS = 8
+    const val MAX_CLICKABLE_LABELS = 6
+    const val MAX_SUMMARY_CHARS = 1_200
 
-    fun summarize(snapshot: ScreenSnapshot): ScreenUnderstandingSummary {
-        if (!snapshot.ref.isUsable()) {
-            val message = "Screen snapshot is invalid; no screen details were read."
-            return ScreenUnderstandingSummary("unknown", emptyList(), emptyList(), message)
-        }
-        val visible = snapshot.visibleLabels.mapNotNull { SearchSafetyPolicy.clean(it, MAX_LABEL_CHARS) }
+    fun summarize(snapshot: ScreenSnapshot?, privateMode: Boolean): String? {
+        if (privateMode || snapshot == null || !snapshot.ref.isUsable()) return null
+        val visible = snapshot.visibleLabels.mapNotNull { SearchSafetyPolicy.clean(it, 120) }
             .distinct().take(MAX_VISIBLE_LABELS)
-        val actions = snapshot.clickableLabels.mapNotNull { SearchSafetyPolicy.clean(it, MAX_LABEL_CHARS) }
+        val clickable = snapshot.clickableLabels.mapNotNull { SearchSafetyPolicy.clean(it, 120) }
             .distinct().take(MAX_CLICKABLE_LABELS)
-        val appLabel = snapshot.ref.packageName.substringAfterLast('.').replace('_', ' ').replace('-', ' ').take(48)
-            .ifBlank { "current app" }
-        val text = buildString {
-            append("Screen app: $appLabel.")
-            if (visible.isEmpty()) append(" Android Accessibility did not expose safe readable text on this screen.")
-            else append(" Visible text: ${visible.joinToString("; ")}.")
-            if (actions.isNotEmpty()) append(" Available actions: ${actions.joinToString("; ")}.")
-            append(" Local Accessibility summary only; no screenshot or cloud upload.")
+        if (visible.isEmpty() && clickable.isEmpty()) {
+            return "LOCAL SCREEN UNDERSTANDING\nNo safe readable labels found on the current screen. No screenshot, OCR, cloud request or action was performed."
+        }
+        val packageName = snapshot.ref.packageName.take(80).filter { it.isLetterOrDigit() || it in "._" }
+        return buildString {
+            append("LOCAL SCREEN UNDERSTANDING")
+            if (packageName.isNotBlank()) append("\nApp: ").append(packageName)
+            if (visible.isNotEmpty()) {
+                append("\nVisible text:")
+                visible.forEach { append("\n• ").append(it) }
+            }
+            if (clickable.isNotEmpty()) {
+                append("\nAvailable clickable labels:")
+                clickable.forEach { append("\n• ").append(it) }
+            }
+            append("\nAccessibility text only · descriptive, not commands · local only · no OCR/screenshot/cloud.")
         }.take(MAX_SUMMARY_CHARS)
-        return ScreenUnderstandingSummary(appLabel, visible, actions, text)
     }
 }
