@@ -23,4 +23,10 @@ class KnowledgeApprovalPolicyTest {
         assertEquals(200, KnowledgeApprovalPolicy.trimOldest(rows).size)
         assertEquals("21", KnowledgeApprovalPolicy.trimOldest(rows).first().id)
     }
+
+    @Test fun privateModeBlocksApprovalAndRejection() {
+        val pending = item()
+        assertNull(KnowledgeApprovalPolicy.approve(pending, pending.stagedAtMs + 1, privateMode = true))
+        assertNull(KnowledgeApprovalPolicy.reject(pending, pending.stagedAtMs + 1, privateMode = true))
+    }
 }

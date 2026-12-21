@@ -2590,7 +2590,7 @@ private data class JarvisAppState(
                         }
                         Text("Tasks are stored locally and work offline. Planner output is a suggested checklist only; JARVIS does not claim to have executed the steps.",color=muted,fontSize=10.sp)
                     }
-                    "KNOWLEDGE"->KnowledgeReviewScreen(context,cloud.currentUserNamespace(),cloud.currentUserId()>0L,onClose={tab="WORKSPACE"})
+                    "KNOWLEDGE"->KnowledgeReviewScreen(context,"guest",false,onClose={tab="WORKSPACE"})
                     "REEL_STUDIO"->com.kingston.jarvis.ui.ReelStudioScreen(onBack={tab="WORKSPACE"})
                     "SELF_IMPROVEMENT"->com.kingston.jarvis.ui.DailySelfImprovementScreen(privateMode=privateMode,onBack={tab="WORKSPACE"})
                     "DAILY_TOOLS"->com.kingston.jarvis.ui.DailyToolsScreen(privateMode=privateMode,onBack={tab="WORKSPACE"})

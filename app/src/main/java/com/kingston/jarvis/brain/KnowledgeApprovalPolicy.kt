@@ -41,12 +41,12 @@ object KnowledgeApprovalPolicy {
         uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.port in listOf(-1, 443)
     }.getOrDefault(false)
 
-    fun approve(item: StagedKnowledge, nowMs: Long): StagedKnowledge? =
-        if (validate(item) == null && item.status == KnowledgeStatus.PENDING && nowMs >= item.stagedAtMs)
+    fun approve(item: StagedKnowledge, nowMs: Long, privateMode: Boolean = false): StagedKnowledge? =
+        if (!privateMode && validate(item) == null && item.status == KnowledgeStatus.PENDING && nowMs >= item.stagedAtMs)
             item.copy(status = KnowledgeStatus.APPROVED, reviewedAtMs = nowMs) else null
 
-    fun reject(item: StagedKnowledge, nowMs: Long): StagedKnowledge? =
-        if (validate(item) == null && item.status == KnowledgeStatus.PENDING && nowMs >= item.stagedAtMs)
+    fun reject(item: StagedKnowledge, nowMs: Long, privateMode: Boolean = false): StagedKnowledge? =
+        if (!privateMode && validate(item) == null && item.status == KnowledgeStatus.PENDING && nowMs >= item.stagedAtMs)
             item.copy(status = KnowledgeStatus.REJECTED, reviewedAtMs = nowMs) else null
 
     fun trimOldest(items: List<StagedKnowledge>): List<StagedKnowledge> = items.takeLast(MAX_ENTRIES)

@@ -10,12 +10,18 @@ class ReelsBrainPolicyTest {
         assertFalse(ReelsBrainPolicy.hasEnoughEvidence(1, 0, false))
     }
 
-    @Test fun acceptsTwoApprovedNotesOrOneNoteAndOneApprovedResearchItem() {
+    @Test fun acceptsTwoApprovedNotesOrOneNoteAndOneSeparatelyApprovedKnowledgeItem() {
         assertTrue(ReelsBrainPolicy.hasEnoughEvidence(2, 0, false))
         assertTrue(ReelsBrainPolicy.hasEnoughEvidence(1, 1, false))
     }
 
     @Test fun cachedCommonAnswerCanBeTheSecondEvidenceItem() {
         assertTrue(ReelsBrainPolicy.hasEnoughEvidence(1, 0, true))
+    }
+
+    @Test fun separatelyApprovedKnowledgeCanContributeEvidence() {
+        assertTrue(ReelsBrainPolicy.hasEnoughEvidence(0, 2, false))
+        assertTrue(ReelsBrainPolicy.hasEnoughEvidence(1, 1, false))
+        assertFalse(ReelsBrainPolicy.hasEnoughEvidence(0, 1, false))
     }
 }
