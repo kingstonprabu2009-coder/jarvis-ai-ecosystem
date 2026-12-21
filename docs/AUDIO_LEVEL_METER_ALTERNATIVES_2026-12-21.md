@@ -1,0 +1,20 @@
+# Audio Level Meter — Alternatives Review
+
+Date: 2026-12-21. Source/manual/API review only; no third-party code is copied and no application is decompiled.
+
+| # | Alternative / source | Working model | UI/settings | Failure handling / limits | Licence / decision |
+|---|---|---|---|---|---|
+| 1 | FFmpeg `astats` / `ebur128` — https://www.ffmpeg.org/ffmpeg-filters.html | Computes sample peak, RMS, peak level, RMS level and EBU R128 loudness. | Filter options and periodic/frame metadata; CLI output, not JARVIS UI. | Distinguish sample peak from true peak and LUFS; handle silence and short streams. | LGPL/GPL build-dependent; analysis only, no binary. |
+| 2 | GStreamer `level` — https://gstreamer.freedesktop.org/documentation/level/index.html | Emits per-channel RMS/peak messages over configurable intervals. | Pipeline element properties and bus messages. | Message cadence and channel mapping matter; no built-in editor timeline UI. | LGPL; analysis only. |
+| 3 | Audacity meters — https://manual.audacityteam.org/man/meter_toolbar.html | Peak/RMS monitoring with clipping indication. | Meter toolbar, channel layout and meter refresh. | Monitoring depends on playback/record path; not a post-export proof by itself. | GPL; analysis only. |
+| 4 | Ardour meter bridge — https://manual.ardour.org/ | Track and master meters monitor signal levels through the audio graph. | Per-track/master meters, peak hold and meter scale. | Routing, pre/post-fader placement changes the meaning of readings. | GPL; analysis only. |
+| 5 | DaVinci Resolve Fairlight — https://www.blackmagicdesign.com/products/davinciresolve | Track/bus meters show level and clipping while mixing. | Fairlight mixer, bus routing and meter preferences. | Meter position and loudness standard must be understood; no code reuse. | Proprietary; documentation only. |
+| 6 | Adobe Premiere Pro audio meters — https://helpx.adobe.com/premiere/desktop/essential-sound/audio-track-mixer.html | Track/master meters show output level during playback/export review. | Audio Track Mixer, channel mapping and meter scale. | Preview meters do not replace an exported-file decode/measurement pass. | Proprietary; documentation only. |
+| 7 | REAPER meters — https://www.reaper.fm/userguide.php | Track/master peak and RMS metering with peak-hold behavior. | Mixer panels, meter display and routing. | Pre/post-fader routing changes readings; true peak/loudness require separate analysis. | Proprietary; documentation only. |
+| 8 | AndroidX Media3 `AudioProcessor` — https://developer.android.com/reference/androidx/media3/common/audio/AudioProcessor | Receives decoded PCM in the same pipeline before encoding; a pass-through processor can measure samples without changing them. | No default UI; JARVIS can report per-track post-gain/post-fade values. | Must preserve buffer positions, PCM encoding, channel alignment and flush/reset lifecycle. | Apache-2.0; already integrated, chosen. |
+| 9 | Kdenlive audio meters — https://docs.kdenlive.org/ | Per-track and master audio levels support manual monitoring. | Mixer and audio meters; routing/effect-stack context. | Metering is not automatically a loudness-normalization guarantee. | GPL-family; analysis only. |
+| 10 | Shotcut audio peak meter — https://shotcut.org/howtos/Shotcut%20User%20Guide.pdf | Preview audio level meter displays current output peak. | Audio peak meter and timeline preview. | It measures preview output, not a full post-export LUFS/true-peak scan. | GPL-family; analysis only. |
+
+## JARVIS decision
+
+Use a reusable-buffer pass-through Media3 `AudioProcessor` after per-track gain and fade processors. Copy PCM samples unchanged to avoid downstream buffer-lifetime hazards. Measure PCM sample peak and RMS only, group readings by source/SFX track, and report dBFS with a near-clipping warning. Never call this LUFS, integrated loudness or true peak. Do not normalize or modify gain automatically. Keep the report ephemeral and local; no new dependency or permission.

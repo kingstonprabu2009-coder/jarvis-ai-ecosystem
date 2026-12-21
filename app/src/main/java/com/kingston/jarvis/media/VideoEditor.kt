@@ -139,6 +139,7 @@ class VideoEditor(private val context:Context){
         val audioTracks=AudioTrackPlanner.audibleTracks(AudioTrackPlanner.effectiveTracks(project))
         val audioMixGains=AudioTrackPlanner.safeMixGains(audioTracks)
         val audioWarnings=mutableListOf<String>()
+        val audioMeters=mutableListOf<Pair<String,AudioLevelMeterProcessor>>()
         val overlays=mutableListOf<Pair<BitmapOverlay,Bitmap>>()
         val temporaryFiles=mutableListOf<File>()
         try{
@@ -261,6 +262,7 @@ class VideoEditor(private val context:Context){
                             effects.add(0,pairedSpeedEffects.second)
                         }
                     }
+                    if(!removeSourceAudio){val meter=AudioLevelMeterProcessor();audioMeters+="Source audio" to meter;audioProcessors+=meter}
                     EditedMediaItem.Builder(media).setFrameRate(choice.fps).setRemoveAudio(removeSourceAudio).setEffects(Effects(audioProcessors,effects)).build()
                 }
                 if(trackIndex==0){
@@ -312,6 +314,7 @@ class VideoEditor(private val context:Context){
                     if(track.fadeOutMs>0L&&durationMs<=0L)audioWarnings+="Fade-out skipped for ${track.name}: source duration metadata unavailable."
                     val processors=mutableListOf<androidx.media3.common.audio.AudioProcessor>(mixer)
                     if(track.fadeInMs>0L||fadeOutMs>0L)processors+=FadeAudioProcessor(track.fadeInMs,fadeOutMs,durationMs)
+                    val meter=AudioLevelMeterProcessor();audioMeters+=track.name to meter;processors+=meter
                     EditedMediaItem.Builder(MediaItem.fromUri(uri))
                         .setRemoveVideo(true)
                         .setEffects(Effects(processors, emptyList()))
@@ -367,9 +370,11 @@ class VideoEditor(private val context:Context){
                             VideoExportSpeedLog.write(context, choice, verification.durationMs, renderMs, actualEncoder, capabilities.codecs.firstOrNull { it.encoder && it.name == actualEncoder }?.hardware, actualFps = verification.actualFps, actualMime = verification.actualMime)
                             journal.complete()
                             val published=publishToMediaStore(output)
+                            val audioMeterSummary=AudioLevelReport.summary(audioMeters.map{it.first to it.second.snapshot()})
+                            val audioMeterSuffix=audioMeterSummary?.let{" · Per-track pre-mix PCM sample peak/RMS (dBFS, not LUFS/true peak): $it"}?:" · Per-track audio meter unavailable"
                             Handler(Looper.getMainLooper()).post {
                                 releaseProcessLock()
-                                onProgress(if(published!=null)"Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} · decoded frames ${verification.decodedSampleCount}/${verification.sampleCount} · audio track ${if(verification.audioTrackPresent)"present" else "absent"} · export saved to Movies/JARVIS · ${output.length()} bytes · ${renderMs} ms$audioWarningSuffix" else "Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} · decoded frames ${verification.decodedSampleCount}/${verification.sampleCount} · audio track ${if(verification.audioTrackPresent)"present" else "absent"} · export saved in app exports · ${output.length()} bytes · ${renderMs} ms$audioWarningSuffix")
+                                onProgress(if(published!=null)"Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} · decoded frames ${verification.decodedSampleCount}/${verification.sampleCount} · audio track ${if(verification.audioTrackPresent)"present" else "absent"} · export saved to Movies/JARVIS · ${output.length()} bytes · ${renderMs} ms$audioWarningSuffix$audioMeterSuffix" else "Verified ${width}×${height} · ${verification.durationMs}ms · ${verification.actualFps?.let{"${it}fps"}?:"fps unavailable"} · decoded frames ${verification.decodedSampleCount}/${verification.sampleCount} · audio track ${if(verification.audioTrackPresent)"present" else "absent"} · export saved in app exports · ${output.length()} bytes · ${renderMs} ms$audioWarningSuffix$audioMeterSuffix")
                                 onFinished(Result.success(VideoExportResult(output,published)))
                             }
                         }
