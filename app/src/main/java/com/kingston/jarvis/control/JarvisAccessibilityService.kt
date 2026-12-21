@@ -15,6 +15,8 @@ import com.kingston.jarvis.security.SafetyPolicy
 import com.kingston.jarvis.agent.ScreenSnapshot
 import com.kingston.jarvis.agent.ScreenSnapshotRef
 import com.kingston.jarvis.agent.ScreenSnapshotFingerprint
+import com.kingston.jarvis.agent.ScreenSemanticElement
+import com.kingston.jarvis.agent.ScreenSemanticKind
 import com.kingston.jarvis.media.CapCutScreenMapper
 import com.kingston.jarvis.media.CapCutStepKind
 import com.kingston.jarvis.media.CapCutVisibleScreen
@@ -219,8 +221,9 @@ class JarvisAccessibilityService:AccessibilityService(){
   for(index in 0 until node.childCount)node.getChild(index)?.let{collectVisibleLabels(it,labels,clickable)}
  }
  /**
-  * Captures a redacted immutable view of the current safe window.
-  * The fingerprint is bound to package, window and visible/clickable labels.
+  * Captures an ephemeral view of the current safe window.
+  * Semantic labels are safety-cleaned; the fingerprint binds package, window, labels and roles.
+  * Raw action labels remain in memory only for exact local tap matching and are never persisted.
   */
  fun captureAgentSnapshot():ScreenSnapshot?{
   if(!isSafeWindow())return null
@@ -229,22 +232,39 @@ class JarvisAccessibilityService:AccessibilityService(){
   val window=root.windowId
   val labels=mutableListOf<String>()
   val clickable=mutableListOf<String>()
+  val semantic=mutableListOf<ScreenSemanticElement>()
   fun walk(node:AccessibilityNodeInfo){
    if(!node.isVisibleToUser||node.isPassword)return
    val label=nodeLabel(node).replace(Regex("\\s+")," ").trim().take(160)
    if(label.isNotBlank())labels+=label
    if(node.isEnabled&&node.isClickable&&label.isNotBlank())clickable+=label
+   val className=node.className?.toString().orEmpty()
+   val kind=when{
+    node.isEditable->ScreenSemanticKind.EDITABLE_FIELD
+    node.isCheckable->ScreenSemanticKind.CHECKABLE_CONTROL
+    Build.VERSION.SDK_INT>=28&&node.isHeading->ScreenSemanticKind.HEADING
+    node.isScrollable->ScreenSemanticKind.SCROLL_CONTAINER
+    className.contains("Image",true)->ScreenSemanticKind.IMAGE
+    node.isClickable->ScreenSemanticKind.ACTION
+    className.contains("Text",true)->ScreenSemanticKind.TEXT
+    else->null
+   }
+   if(kind!=null){
+    val safeLabel=com.kingston.jarvis.search.SearchSafetyPolicy.clean(label,120).orEmpty()
+    semantic+=ScreenSemanticElement(kind,safeLabel)
+   }
    for(i in 0 until node.childCount)node.getChild(i)?.let(::walk)
   }
   walk(root)
   if(!isSafeWindow()||rootInActiveWindow?.packageName?.toString()!=pkg)return null
   val cleanLabels=labels.distinct().take(400)
   val cleanClickable=clickable.distinct().take(200)
-  val fingerprint=ScreenSnapshotFingerprint.create(pkg,window,cleanLabels,cleanClickable)
+  val cleanSemantic=semantic.distinct().take(80)
+  val fingerprint=ScreenSnapshotFingerprint.create(pkg,window,cleanLabels,cleanClickable,cleanSemantic)
   snapshotRevision+=1L
   return ScreenSnapshot(
    ScreenSnapshotRef(pkg,window,snapshotRevision,fingerprint,SystemClock.elapsedRealtime()),
-   cleanLabels,cleanClickable
+   cleanLabels,cleanClickable,cleanSemantic
   )
  }
 

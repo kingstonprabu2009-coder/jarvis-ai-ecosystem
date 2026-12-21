@@ -26,6 +26,14 @@ class ScreenSnapshotContractTest {
         assertNotEquals(first, second)
     }
 
+    @Test fun fingerprintChangesWhenSemanticRoleOrLabelChanges(){
+        val baseline=ScreenSnapshotFingerprint.create("com.example",1,listOf("Home"),listOf("Save"),listOf(ScreenSemanticElement(ScreenSemanticKind.ACTION,"Save")))
+        val changedRole=ScreenSnapshotFingerprint.create("com.example",1,listOf("Home"),listOf("Save"),listOf(ScreenSemanticElement(ScreenSemanticKind.HEADING,"Save")))
+        val changedLabel=ScreenSnapshotFingerprint.create("com.example",1,listOf("Home"),listOf("Save"),listOf(ScreenSemanticElement(ScreenSemanticKind.ACTION,"Submit")))
+        assertNotEquals(baseline,changedRole)
+        assertNotEquals(baseline,changedLabel)
+    }
+
     @Test fun snapshotReferenceRejectsInvalidIdentity() {
         assertEquals(false, ScreenSnapshotRef("", 1, 0, "abc", 1).isUsable())
         assertEquals(false, ScreenSnapshotRef("com.example", 1, -1, "abc", 1).isUsable())
