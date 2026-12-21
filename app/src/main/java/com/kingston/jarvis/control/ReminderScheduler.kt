@@ -108,7 +108,13 @@ object ReminderScheduler {
     internal fun markDelivered(context: Context, id: String) {
         val prefs = context.getSharedPreferences("jarvis_daily_commands_v1", Context.MODE_PRIVATE)
         synchronized(ReminderScheduler) {
-            prefs.edit().putString(KEY_REMINDERS, encodeRecords(ReminderRecordPolicy.without(readRecords(prefs), id))).apply()
+            val records = readRecords(prefs)
+            val delivered = records.firstOrNull { it.id == id }
+            val editor = prefs.edit().putString(KEY_REMINDERS, encodeRecords(ReminderRecordPolicy.without(records, id)))
+            if (delivered != null && prefs.getString("undo_work_name", null) == delivered.workName) {
+                editor.remove("undo_work_name").remove("undo_kind")
+            }
+            editor.apply()
         }
     }
 
