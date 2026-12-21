@@ -48,7 +48,15 @@ class AudioTrackPlannerTest {
     @Test
     fun balanceCombinesWithTrackGainAndPreservesCenterAndSurroundChannels() {
         assertEquals(listOf(0.8f, 0f, 0f, 0.4f), AudioTrackPlanner.balanceCoefficients(2, 0.8f, -0.5f)!!.toList())
-        assertEquals(listOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f), AudioTrackPlanner.balanceCoefficients(4, 1f, -1f)!!.toList())
+        // 5.1 layout: L/R are panned; center, LFE and both surround channels stay centered.
+        assertEquals(listOf(
+            1f, 0f, 0f, 0f, 0f, 0f,
+            0f, 0f, 0f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 0f, 0f, 1f, 0f,
+            0f, 0f, 0f, 0f, 0f, 1f
+        ), AudioTrackPlanner.balanceCoefficients(6, 1f, -1f)!!.toList())
     }
 
     @Test
