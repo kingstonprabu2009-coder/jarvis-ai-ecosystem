@@ -13,15 +13,22 @@ import java.util.concurrent.CancellationException
 
 class CloudBrainClient(context: Context) {
     private val prefs=context.getSharedPreferences("jarvis_cloud_v1",Context.MODE_PRIVATE)
+    private val secureStore=com.kingston.jarvis.security.SecureApiKeyStore(context.applicationContext)
     @Volatile private var sessionExpiredListener:(()->Unit)?=null
+    @Volatile private var cachedUserId:Long?=null
 
     fun setSessionExpiredListener(listener:(()->Unit)?){sessionExpiredListener=listener}
     fun invalidateSession(reason:String){
-        prefs.edit().remove("token").remove("role").apply()
+        cachedUserId=0L
+        cancelChatRequests()
+        cancelDashboardRequests()
+        cancelVoiceRequests()
+        secureStore.delete(SESSION_KEY)
+        prefs.edit().remove("token").remove("token_expires_at_ms").remove("role").remove("email").remove("user_id").apply()
         com.kingston.jarvis.voice.LiveDiagnosticsLog.record("cloud_session_expired",reason)
         runCatching{sessionExpiredListener?.invoke()}
     }
-    companion object { const val DEFAULT_ENDPOINT = "https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev" }
+    companion object { const val DEFAULT_ENDPOINT = "https://jarvis-cloud-brain-v2-20261129.kingstonprabu2009.workers.dev"; private const val SESSION_KEY = "jarvis_cloud_session" }
     private val executor=Executors.newSingleThreadExecutor()
     // Keep live voice requests off the general account/settings queue so unrelated work
     // cannot delay transcription or the next brain reply.
@@ -30,6 +37,13 @@ class CloudBrainClient(context: Context) {
     private val dashboardLock=Any()
     @Volatile private var dashboardGeneration=0L
     @Volatile private var activeDashboardConnection:HttpURLConnection?=null
+    private val chatLock=Any()
+    @Volatile private var chatGeneration=0L
+    @Volatile private var activeChatConnection:HttpURLConnection?=null
+    fun cancelChatRequests(){
+        synchronized(chatLock){chatGeneration++;activeChatConnection?.disconnect();activeChatConnection=null}
+    }
+    private fun chatRequestCurrent(epoch:Long)=RequestGenerationPolicy.isCurrent(epoch,chatGeneration)
     private val voiceLock=Any()
     @Volatile private var voiceGeneration=0L
     @Volatile private var activeVoiceConnection:HttpURLConnection?=null
@@ -138,14 +152,68 @@ class CloudBrainClient(context: Context) {
             prefs.edit().putString(key,rows.toString()).apply()
         }
     }
-    fun endpoint()=prefs.getString("endpoint",DEFAULT_ENDPOINT)?.trim().orEmpty().ifBlank{DEFAULT_ENDPOINT}.trimEnd('/')
-    fun token()=prefs.getString("token","").orEmpty()
+    fun endpoint():String {
+        val configured=prefs.getString("endpoint",DEFAULT_ENDPOINT)?.trim().orEmpty().ifBlank{DEFAULT_ENDPOINT}.trimEnd('/')
+        return configured.takeIf(CloudSessionPolicy::validEndpoint) ?: DEFAULT_ENDPOINT
+    }
+    fun token():String {
+        val legacy=prefs.getString("token","").orEmpty()
+        if(legacy.isNotBlank()) {
+            // Never keep a bearer token in ordinary SharedPreferences. Legacy plaintext sessions are invalidated.
+            prefs.edit().remove("token").remove("token_expires_at_ms").remove("role").remove("email").commit()
+            return ""
+        }
+        val current=secureStore.get(SESSION_KEY).orEmpty()
+        if(current.isBlank())return ""
+        val expiresAt=prefs.getLong("token_expires_at_ms",0L)
+        if(!CloudSessionPolicy.isSessionValid(current,expiresAt,System.currentTimeMillis())){
+            invalidateSession("local_expiry_or_legacy_session")
+            return ""
+        }
+        return current
+    }
+    fun setEndpoint(value:String):Boolean {
+        val normalized=value.trim().trimEnd('/')
+        if(!CloudSessionPolicy.validEndpoint(normalized))return false
+        if(normalized!=endpoint())invalidateSession("endpoint_changed")
+        prefs.edit().putString("endpoint",normalized).apply()
+        return true
+    }
+    private fun persistSession(response:JSONObject,email:String?=null) {
+        val value=response.optString("access_token").takeIf{it.isNotBlank()} ?: throw IllegalStateException("Cloud login response did not include an access token.")
+        val expiry=CloudSessionPolicy.expiryAt(System.currentTimeMillis(),response.optLong("expires_in",0L))
+            ?: throw IllegalStateException("Cloud login response did not include a valid finite session expiry.")
+        secureStore.put(SESSION_KEY,value)
+        val userId=response.optLong("user_id",prefs.getLong("user_id",0L))
+        val edit=prefs.edit().remove("token").putLong("token_expires_at_ms",expiry).putString("role",response.optString("role","user"))
+        if(userId>0L)edit.putLong("user_id",userId)
+        if(!email.isNullOrBlank())edit.putString("email",email)
+        edit.apply()
+        cachedUserId=userId.coerceAtLeast(0L)
+    }
+    fun currentUserId():Long {
+        val expiry=prefs.getLong("token_expires_at_ms",0L)
+        if(expiry<=System.currentTimeMillis()){cachedUserId=0L;return 0L}
+        cachedUserId?.let{return it}
+        val resolved=if(secureStore.get(SESSION_KEY).isNullOrBlank())0L else prefs.getLong("user_id",0L).coerceAtLeast(0L)
+        cachedUserId=resolved
+        return resolved
+    }
+    fun currentUserNamespace():String = CloudSessionPolicy.accountNamespace(endpoint(),currentUserId())
     fun model()=prefs.getString("model","").orEmpty()
-    fun setEndpoint(value:String){prefs.edit().putString("endpoint",value.trim().trimEnd('/')).apply()}
     fun isLoggedIn()=token().isNotBlank()
-    fun role()=prefs.getString("role","user").orEmpty()
-    fun isAdmin()=role()=="admin"||role()=="owner"
-    fun logout(){prefs.edit().remove("token").remove("role").remove("email").apply()}
+    fun role()=if(isLoggedIn())prefs.getString("role","user").orEmpty() else "user"
+    fun isAdmin()=isLoggedIn()&&(role()=="admin"||role()=="owner")
+    fun logout(){
+        val session=token()
+        cachedUserId=0L
+        cancelChatRequests()
+        cancelDashboardRequests()
+        cancelVoiceRequests()
+        secureStore.delete(SESSION_KEY)
+        prefs.edit().remove("token").remove("token_expires_at_ms").remove("role").remove("email").remove("user_id").apply()
+        if(session.isNotBlank())executor.execute{runCatching{request("/v1/auth/logout","POST",null,true,authTokenOverride=session)}}
+    }
     /** Health-only status ping; never reads account/memory tables or invokes Workers AI. */
     fun checkHealth(callback:(Boolean,String)->Unit){
         executor.execute { try {
@@ -340,7 +408,7 @@ class CloudBrainClient(context: Context) {
             val r=request("/v1/auth/login","POST",JSONObject().put("email",email).put("password",password),false)
             val t=r.optString("access_token")
             if(t.isBlank())throw IllegalStateException(r.optString("error","Login failed"))
-            prefs.edit().putString("token",t).putString("email",email).putString("role",r.optString("role","user")).apply()
+            persistSession(r,email)
             callback(true,"Signed in to Cloud Brain")
         }catch(e:Exception){callback(false,e.message?: "Login failed")} }
     }
@@ -349,7 +417,7 @@ class CloudBrainClient(context: Context) {
             val r=request("/v1/auth/register","POST",JSONObject().put("email",email).put("name",name).put("password",password).put("invite_code",invite),false)
             val t=r.optString("access_token")
             if(t.isBlank())throw IllegalStateException(r.optString("error","Registration failed"))
-            prefs.edit().putString("token",t).putString("email",email).putString("role",r.optString("role","user")).apply()
+            persistSession(r,email)
             callback(true,"Owner/user account created and signed in")
         }catch(e:Exception){callback(false,e.message?: "Registration failed")} }
     }
@@ -368,6 +436,16 @@ class CloudBrainClient(context: Context) {
             callback(true,result)
         }catch(_:Exception){callback(false,emptyList())} }
     }
+    /** Exports only the authenticated account's server-scoped memory rows. */
+    fun exportMemory(callback:(Boolean,String)->Unit){
+        executor.execute { try {
+            val response=request("/v1/memory","GET",null,true)
+            val items=response.optJSONArray("items")?:JSONArray()
+            val export=JSONObject().put("schema_version",1).put("exported_at_ms",System.currentTimeMillis()).put("items",items)
+            callback(true,export.toString(2))
+        }catch(error:Exception){callback(false,error.message?:"Memory export failed")} }
+    }
+
     fun addMemory(content:String,callback:(Boolean,String)->Unit){
         executor.execute { try {
             if(content.isBlank()||content.length>4000)throw IllegalArgumentException("Memory must contain 1-4000 characters")
@@ -384,7 +462,11 @@ class CloudBrainClient(context: Context) {
         }catch(e:Exception){callback(false,e.message?:"Memory update failed")} }
     }
     fun deleteMemory(id:Int,callback:(Boolean)->Unit){
-        executor.execute { try { request("/v1/memory/$id","DELETE",null,true);callback(true) } catch(_:Exception){callback(false)} }
+        executor.execute { try {
+            if(id<1)throw IllegalArgumentException("Memory ID is invalid")
+            val result=request("/v1/memory/$id","DELETE",null,true)
+            callback(result.optBoolean("deleted",false))
+        } catch(_:Exception){callback(false)} }
     }
     private fun parseKnowledgeItems(r:JSONObject):List<KnowledgeItem>{
         val rows=r.optJSONArray("items")?:JSONArray()
@@ -424,47 +506,57 @@ class CloudBrainClient(context: Context) {
     fun ask(prompt:String,callback:(Boolean,String,String,JSONObject?,List<KnowledgeSource>)->Unit)=ask(prompt,emptyList(),callback)
 
     fun ask(prompt:String,attachments:List<ChatAttachmentPayload>,callback:(Boolean,String,String,JSONObject?,List<KnowledgeSource>)->Unit){
-        executor.execute { try {
-            CommonAnswerCache.get(prompt, attachments.isNotEmpty())?.let { cached ->
-                callback(true, cached, "LOCAL CACHE", null, emptyList())
-                return@execute
+        val epoch=chatGeneration
+        executor.execute {
+            fun deliver(ok:Boolean,message:String,model:String="",plan:JSONObject?=null,sources:List<KnowledgeSource> = emptyList()) {
+                if(chatRequestCurrent(epoch))callback(ok,message,model,plan,sources)
             }
-            if(token().isBlank())throw IllegalStateException("Sign in to the cloud brain in Settings first.")
-            val suppliedText=attachments.mapNotNull{it.textContent}.joinToString("\n")
-            if(LinkSafetyPolicy.unsafeUrlIn(prompt+"\n"+suppliedText)!=null)throw IllegalArgumentException("Local/private network links are blocked. Only public HTTP(S) pages can be analyzed.")
-            val payload=JSONObject().put("prompt",prompt)
-            val rows=JSONArray()
-            attachments.forEach{attachment->
-                attachment.imageDataUris.forEachIndexed{index,image->
-                    val name=if(attachment.imageDataUris.size>1)"${attachment.name} · frame ${index+1}" else attachment.name
-                    rows.put(JSONObject().put("name",name).put("mime_type","image/jpeg").put("image",image))
+            try {
+                if(!chatRequestCurrent(epoch))return@execute
+                CommonAnswerCache.get(prompt,attachments.isNotEmpty())?.let{cached->deliver(true,cached,"LOCAL CACHE");return@execute}
+                if(token().isBlank())throw IllegalStateException("Sign in to the cloud brain in Settings first.")
+                val suppliedText=attachments.mapNotNull{it.textContent}.joinToString("\n")
+                if(LinkSafetyPolicy.unsafeUrlIn(prompt+"\n"+suppliedText)!=null)throw IllegalArgumentException("Local/private network links are blocked. Only public HTTP(S) pages can be analyzed.")
+                val payload=JSONObject().put("prompt",prompt)
+                val rows=JSONArray()
+                attachments.forEach{attachment->
+                    attachment.imageDataUris.forEachIndexed{index,image->
+                        val name=if(attachment.imageDataUris.size>1)"${attachment.name} · frame ${index+1}" else attachment.name
+                        rows.put(JSONObject().put("name",name).put("mime_type","image/jpeg").put("image",image))
+                    }
+                    attachment.textContent?.let{content->rows.put(JSONObject().put("name",attachment.name).put("mime_type",attachment.mimeType).put("text",content))}
                 }
-                attachment.textContent?.let{content->rows.put(JSONObject().put("name",attachment.name).put("mime_type",attachment.mimeType).put("text",content))}
+                if(rows.length()>0)payload.put("attachments",rows)
+                val response=requestChatWithTransientRetry(payload,epoch)
+                if(!chatRequestCurrent(epoch))return@execute
+                val status=response.optString("status")
+                if(status!="ok")throw IllegalStateException(response.optString("limit_message").ifBlank{response.optString("answer",response.optString("error","Cloud did not generate a reply"))})
+                val answer=response.optString("answer")
+                if(answer.isBlank())throw IllegalStateException("Cloud returned an empty response; no answer shown.")
+                val route=response.optJSONObject("route")
+                val sourceRows=response.optJSONArray("sources")?:JSONArray()
+                val sources=buildList{for(i in 0 until sourceRows.length()){
+                    val row=sourceRows.optJSONObject(i)?:continue
+                    val url=row.optString("url").trim();if(!url.startsWith("https://"))continue
+                    add(KnowledgeSource(row.optString("title"),row.optString("source"),row.optString("license"),url))
+                }}
+                if(sources.isEmpty())CommonAnswerCache.put(prompt,answer,attachments.isNotEmpty())
+                deliver(true,answer,route?.optString("model","Cloud model")?:"Cloud model",response.optJSONObject("plan"),sources)
+            }catch(error:Exception){
+                deliver(false,error.message?:"Cloud error","",null,emptyList())
             }
-            if(rows.length()>0)payload.put("attachments",rows)
-            val r=requestChatWithTransientRetry(payload)
-            val status=r.optString("status")
-            if(status!="ok")throw IllegalStateException(r.optString("limit_message").ifBlank{r.optString("answer",r.optString("error","Cloud did not generate a reply"))})
-            val answer=r.optString("answer")
-            if(answer.isBlank())throw IllegalStateException("Cloud returned an empty response; no answer shown.")
-            val route=r.optJSONObject("route")
-            val sourceRows=r.optJSONArray("sources")?:JSONArray()
-            val sources=buildList{for(i in 0 until sourceRows.length()){
-                val row=sourceRows.optJSONObject(i)?:continue
-                val url=row.optString("url").trim();if(!url.startsWith("https://"))continue
-                add(KnowledgeSource(row.optString("title"),row.optString("source"),row.optString("license"),url))
-            }}
-            if(sources.isEmpty()) CommonAnswerCache.put(prompt, answer, attachments.isNotEmpty())
-            callback(true,answer,route?.optString("model","Cloud model")?:"Cloud model",r.optJSONObject("plan"),sources)
-        }catch(e:Exception){callback(false,e.message?:"Cloud error","",null,emptyList())} }
+        }
     }
-    private fun requestChatWithTransientRetry(payload:JSONObject):JSONObject{
+
+    private fun requestChatWithTransientRetry(payload:JSONObject,epoch:Long):JSONObject{
         var attempt=0
         while(true){
-            try{return request("/v1/brain/ask","POST",payload,true,readTimeoutMs=120000)}
+            if(!chatRequestCurrent(epoch))throw CancellationException("Chat request cancelled")
+            try{return request("/v1/brain/ask","POST",payload,true,readTimeoutMs=120000,chatEpoch=epoch)}
             catch(error:Exception){
+                if(!chatRequestCurrent(epoch))throw CancellationException("Chat request cancelled")
                 val status=Regex("(?i)HTTP\\s+(\\d{3})").find(error.message.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
-                val transient=error.message?.contains("temporarily unavailable",ignoreCase=true)==true || status == 502 || status == 503 || status == 504
+                val transient=error.message?.contains("temporarily unavailable",ignoreCase=true)==true||status==502||status==503||status==504
                 if(!transient||attempt>=1)throw error
                 attempt++
                 Thread.sleep(750L)
@@ -476,7 +568,8 @@ class CloudBrainClient(context: Context) {
         executor.execute{try{
             val result=request("/v1/auth/change-password","POST",JSONObject().put("current_password",currentPassword).put("new_password",newPassword),true)
             val next=result.optString("access_token");if(next.isBlank())throw IllegalStateException("Password update returned no refreshed session.")
-            prefs.edit().putString("token",next).apply();callback(true,"Password changed. Other sessions were signed out.")
+            persistSession(result)
+            callback(true,"Password changed. Other sessions were signed out.")
         }catch(error:Exception){callback(false,error.message?:"Password change failed.")}}
     }
 
@@ -558,12 +651,13 @@ class CloudBrainClient(context: Context) {
         executor.execute{try{val result=request("/v1/admin/security-audit","GET",null,true);callback(true,result.toString(2))}catch(error:Exception){callback(false,error.message?:"Security audit failed.")}}
     }
 
-    private fun request(path:String,method:String,payload:JSONObject?,authenticated:Boolean,voiceEpoch:Long?=null,readTimeoutMs:Int=45000,dashboardEpoch:Long?=null):JSONObject{
+    private fun request(path:String,method:String,payload:JSONObject?,authenticated:Boolean,voiceEpoch:Long?=null,readTimeoutMs:Int=45000,dashboardEpoch:Long?=null,chatEpoch:Long?=null,authTokenOverride:String?=null):JSONObject{
         val base=endpoint()
-        if(base.isBlank())throw IllegalStateException("Set the Cloud Brain URL in Settings.")
+        if(!CloudSessionPolicy.validEndpoint(base))throw IllegalStateException("Cloud Brain endpoint must be a valid HTTPS origin.")
         val c=(URL(base+path).openConnection() as HttpURLConnection)
         if(voiceEpoch!=null)synchronized(voiceLock){if(!voiceRequestCurrent(voiceEpoch))throw CancellationException("Voice session stopped");activeVoiceConnection=c}
         if(dashboardEpoch!=null)synchronized(dashboardLock){if(!dashboardCurrent(dashboardEpoch))throw CancellationException("Dashboard request stopped");activeDashboardConnection=c}
+        if(chatEpoch!=null)synchronized(chatLock){if(!chatRequestCurrent(chatEpoch))throw CancellationException("Chat request cancelled");activeChatConnection=c}
         try{
             // Configure every request property before connect(), getOutputStream(), or any other I/O.
             // HttpURLConnection implicitly connects when outputStream is opened; changing headers
@@ -578,7 +672,7 @@ class CloudBrainClient(context: Context) {
                 c.setRequestProperty("Content-Type","application/json; charset=utf-8")
             }
             if(authenticated){
-                val t=token()
+                val t=authTokenOverride ?: token()
                 if(t.isBlank())throw IllegalStateException("Cloud login required.")
                 c.setRequestProperty("Authorization","Bearer $t")
             }
@@ -588,12 +682,13 @@ class CloudBrainClient(context: Context) {
                 c.outputStream.use{it.write(bytes)}
             }
             if(dashboardEpoch!=null && !dashboardCurrent(dashboardEpoch))throw CancellationException("Dashboard request stopped")
+            if(chatEpoch!=null && !chatRequestCurrent(chatEpoch))throw CancellationException("Chat request cancelled")
             val code=c.responseCode
             val stream=if(code in 200..299)c.inputStream else c.errorStream
             val text=stream?.bufferedReader()?.use{it.readText()}?: "{}"
             val obj=JSONObject(text)
             if(code !in 200..299){
-                if(code==401 && authenticated) invalidateSession("http_401 path=${path.substringBefore('?')}")
+                if(code==401 && authenticated && authTokenOverride==null && (chatEpoch==null || chatRequestCurrent(chatEpoch))) invalidateSession("http_401 path=${path.substringBefore('?')}")
                 if(code==503){
                     val stage=obj.optString("stage").ifBlank{obj.optString("failure_phase").ifBlank{c.getHeaderField("x-jarvis-error-stage")?:"unknown"}}
                     val reasonCode=obj.optString("reason").ifBlank{obj.optString("failure_reason").ifBlank{obj.optString("error_code").ifBlank{"unknown"}}}
@@ -603,6 +698,7 @@ class CloudBrainClient(context: Context) {
                 val providerDetail=obj.optString("provider_error_detail").takeIf{it.isNotBlank()}
                 throw IllegalStateException("HTTP $code: "+message+(providerDetail?.let{" · provider detail: $it"}?:""))
             }
+            if(chatEpoch!=null && !chatRequestCurrent(chatEpoch))throw CancellationException("Chat request cancelled")
             if(path=="/v1/brain/ask")logDashboardUsage("brain_ask",0,obj.optInt("used_neurons",-1),"ok")
             return obj
         }catch(error:Exception){
@@ -614,7 +710,12 @@ class CloudBrainClient(context: Context) {
         }finally{
             if(voiceEpoch!=null)synchronized(voiceLock){if(activeVoiceConnection===c)activeVoiceConnection=null}
             if(dashboardEpoch!=null)synchronized(dashboardLock){if(activeDashboardConnection===c)activeDashboardConnection=null}
+            if(chatEpoch!=null)synchronized(chatLock){if(activeChatConnection===c)activeChatConnection=null}
             c.disconnect()
         }
     }
+}
+
+internal object RequestGenerationPolicy {
+    fun isCurrent(requestGeneration: Long, currentGeneration: Long): Boolean = requestGeneration == currentGeneration
 }

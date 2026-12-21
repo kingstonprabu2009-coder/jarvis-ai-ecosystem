@@ -37,6 +37,12 @@ android {
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/dailySearchAssets"))
     sourceSets.getByName("test").resources.srcDir("src/main/assets")
 }
+// Media3 1.5.x resolved Guava 33.3.1-android, affected by CVE-2026-102554.
+// Keep all transitive Guava consumers on the fixed Android artifact.
+configurations.configureEach {
+    resolutionStrategy.force("com.google.guava:guava:33.7.2-android")
+}
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.10.0")
@@ -46,13 +52,13 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("androidx.work:work-runtime:2.10.0")
-    implementation("androidx.media3:media3-common:1.5.1")
-    implementation("androidx.media3:media3-transformer:1.5.1")
-    implementation("androidx.media3:media3-effect:1.5.1")
-    implementation("androidx.media3:media3-exoplayer:1.5.1")
-    implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.1")
+    implementation("androidx.work:work-runtime:2.10.2")
+    implementation("androidx.media3:media3-common:1.11.1")
+    implementation("androidx.media3:media3-transformer:1.11.1")
+    implementation("androidx.media3:media3-effect:1.11.1")
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("androidx.media3:media3-ui:1.11.1")
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("androidx.core:core-ktx:1.15.0")
     testImplementation("junit:junit:4.13.2")
@@ -66,8 +72,8 @@ dependencies {
     androidTestImplementation("androidx.test:rules:1.6.1")
     androidTestImplementation(files("libs/sherpa-onnx-2.0.3.aar"))
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
-    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
-    androidTestImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.1")
+    androidTestImplementation("com.squareup.okhttp3:okhttp-tls:4.12.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 

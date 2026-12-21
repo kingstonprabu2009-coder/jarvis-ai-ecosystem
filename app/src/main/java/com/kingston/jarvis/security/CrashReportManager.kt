@@ -24,13 +24,14 @@ class CrashReportManager(context: Context) {
     }
 
     fun readPending(): String? = runCatching {
-        reportFile.takeIf { it.isFile && it.length() in 1..MAX_REPORT_CHARS.toLong() }?.readText()
+        reportFile.takeIf { it.isFile && it.length() in 1..MAX_REPORT_BYTES.toLong() }?.readText()?.take(MAX_REPORT_CHARS)
     }.getOrNull()?.takeIf { it.isNotBlank() }
 
     fun clear() { runCatching { reportFile.delete() } }
 
     companion object {
         private const val MAX_REPORT_CHARS = 11000
+        private const val MAX_REPORT_BYTES = MAX_REPORT_CHARS * 4
         private val installed = AtomicBoolean(false)
 
         internal fun redactForUpload(raw: String): String = raw.take(MAX_REPORT_CHARS)
@@ -39,5 +40,6 @@ class CrashReportManager(context: Context) {
             .replace(Regex("(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b"), "[EMAIL]")
             .replace(Regex("\\b(?:\\+?\\d[\\d ()-]{8,}\\d)\\b"), "[PHONE]")
             .replace(Regex("https?://[^\\s)]+", RegexOption.IGNORE_CASE), "[URL]")
+            .take(MAX_REPORT_CHARS)
     }
 }

@@ -18,7 +18,11 @@ class CrashReportManagerTest {
         assertTrue(safe.contains("[URL]"))
     }
 
-    @Test fun limitsReportSize() {
+    @Test fun limitsReportSizeAfterRedactionExpansion() {
         assertTrue(CrashReportManager.redactForUpload("x".repeat(20000)).length <= 11000)
+        val repeatedSecrets = (1..2000).joinToString(" ") { "Bearer secret-$it" }
+        val redacted = CrashReportManager.redactForUpload(repeatedSecrets)
+        assertTrue(redacted.length <= 11000)
+        assertFalse(redacted.contains("secret-"))
     }
 }

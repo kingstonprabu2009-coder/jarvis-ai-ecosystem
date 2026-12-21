@@ -19,3 +19,8 @@ def test_self_check_retry():
     n={"v":0}
     def op():n["v"]+=1;return n["v"]
     r=run_with_self_check(op,lambda x:x>=2,retries=2);assert r.success and r.attempts==2
+
+
+def test_financial_requests_blocked_in_tanglish_and_tamil():
+    for action in ["kaasu anuppu", "panam transfer", "send panam", "பணம் அனுப்பு", "காசு மாற்று"]:
+        assert not authorize_action(action)[0]

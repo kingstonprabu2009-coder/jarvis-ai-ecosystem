@@ -43,7 +43,7 @@ class SecureApiKeyStore(context: Context) {
             .put("version",1)
             .put("iv",Base64.encodeToString(cipher.iv,Base64.NO_WRAP))
             .put("ciphertext",Base64.encodeToString(encrypted,Base64.NO_WRAP))
-        prefs.edit().putString(prefKey(provider),record.toString()).apply()
+        check(prefs.edit().putString(prefKey(provider),record.toString()).commit()) { "Encrypted key could not be persisted." }
     }
 
     @Synchronized fun get(provider:String):String? {
@@ -61,7 +61,7 @@ class SecureApiKeyStore(context: Context) {
     fun isConfigured(provider:String)=prefs.contains(prefKey(provider))
 
     @Synchronized fun delete(provider:String) {
-        prefs.edit().remove(prefKey(provider)).apply()
+        prefs.edit().remove(prefKey(provider)).commit()
         runCatching { KeyStore.getInstance(keyStoreType).apply{load(null)}.deleteEntry(alias(provider)) }
     }
 }
