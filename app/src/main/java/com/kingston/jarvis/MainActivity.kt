@@ -3027,6 +3027,7 @@ private fun VideoEditorScreen(
         if(existingBlurNode!=null){
             Text("Gaussian blur · ${"%.1f".format(VfxGraphRuntime.normalizedBlurSigma(existingBlurNode.parameters["sigma"]?:4f))} px sigma",color=Color.White,fontSize=10.sp)
             Slider(value=VfxGraphRuntime.normalizedBlurSigma(existingBlurNode.parameters["sigma"]?:4f),valueRange=0.5f..16f,onValueChange={sigma->onUpdateProject(editProject.copy(vfxGraphs=VfxGraphRuntime.withBlur(editProject.vfxGraphs,sigma)))})
+            OutlinedButton(onClick={onUpdateProject(editProject.copy(vfxGraphs=VfxGraphRuntime.withoutBlur(editProject.vfxGraphs)))},modifier=Modifier.fillMaxWidth()){Text("REMOVE BLUR")}
         }
         Text("VFX graphs apply during export; live preview parity is not available yet.",color=muted,fontSize=9.sp)
         editProject.vfxGraphs.forEachIndexed{index,graph->Text("Graph ${index+1}: ${graph.nodes.joinToString(" → "){it.type.name}} · ${VfxGraphRuntime.exportability(graph)?:"EXPORT READY"}",color=muted,fontSize=9.sp)}

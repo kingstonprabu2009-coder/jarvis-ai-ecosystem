@@ -40,6 +40,13 @@ class VfxGraphRuntimeTest {
         assertEquals(8,VfxGraphRuntime.withBlur(graphs,6f).size)
     }
 
+    @Test fun removingBlurPreservesOtherGraphs(){
+        val color=VfxGraph(listOf(VfxNode("in",VfxNodeType.INPUT),VfxNode("color",VfxNodeType.COLOR,listOf("in")),VfxNode("out",VfxNodeType.OUTPUT,listOf("color"))),"out")
+        val graphs=listOf(color,VfxGraphRuntime.blurGraph())
+        assertEquals(listOf(color),VfxGraphRuntime.withoutBlur(graphs))
+        assertTrue(VfxGraphRuntime.withoutBlur(listOf(VfxGraphRuntime.blurGraph())).isEmpty())
+    }
+
     @Test fun rejectsCyclesMissingNodesAndNonFiniteParameters() {
         assertEquals("cycle_detected", VfxGraphRuntime.validate(VfxGraph(listOf(VfxNode("a", VfxNodeType.COLOR, listOf("b")), VfxNode("b", VfxNodeType.OUTPUT, listOf("a"))), "b")).error)
         assertEquals("missing_input", VfxGraphRuntime.validate(VfxGraph(listOf(VfxNode("out", VfxNodeType.OUTPUT, listOf("missing"))), "out")).error)
