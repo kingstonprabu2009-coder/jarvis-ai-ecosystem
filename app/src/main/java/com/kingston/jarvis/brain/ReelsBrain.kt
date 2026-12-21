@@ -7,14 +7,14 @@ import com.kingston.jarvis.search.SearchStore
 /** Evidence-bounded idea prompts. It never fabricates performance or posting-time metrics. */
 object ReelsBrainPolicy {
     fun hasEnoughEvidence(approvedLearnNotes: Int, approvedResearchItems: Int, cachedAnswerAvailable: Boolean): Boolean =
-        approvedLearnNotes.coerceAtLeast(0) + approvedResearchItems.coerceAtLeast(0) + if (cachedAnswerAvailable) 1 else 0 >= 2
+        approvedLearnNotes.coerceAtLeast(0) + approvedResearchItems.coerceAtLeast(0) + (if (cachedAnswerAvailable) 1 else 0) >= 2
 }
 
 object ReelsBrain {
     data class Ideas(val message:String, val evidenceCount:Int)
     fun ideas(context:Context, request:String):Ideas {
         val notes=WatchLearnStore.approved(context)
-        val staged=SearchStore(context).latest().filter{it.approved}.take(20)
+        val staged=SearchStore(context).approvedItems().take(20)
         val cache=CommonAnswerCache.get("what is a reel hook")
         val evidence=notes.size+staged.size+(if(cache!=null)1 else 0)
         if(!ReelsBrainPolicy.hasEnoughEvidence(notes.size,staged.size,cache!=null)) return Ideas("Data pothaadhu. Learn Mode step notes approve pannunga; illa approved public-source research add pannunga.",evidence)

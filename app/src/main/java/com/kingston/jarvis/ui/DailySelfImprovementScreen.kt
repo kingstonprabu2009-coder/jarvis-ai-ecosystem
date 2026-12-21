@@ -60,6 +60,7 @@ fun DailySelfImprovementScreen(privateMode: Boolean, onBack: () -> Unit) {
                     OutlinedButton(onClick = { status = WatchLearnStore.stop(context); staged = WatchLearnStore.staged(context) }) { Text("STOP") }
                 }
                 Text("Staged notes: ${staged.size}", color = Color.White)
+                OutlinedButton(onClick = { staged = WatchLearnStore.staged(context); approved = WatchLearnStore.approved(context); status = "Learning notes refreshed." }, modifier = Modifier.fillMaxWidth()) { Text("REFRESH LEARNING NOTES") }
                 staged.take(12).forEach { Text("• $it", color = muted) }
                 Button(onClick = {
                     status = WatchLearnStore.approve(context)

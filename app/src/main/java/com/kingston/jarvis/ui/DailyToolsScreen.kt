@@ -51,8 +51,10 @@ fun DailyToolsScreen(privateMode: Boolean, onBack: () -> Unit) {
             modifier = Modifier.semantics { heading(); contentDescription = "Daily Tools" })
         Text("Alarm, reminders and calendar drafts. Calendar entries are not saved until you confirm inside Calendar.", color = muted)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { dayOffset = 0 }, modifier = Modifier.weight(1f)) { Text("TODAY") }
-            OutlinedButton(onClick = { dayOffset = 1 }, modifier = Modifier.weight(1f)) { Text("TOMORROW") }
+            if (dayOffset == 0) Button(onClick = { dayOffset = 0 }, modifier = Modifier.weight(1f)) { Text("TODAY") }
+            else OutlinedButton(onClick = { dayOffset = 0 }, modifier = Modifier.weight(1f)) { Text("TODAY") }
+            if (dayOffset == 1) Button(onClick = { dayOffset = 1 }, modifier = Modifier.weight(1f)) { Text("TOMORROW") }
+            else OutlinedButton(onClick = { dayOffset = 1 }, modifier = Modifier.weight(1f)) { Text("TOMORROW") }
         }
         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF0B2035))) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -75,17 +77,17 @@ fun DailyToolsScreen(privateMode: Boolean, onBack: () -> Unit) {
                     reminders = ReminderScheduler.listPending(context)
                 }, enabled = reminderText.isNotBlank() && DailyToolsInputPolicy.parseTime(reminderTime) != null, modifier = Modifier.fillMaxWidth()) { Text("SCHEDULE REMINDER") }
                 Text("Scheduled reminders: ${reminders.size}", color = Color.White)
+                Text("Android battery restrictions can delay WorkManager notifications; use Clock's alarm if exact wake-up timing is essential.", color = muted)
                 reminders.forEach { item ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f)) {
                             Text(item.text, color = Color.White)
                             Text(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ROOT).format(java.util.Date(item.atMs)), color = muted)
                         }
-                        Text("CANCEL", color = Color(0xFFFFA6A6), modifier = Modifier.padding(8.dp).semantics { contentDescription = "Cancel reminder ${item.text}" })
                         OutlinedButton(onClick = {
                             status = if (ReminderScheduler.cancel(context, item.id)) "Reminder cancelled." else "Reminder could not be found."
                             reminders = ReminderScheduler.listPending(context)
-                        }) { Text("CANCEL") }
+                        }, modifier = Modifier.semantics { contentDescription = "Cancel reminder ${item.text}" }) { Text("CANCEL") }
                     }
                 }
             }
