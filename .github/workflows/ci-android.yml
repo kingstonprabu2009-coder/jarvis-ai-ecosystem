@@ -260,11 +260,29 @@ jobs:
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- gradle --no-daemon :app:testDebugUnitTest
+      - name: Prepare stable CI debug signing key
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_debug_apk }}
+        env:
+          JARVIS_DEBUG_KEYSTORE_BASE64: ${{ secrets.JARVIS_DEBUG_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          test -n "$JARVIS_DEBUG_KEYSTORE_BASE64" || { echo "Missing JARVIS_DEBUG_KEYSTORE_BASE64 repository secret"; exit 2; }
+          KEYSTORE="$RUNNER_TEMP/jarvis-ci-debug.jks"
+          printf '%s' "$JARVIS_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          echo "JARVIS_DEBUG_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
       - name: Build debug APK only when explicitly requested
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_debug_apk }}
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- gradle --no-daemon :app:assembleDebug
+          JARVIS_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.JARVIS_DEBUG_KEYSTORE_PASSWORD }}
+        run: |
+          set +x
+          test -n "$JARVIS_DEBUG_KEYSTORE_PASSWORD" || { echo "Missing JARVIS_DEBUG_KEYSTORE_PASSWORD repository secret"; exit 2; }
+          bash "$GITHUB_WORKSPACE/.github/scripts/retry-dependency-command.sh" -- gradle --no-daemon :app:assembleDebug
       - name: Upload debug APK for private phone testing (not a release)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_debug_apk && inputs.upload_artifacts }}
         uses: actions/upload-artifact@v4

@@ -26,9 +26,26 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // CI debug builds use one repository-secret-backed key so repeated APKs
+    // remain update-compatible. Local builds retain Android's standard debug key.
+    val ciDebugKeystorePath = System.getenv("JARVIS_DEBUG_KEYSTORE_PATH")
+    val ciDebugKeystorePassword = System.getenv("JARVIS_DEBUG_KEYSTORE_PASSWORD")
+    val ciDebugSigningConfig = if (!ciDebugKeystorePath.isNullOrBlank() && !ciDebugKeystorePassword.isNullOrBlank()) {
+        signingConfigs.create("ciDebug") {
+            storeFile = file(ciDebugKeystorePath)
+            storePassword = ciDebugKeystorePassword
+            keyAlias = "jarvis-debug"
+            keyPassword = ciDebugKeystorePassword
+            storeType = "JKS"
+        }
+    } else null
+
     // Installable staging identity: preserves the existing signed production app on-device.
     buildTypes {
-        getByName("debug") { applicationIdSuffix = ".staging" }
+        getByName("debug") {
+            applicationIdSuffix = ".staging"
+            if (ciDebugSigningConfig != null) signingConfig = ciDebugSigningConfig
+        }
     }
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
