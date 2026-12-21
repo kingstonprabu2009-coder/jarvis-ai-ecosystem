@@ -39,14 +39,14 @@ internal fun JarvisPrimaryNavigation(
         windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
     ) {
         destinations.forEach { (route, symbol, description) ->
-            val selected = selectedTab == route
+            val isSelected = selectedTab == route
             NavigationBarItem(
-                selected = selected,
-                onClick = { if (!selected) onTabSelected(route) },
+                selected = isSelected,
+                onClick = { if (!isSelected) onTabSelected(route) },
                 icon = {
                     Text(
                         text = symbol,
-                        color = if (selected) cyan else muted,
+                        color = if (isSelected) cyan else muted,
                     )
                 },
                 label = { Text(description, maxLines = 1) },
@@ -60,7 +60,7 @@ internal fun JarvisPrimaryNavigation(
                 ),
                 modifier = Modifier.semantics {
                     contentDescription = "$description tab"
-                    selected = selected
+                    selected = isSelected
                 },
             )
         }
