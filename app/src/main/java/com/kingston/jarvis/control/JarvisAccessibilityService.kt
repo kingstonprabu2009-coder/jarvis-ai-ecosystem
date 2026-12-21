@@ -193,42 +193,18 @@ class JarvisAccessibilityService:AccessibilityService(){
  }
 
  /** Unique exact visible CapCut label action used by CapCutCoreRunner; no coordinate fallback. */
- fun tapCapCutNodeByExactLabel(label:String):Boolean{
-  if(label.isBlank()||label.length>80)return false
-  val before=capCutVisibleScreen()?:return false
-  if(!CapCutScreenMapper.safeToContinue(before))return false
-  val root=rootInActiveWindow?:return false
-  val matches=mutableListOf<AccessibilityNodeInfo>()
-  fun visit(node:AccessibilityNodeInfo){
-   if(!node.isVisibleToUser||!node.isEnabled||!node.isClickable||node.isPassword)return
-   val text=node.text?.toString()?.trim().orEmpty()
-   val desc=node.contentDescription?.toString()?.trim().orEmpty()
-   if(text.equals(label,true)||desc.equals(label,true))matches+=node
-   for(i in 0 until node.childCount)node.getChild(i)?.let{visit(it)}
-  }
-  visit(root)
-  val target=matches.distinct().singleOrNull()?:return false
-  if(!CapCutScreenMapper.safeToContinue(capCutVisibleScreen()?:return false))return false
-  val accepted=target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-  val after=capCutVisibleScreen()
-  return accepted&&after!=null&&CapCutScreenMapper.safeToContinue(after)
- }
+ fun tapCapCutNodeByExactLabel(label:String):Boolean=capCutTapVisibleLabel(label)
 
+ /** Exact CapCut target tap bound to a fresh snapshot and a unique visible node. */
  fun capCutTapVisibleLabel(label:String):Boolean{
   if(label.isBlank()||label.length>80)return false
   val screen=capCutVisibleScreen()?:return false
   if(!CapCutScreenMapper.safeToContinue(screen))return false
-  val root=rootInActiveWindow?:return false
-  val node=root.findAccessibilityNodeInfosByText(label).firstOrNull{candidate->
-   candidate.isVisibleToUser&&candidate.isEnabled&&candidate.isClickable&&
-    (candidate.text?.toString()?.trim().equals(label,true)||candidate.contentDescription?.toString()?.trim().equals(label,true))
-  }?:return false
-  if(!CapCutScreenMapper.safeToContinue(capCutVisibleScreen()?:return false))return false
-  val bounds=android.graphics.Rect().also{node.getBoundsInScreen(it)}
-  showActionCursor(bounds.centerX(),bounds.centerY(),"CapCut: ${label.take(20)}")
-  val accepted=node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+  val snapshot=captureAgentSnapshot()?:return false
+  if(snapshot.ref.packageName!=screen.packageName||snapshot.clickableLabels.none{it.equals(label,true)})return false
+  val outcome=tapAgentTargetIfFresh(snapshot.ref,label)
   val after=capCutVisibleScreen()
-  return accepted&&after!=null&&CapCutScreenMapper.safeToContinue(after)
+  return outcome!=com.kingston.jarvis.agent.AgentTapOutcome.REJECTED&&after!=null&&CapCutScreenMapper.safeToContinue(after)
  }
  private fun nodeLabel(node:AccessibilityNodeInfo):String{
   val text=node.text?.toString()?.trim().orEmpty()
@@ -332,7 +308,12 @@ class JarvisAccessibilityService:AccessibilityService(){
   return if(isSafeWindow())com.kingston.jarvis.agent.AgentTapOutcome.ACCEPTED_NO_VISIBLE_CHANGE else com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
  }
 
- fun safeTap(text:String):Boolean{if(!isSafeWindow()||SafetyPolicy.isFinancialIntent(text)||SafetyPolicy.isRestrictedIntent(text)||SafetyPolicy.isPasswordScreen(null,text))return false;val root=rootInActiveWindow?:return false;val node=root.findAccessibilityNodeInfosByText(text).firstOrNull{it.isVisibleToUser&&it.isClickable&&it.isEnabled}?:return false;val bounds=android.graphics.Rect().also{node.getBoundsInScreen(it)};showActionCursor(bounds.centerX(),bounds.centerY(),"Tap: ${text.take(24)}");val accepted=node.performAction(AccessibilityNodeInfo.ACTION_CLICK);return accepted&&isSafeWindow()}
+ fun safeTap(text:String):Boolean{
+  if(!isSafeWindow()||text.isBlank()||text.length>160||SafetyPolicy.isFinancialIntent(text)||SafetyPolicy.isRestrictedIntent(text)||SafetyPolicy.isPasswordScreen(null,text))return false
+  val snapshot=captureAgentSnapshot()?:return false
+  if(snapshot.clickableLabels.none{it.equals(text,true)})return false
+  return tapAgentTargetIfFresh(snapshot.ref,text)!=com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
+ }
  fun readVisibleText():String{if(!isSafeWindow())return "Blocked: banking/payment or credential screen";val root=rootInActiveWindow?:return "No active screen";val out=StringBuilder();collectText(root,out);return out.toString().take(12000)}
  fun activePackageName():String?=if(isSafeWindow())rootInActiveWindow?.packageName?.toString() else null
  fun lastExternalPackageName():String?=if(isSafeWindow()&&SystemClock.elapsedRealtime()-lastExternalPackageAt in 0L..120_000L)lastExternalPackage?.takeIf{!SafetyPolicy.isBlockedPackage(it)} else null
@@ -351,7 +332,14 @@ class JarvisAccessibilityService:AccessibilityService(){
  }
  fun hasEditableSearchField():Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;return findEditable(root)!=null}
  fun focusedEditableText():String?{if(!isSafeWindow())return null;val root=rootInActiveWindow?:return null;val field=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?:return null;return if(field.isEditable&&!field.isPassword)field.text?.toString().orEmpty() else null}
- fun tapVisibleLabel(vararg labels:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;for(label in labels){val node=root.findAccessibilityNodeInfosByText(label).firstOrNull{it.isVisibleToUser&&it.isEnabled&&it.isClickable};if(node!=null){val bounds=android.graphics.Rect().also{node.getBoundsInScreen(it)};showActionCursor(bounds.centerX(),bounds.centerY(),"Tap: ${label.take(24)}");return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)&&isSafeWindow()}};return false}
+ fun tapVisibleLabel(vararg labels:String):Boolean{
+  val snapshot=captureAgentSnapshot()?:return false
+  for(label in labels){
+   if(label.isBlank()||snapshot.clickableLabels.none{it.equals(label,true)})continue
+   return tapAgentTargetIfFresh(snapshot.ref,label)!=com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
+  }
+  return false
+ }
  fun submitFocusedSearch():Boolean{
   if(!isSafeWindow())return false
   val root=rootInActiveWindow?:return false
@@ -372,7 +360,19 @@ class JarvisAccessibilityService:AccessibilityService(){
   for(i in 0 until node.childCount){val child=node.getChild(i)?:continue;findImeSubmitAction(child,field)?.let{return it}}
   return null
  }
- fun tapFirstVideoResult(query:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val nodes=mutableListOf<AccessibilityNodeInfo>();collectClickableText(root,nodes);val candidate=nodes.firstOrNull{node->val label=(node.text?.toString()+" "+node.contentDescription?.toString()).trim();label.length>=6&&!label.equals(query,true)&&!label.contains("search",true)&&!label.contains("shorts",true)&&!label.contains("subscriptions",true)&&!label.contains("home",true)}?:return false;val bounds=android.graphics.Rect().also{candidate.getBoundsInScreen(it)};showActionCursor(bounds.centerX(),bounds.centerY(),"Open result");return candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)&&isSafeWindow()}
+ fun tapFirstVideoResult(query:String):Boolean{
+  val snapshot=captureAgentSnapshot()?:return false
+  val root=rootInActiveWindow?:return false
+  val nodes=mutableListOf<AccessibilityNodeInfo>()
+  collectClickableText(root,nodes)
+  val candidate=nodes.firstOrNull{node->
+   val label=nodeLabel(node).trim()
+   label.length>=6&&!label.equals(query,true)&&!label.contains("search",true)&&!label.contains("shorts",true)&&!label.contains("subscriptions",true)&&!label.contains("home",true)
+  }?:return false
+  val label=nodeLabel(candidate).trim()
+  if(label.isBlank()||snapshot.clickableLabels.none{it.equals(label,true)})return false
+  return tapAgentTargetIfFresh(snapshot.ref,label)!=com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
+ }
  fun isPlaybackScreen():Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val out=StringBuilder();collectText(root,out);val text=out.toString().lowercase();return listOf("pause","video player","seek bar","more videos","playback speed").any{text.contains(it)}}
  fun searchResultsVisible(query:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val out=StringBuilder();collectText(root,out);if(!out.toString().contains(query,true))return false;val clickable=mutableListOf<AccessibilityNodeInfo>();collectClickableText(root,clickable);return clickable.any{val label=(it.text?.toString()+" "+it.contentDescription?.toString()).trim();label.length>=8&&!label.contains("search",true)&&!label.contains("shorts",true)&&!label.contains("subscriptions",true)}}
  private fun findEditable(node:AccessibilityNodeInfo):AccessibilityNodeInfo?{if(node.isVisibleToUser&&node.isEnabled&&node.isEditable&&!node.isPassword)return node;for(i in 0 until node.childCount){val child=node.getChild(i)?:continue;findEditable(child)?.let{return it}};return null}
