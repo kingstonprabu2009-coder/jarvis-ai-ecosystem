@@ -491,8 +491,9 @@ private data class JarvisAppState(
     }
     val searchStore=remember{SearchStore(context)}
     var searchItems by remember{mutableStateOf(searchStore.latest())}
-    var searchSummary by remember{mutableStateOf("Voice command: search <topic> · night search on/off") }
+    var searchSummary by remember{mutableStateOf("Enter a topic to research public sources, or use the voice command: search <topic>.") }
     var searchBusy by remember{mutableStateOf(false)}
+    var researchQuery by remember{mutableStateOf("")}
     val crashReportManager=remember(context){CrashReportManager(context).also{it.install()}}
     var pendingCrashReport by remember{mutableStateOf(crashReportManager.readPending())}
     var crashReportStatus by remember{mutableStateOf(if(pendingCrashReport==null)"No pending crash report" else "A redacted crash report is stored locally.")}
@@ -744,6 +745,24 @@ private data class JarvisAppState(
     val liveCommandDispatchGate=remember{com.kingston.jarvis.control.LiveCommandDispatchGate()}
     var localCommandLatencyMs by remember{mutableStateOf<Long?>(null)}
     val main=remember{Handler(Looper.getMainLooper())}
+    fun runPublicResearch(rawQuery:String){
+        val safeQuery=com.kingston.jarvis.search.SearchSafetyPolicy.safeTopic(rawQuery)
+        if(safeQuery==null){searchItems=emptyList();searchSummary="Enter a safe research topic (2–80 characters).";tab="SEARCH";return}
+        if(searchBusy)return
+        researchQuery=safeQuery;searchBusy=true;searchSummary="Searching public open sources for: $safeQuery"
+        chatScope.launch{
+            val outcome=runCatching{withContext(Dispatchers.IO){com.kingston.jarvis.search.OpenSearchRepository().search(safeQuery)}}
+            main.post{
+                searchBusy=false
+                outcome.onSuccess{items->
+                    searchItems=items
+                    if(!privateMode)searchStore.cacheLatest(items)
+                    searchSummary=if(items.isEmpty())"No verified public-source results for '$safeQuery'. Try a narrower or different topic." else "${items.size} public-source results · review licences and source pages before reuse."
+                }.onFailure{error->searchItems=emptyList();searchSummary="Research failed: ${error.message?:"public sources unavailable"}"}
+                tab="SEARCH"
+            }
+        }
+    }
     DisposableEffect(cloud,main) {
         cloud.setSessionExpiredListener {
             main.post {
@@ -2067,7 +2086,7 @@ private data class JarvisAppState(
             Box(Modifier.weight(1f).fillMaxWidth()){
                 when(tab){
                     "DASHBOARD"->DashboardCardsScreen(cards=dashboardCards,onClose={tab=dashboardReturnTab},motionEnabled=android.animation.ValueAnimator.areAnimatorsEnabled())
-                    "SEARCH"->SearchResultsScreen(items=searchItems,summary=searchSummary,busy=searchBusy)
+                    "SEARCH"->SearchResultsScreen(items=searchItems,summary=searchSummary,busy=searchBusy,query=researchQuery,onQueryChange={researchQuery=it},onSearch={runPublicResearch(researchQuery)})
                     "LOGIN"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Spacer(Modifier.height(24.dp))
                         Text("J A R V I S",color=cyan,fontSize=30.sp)
@@ -3290,12 +3309,20 @@ private fun HardwareVideoTimelinePreview(segments:List<VideoSegment>,muted:Boole
 }
 
 @Composable
-private fun SearchResultsScreen(items:List<SearchItem>,summary:String,busy:Boolean){
+private fun SearchResultsScreen(
+    items:List<SearchItem>, summary:String, busy:Boolean, query:String,
+    onQueryChange:(String)->Unit, onSearch:()->Unit
+){
     val cyan=Color(0xFF62E6FF);val muted=Color(0xFF9DB4C5)
+    val context=androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text("JARVIS · SEARCH",color=cyan,fontSize=19.sp)
-        Text(if(busy)"Searching public open sources…" else summary,color=Color.White,fontSize=13.sp)
-        if(items.isEmpty())Text("No verified results available. Try another topic.",color=muted,fontSize=11.sp)
+        Text("JARVIS · RESEARCH",color=cyan,fontSize=19.sp,modifier=Modifier.semantics { heading() })
+        OutlinedTextField(value=query,onValueChange=onQueryChange,modifier=Modifier.fillMaxWidth(),label={Text("Public research topic")},singleLine=true,enabled=!busy)
+        Button(onClick=onSearch,enabled=!busy&&query.isNotBlank(),modifier=Modifier.fillMaxWidth()){
+            if(busy)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp) else Text("SEARCH PUBLIC SOURCES")
+        }
+        Text(if(busy)"Searching public open sources…" else summary,color=Color.White,fontSize=13.sp,modifier=Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if(!busy&&items.isEmpty())Text("No verified results available. Try another topic. No result is treated as approved learning.",color=muted,fontSize=11.sp)
         items.forEach{item->
             Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF0B2035))){
                 Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
@@ -3303,9 +3330,10 @@ private fun SearchResultsScreen(items:List<SearchItem>,summary:String,busy:Boole
                     Text("${item.provider} · ${item.license}",color=cyan,fontSize=9.sp)
                     Text(item.description.take(420),color=muted,fontSize=11.sp)
                     Text(item.url,color=cyan,fontSize=9.sp)
+                    TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(item.url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))}},modifier=Modifier.fillMaxWidth()) { Text("OPEN SOURCE PAGE") }
                 }
             }
         }
-        Text("Live search uses public APIs/RSS only. Night staging accepts allowlisted open licences; RSS headlines are never staged. No account/private data is read.",color=muted,fontSize=9.sp)
+        Text("Research uses existing public APIs/RSS only. RSS is transient metadata; open licences must be checked on the source page. Search results are not automatically approved, downloaded, trained on or applied.",color=muted,fontSize=9.sp)
     }
 }
