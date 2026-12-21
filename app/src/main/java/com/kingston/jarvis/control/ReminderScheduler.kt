@@ -85,11 +85,11 @@ object ReminderScheduler {
             val records = readRecords(prefs)
             val target = records.firstOrNull { it.id == id } ?: return false
             WorkManager.getInstance(context.applicationContext).cancelUniqueWork(target.workName)
-            prefs.edit().putString(KEY_REMINDERS, encodeRecords(ReminderRecordPolicy.without(records, id)))
+            val editor = prefs.edit().putString(KEY_REMINDERS, encodeRecords(ReminderRecordPolicy.without(records, id)))
             if (prefs.getString("undo_work_name", null) == target.workName) {
-                prefs.edit().remove("undo_work_name").remove("undo_kind")
+                editor.remove("undo_work_name").remove("undo_kind")
             }
-            prefs.edit().apply()
+            editor.apply()
             return true
         }
     }
