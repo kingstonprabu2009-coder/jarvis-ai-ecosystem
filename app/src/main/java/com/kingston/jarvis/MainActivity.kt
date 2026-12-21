@@ -2122,6 +2122,10 @@ private data class JarvisAppState(
                 Column { Text("J A R V I S",color=cyan,fontSize=23.sp) }
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Text(if(authenticated)"● $cloudStatus" else "● LOCAL MODE",color=if(authenticated&&cloudStatus=="CLOUD CONNECTED")green else Color(0xFFFFC36A),fontSize=9.sp)
+                    TextButton(
+                        onClick={context.startActivity(Intent(context,com.kingston.jarvis.ui.HologramDashboardActivity::class.java))},
+                        modifier=Modifier.testTag("open_hologram_hud"),
+                    ){Text("HOLOGRAM HUD",color=cyan,fontSize=10.sp)}
                     TextButton(onClick={advancedSettingsOpen=false;tab="SET"}){Text("⚙",color=cyan,fontSize=23.sp)}
                 }
             }

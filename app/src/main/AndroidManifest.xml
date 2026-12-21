@@ -24,9 +24,7 @@
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
-        <activity android:name=".ui.HologramDashboardActivity" android:exported="true" android:label="JARVIS HUD">
-            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
-        </activity>
+        <activity android:name=".ui.HologramDashboardActivity" android:exported="false" android:label="JARVIS HUD" android:launchMode="singleTop" android:taskAffinity="" />
         <service android:name=".control.HologramOverlayService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled floating JARVIS hologram dashboard"/>
         </service>
