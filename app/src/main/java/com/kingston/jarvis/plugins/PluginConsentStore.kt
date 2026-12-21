@@ -19,14 +19,20 @@ class PluginConsentStore(context: Context, accountNamespace: String) {
         val audit = encodeAudit(PluginAuditEvent(pluginId, "REVOKE", "*", false, nowMs))
         return prefs.edit().putString("grant:$pluginId", encode(PluginConsentPolicy.revoke(old))).putString(AUDIT, audit).commit()
     }
-    @Synchronized fun authorize(pluginId: String, action: String, scope: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+    @Synchronized fun authorize(pluginId: String, action: String, scope: String): Boolean = authorizeAt(pluginId, action, scope, System.currentTimeMillis())
+
+    @Synchronized fun authorizeAt(pluginId: String, action: String, scope: String, nowMs: Long): Boolean {
         val allowed = PluginConsentPolicy.canInvoke(get(pluginId), pluginId, scope, nowMs)
         val audit = encodeAudit(PluginAuditEvent(pluginId, action.take(80), scope.take(80), allowed, nowMs))
         val persisted = prefs.edit().putString(AUDIT, audit).commit()
         return allowed && persisted
     }
-    fun audit(): List<PluginAuditEvent> = runCatching { val a = JSONArray(prefs.getString(AUDIT, "[]") ?: "[]"); (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { PluginAuditEvent(it.optString("pluginId"), it.optString("action"), it.optString("scope"), it.optBoolean("allowed"), it.optLong("atMs")) } } }.getOrDefault(emptyList())
-    fun grants(): List<PluginGrant> = prefs.all.keys.filter { it.startsWith("grant:") }.mapNotNull { key -> get(key.removePrefix("grant:")) }
+    @Synchronized fun recordOutcome(pluginId: String, action: String, scope: String, allowed: Boolean) {
+        val at = System.currentTimeMillis()
+        prefs.edit().putString(AUDIT, encodeAudit(PluginAuditEvent(pluginId, action.take(80), scope.take(80), allowed, at))).commit()
+    }
+    @Synchronized fun audit(): List<PluginAuditEvent> = runCatching { val a = JSONArray(prefs.getString(AUDIT, "[]") ?: "[]"); (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { PluginAuditEvent(it.optString("pluginId"), it.optString("action"), it.optString("scope"), it.optBoolean("allowed"), it.optLong("atMs")) } } }.getOrDefault(emptyList())
+    @Synchronized fun grants(): List<PluginGrant> = prefs.all.keys.filter { it.startsWith("grant:") }.mapNotNull { key -> get(key.removePrefix("grant:")) }
     private fun get(id: String): PluginGrant? = runCatching { val o = JSONObject(prefs.getString("grant:$id", null) ?: return null); val a = o.getJSONArray("scopes"); PluginGrant(o.getString("pluginId"), (0 until a.length()).map { a.getString(it) }.toSet(), o.getLong("grantedAtMs"), o.getLong("expiresAtMs"), o.optBoolean("revoked")) }.getOrNull()
     private fun encodeAudit(event: PluginAuditEvent): String {
         val rows = PluginConsentPolicy.trimAudit(audit() + event)
