@@ -692,6 +692,9 @@ private data class JarvisAppState(
         android.util.Log.i("JarvisStartup","first_compose_render elapsed_since_activity_ms=${SystemClock.elapsedRealtime()-MainActivity.activityCreatedAtMs}")
         withContext(Dispatchers.IO){DeviceActionExecutor.preloadInstalledAppLabels(context)}
     }
+    LaunchedEffect(liveSessionActive){
+        if(liveSessionActive) withContext(Dispatchers.IO){DeviceActionExecutor.preloadInstalledAppLabels(context)}
+    }
     LaunchedEffect(Unit){LiveSessionRuntime.activeState.collect{liveSessionActive=it}}
     LaunchedEffect(tab, authenticated, liveSessionActive, liveStoppedByUser) {
         if (authenticated && tab == "LIVE" && !liveSessionActive && !liveStoppedByUser) {
@@ -1455,10 +1458,32 @@ private data class JarvisAppState(
                 }
             }else{
             // Device commands and offline answers are resolved before any CloudBrainClient request.
-            val deviceAction=DeviceActionExecutor.execute(context,transcript)
-            if(deviceAction?.message?.contains("YouTube-ல்") == true){
-                pendingYouTubeSongQuery=com.kingston.jarvis.control.DeviceCommandParser.youtubeSongQuery(transcript) ?: "song"
+            val preparedDeviceAction=DeviceActionExecutor.prepare(context,transcript)
+            if(preparedDeviceAction!=null){
+                liveCommandScope.launch {
+                    val deviceAction=runCatching{DeviceActionExecutor.execute(context,preparedDeviceAction)}.getOrNull()
+                    main.post {
+                        if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
+                            if(deviceAction?.stopSession==true){stopVoiceSession()}else{
+                                val message=deviceAction?.message?:"Could not execute that command safely."
+                                if(message.contains("YouTube-ல்"))pendingYouTubeSongQuery=com.kingston.jarvis.control.DeviceCommandParser.youtubeSongQuery(transcript)?:"song"
+                                localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
+                                voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                                val actionBlocked=message.startsWith("Blocked",true)||message.contains("blocked by JARVIS safety policy",true)
+                                val approvalPending=message.contains("approval required",true)||message.contains("approval notification sent",true)
+                                brainStepStatus=when{actionBlocked->"BLOCKED: JARVIS safety policy · no action executed";approvalPending->"APPROVAL REQUIRED: action paused · nothing executed";else->"ON-DEVICE CONTROL: handled locally · no screen text sent to cloud"}
+                                liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
+                                if(deviceAction?.sensitive!=true)saveLiveHistory(context,liveTranscript)
+                                modelLabel=when{actionBlocked->"BLOCKED · no action executed";approvalPending->"APPROVAL REQUIRED · action paused";else->"ON-DEVICE ACTION · no Neurons used"}
+                                mode=3
+                                speakLive(sessionId,message,replyEpoch)
+                            }
+                        }
+                    }
+                }
+                return@submit
             }
+            val deviceAction:com.kingston.jarvis.control.DeviceActionResult?=null
             if(deviceAction?.stopSession==true){
                 stopVoiceSession()
             }else{
@@ -1766,10 +1791,19 @@ private data class JarvisAppState(
                 }
                 val song=com.kingston.jarvis.control.DeviceCommandParser.youtubeSongQuery(spokenCommand)
                 val executable=if(song!=null) "search on youtube $song" else spokenCommand
-                val result=runCatching { DeviceActionExecutor.execute(context,executable) }.getOrNull()
-                val message=result?.message ?: "Could not execute that command safely."
-                logVoiceEvent("gemini_function_call", "name=$name · accepted=${result!=null} · result_chars=${message.length}")
-                geminiLive.sendFunctionResponse(id,name,message)
+                val prepared=DeviceActionExecutor.prepare(context,executable)
+                if(prepared==null){
+                    geminiLive.sendFunctionResponse(id,name,"Could not execute that command safely.")
+                    return@post
+                }
+                liveCommandScope.launch {
+                    val result=runCatching{DeviceActionExecutor.execute(context,prepared)}.getOrNull()
+                    main.post {
+                        val message=result?.message?:"Could not execute that command safely."
+                        logVoiceEvent("gemini_function_call", "name=$name · accepted=${result!=null} · result_chars=${message.length}")
+                        geminiLive.sendFunctionResponse(id,name,message)
+                    }
+                }
             } }
         }
         onDispose { geminiLive.setInputTranscriptListener {}; geminiLive.setFunctionCallListener { _, _, _ -> } }

@@ -106,12 +106,13 @@ object DeviceActionExecutor {
 
     fun prepare(context:Context,input:String):PreparedDeviceAction? {
         val quickCommands=DeviceCommandParser.parse(input)
-        // STOP and known local commands never wait for package discovery. Only unknown or
-        // ambiguous short phrases consult launchable app labels before falling through to cloud.
+        // STOP and known local commands never wait for package discovery. Unknown or ambiguous
+        // short phrases use the preloaded app-label cache; PackageManager discovery runs on IO.
         val normalized=SpeechCommandNormalizer.normalizeCommand(input)
         val needsAppLookup=quickCommands==null || quickCommands.any{it.type==DeviceCommandType.CLARIFY}
+        val cachedLabels = cachedInstalledAppLabels()
         val commands=(if(needsAppLookup && normalized.length<=64 && normalized.split(Regex("\\s+")).size<=6){
-            DeviceCommandParser.parse(input, installedLaunchableAppLabels(context))?:quickCommands
+            cachedLabels?.let { DeviceCommandParser.parse(input, it) }?:quickCommands
         }else quickCommands)?:return null
         return PreparedDeviceAction(input,commands)
     }
@@ -351,6 +352,12 @@ object DeviceActionExecutor {
     @Volatile private var cachedLaunchableLabels: List<String>? = null
     @Volatile private var cachedLaunchableApps: List<Pair<String, String>>? = null
     @Volatile private var cachedLaunchableLabelsAt: Long = 0L
+
+    /** Read only the cache here; PackageManager discovery is performed by the IO preload. */
+    private fun cachedInstalledAppLabels(): List<String>? {
+        val cached = cachedLaunchableLabels ?: return null
+        return cached.takeIf { android.os.SystemClock.elapsedRealtime() - cachedLaunchableLabelsAt < 600_000L }
+    }
 
     fun preloadInstalledAppLabels(context: Context) {
         if (cachedLaunchableLabels != null && android.os.SystemClock.elapsedRealtime() - cachedLaunchableLabelsAt < 600_000L) return
