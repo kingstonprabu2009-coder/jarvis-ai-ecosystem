@@ -68,4 +68,27 @@ class PluginActionGatewayTest {
         assertFalse(executed)
         verify(store).recordOutcome("calendar", "read_events:CANCELLED", "calendar.read", false)
     }
+
+    @Test fun executionFailureIsAuditedAndPropagated() {
+        val store = Mockito.mock(PluginConsentStore::class.java)
+        Mockito.`when`(store.authorize("calendar", "read_events", "calendar.read")).thenReturn(true)
+        val failure = IllegalStateException("mock failure")
+        val thrown = try {
+            PluginActionGateway(store).execute(request, { true }) { throw failure }
+            null
+        } catch (error: IllegalStateException) { error }
+        assertSame(failure, thrown)
+        verify(store).recordOutcome("calendar", "read_events:FAILED", "calendar.read", false)
+    }
+
+    @Test fun malformedScopeIsRejectedBeforeAuthorizationOrExecution() {
+        val store = Mockito.mock(PluginConsentStore::class.java)
+        var executed = false
+        val result = PluginActionGateway(store).execute(request.copy(scope = "../calendar.read"), { true }) {
+            executed = true
+        }
+        assertEquals(PluginActionGateway.Result.Denied, result)
+        assertFalse(executed)
+        verify(store, never()).authorize(Mockito.anyString(), Mockito.anyString(), Mockito.anyString())
+    }
 }

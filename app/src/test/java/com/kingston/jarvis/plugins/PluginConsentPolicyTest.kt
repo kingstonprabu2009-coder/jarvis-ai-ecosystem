@@ -19,4 +19,16 @@ class PluginConsentPolicyTest {
         assertEquals(500, PluginConsentPolicy.trimAudit(events).size)
         assertEquals(201L, PluginConsentPolicy.trimAudit(events).first().atMs)
     }
+    @Test fun expiredConsentIsDeniedAtExactExpiryBoundary() {
+        assertTrue(PluginConsentPolicy.canInvoke(grant, "calendar", "calendar.read", 199L))
+        assertFalse(PluginConsentPolicy.canInvoke(grant, "calendar", "calendar.read", 200L))
+        assertFalse(PluginConsentPolicy.canInvoke(grant, "calendar", "calendar.read", 201L))
+    }
+
+    @Test fun revokedConsentIsDeniedEvenBeforeOriginalExpiry() {
+        val revoked = PluginConsentPolicy.revoke(grant)
+        assertTrue(grant.expiresAtMs > 150L)
+        assertFalse(PluginConsentPolicy.canInvoke(revoked, "calendar", "calendar.read", 150L))
+    }
+
 }

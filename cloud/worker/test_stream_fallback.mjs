@@ -197,3 +197,52 @@ test('automatic conversation memory is opt-in; explicit memory saves remain avai
   assert.ok(source.includes('if(path==="/v1/memory"&&method==="POST")'));
   assert.ok(source.includes('ORDER BY created_at DESC LIMIT 200'));
 });
+
+test('plugin permission center exposes explicit scoped grant, revoke, and local audit controls', async () => {
+  const app = await readFile(new URL('../../app/src/main/java/com/kingston/jarvis/MainActivity.kt', import.meta.url), 'utf8');
+  assert.match(app, /PLUGIN PERMISSION CENTER/);
+  assert.match(app, /Exact scopes · comma separated/);
+  assert.match(app, /\.grant\(pluginIdInput,scopes\)/);
+  assert.match(app, /\.revoke\(grant\.pluginId\)/);
+  assert.match(app, /\.audit\(\)/);
+  assert.match(app, /cloud\.currentUserNamespace\(\)/);
+});
+
+test('plugin gateway checks scoped authorization before and after confirmation and audits outcomes', async () => {
+  const gateway = await readFile(new URL('../../app/src/main/java/com/kingston/jarvis/plugins/PluginActionGateway.kt', import.meta.url), 'utf8');
+  assert.match(gateway, /!valid\(request\) \|\| !consent\.authorize/);
+  assert.match(gateway, /confirm\(request\)/);
+  assert.match(gateway, /if \(!consent\.authorize\(request\.pluginId, request\.action, request\.scope\)\) return Result\.Denied/);
+  assert.match(gateway, /:CANCELLED/);
+  assert.match(gateway, /:FAILED/);
+});
+
+test('cloud client stores bearer tokens only in secure storage and clears local session on logout', async () => {
+  const client = await readFile(new URL('../../app/src/main/java/com/kingston/jarvis/brain/CloudBrainClient.kt', import.meta.url), 'utf8');
+  assert.match(client, /secureStore\.put\(SESSION_KEY,value\)/);
+  assert.match(client, /secureStore\.delete\(SESSION_KEY\)/);
+  assert.match(client, /remove\("token"\).*remove\("token_expires_at_ms"\).*remove\("role"\).*remove\("email"\).*remove\("user_id"\)/);
+  assert.match(client, /if\(session\.isNotBlank\(\)\)executor\.execute/);
+  assert.doesNotMatch(client, /putString\("token",\s*value\)/);
+});
+
+test('Worker auth hashes bearer sessions, enforces expiry, and revokes only the logged-in session', async () => {
+  const source = await readFile(new URL('./src/index.ts', import.meta.url), 'utf8');
+  assert.match(source, /SELECT user_id FROM sessions WHERE token_hash=\? AND expires_at>\?/);
+  assert.match(source, /authAttemptAllowed\(req,env,"login",900,10,internalTestIp\)/);
+  assert.match(source, /authAttemptAllowed\(req,env,"register",3600,5,internalTestIp\)/);
+  assert.match(source, /DELETE FROM sessions WHERE token_hash=\?/);
+  assert.match(source, /if\(path==="\/v1\/auth\/logout"&&method==="POST"\)/);
+  assert.doesNotMatch(source, /refresh_token/);
+});
+
+test('Worker auth and public upstream requests have bounded rate-limit and timeout guards', async () => {
+  const source = await readFile(new URL('./src/index.ts', import.meta.url), 'utf8');
+  const migration = await readFile(new URL('./migrations/0005_auth_rate_limits.sql', import.meta.url), 'utf8');
+  assert.match(migration, /PRIMARY KEY \(ip_hash, action\)/);
+  assert.match(source, /attempts=CASE WHEN auth_rate_limits\.window_start=excluded\.window_start THEN auth_rate_limits\.attempts\+1 ELSE 1 END/);
+  assert.match(source, /AbortSignal\.timeout\(4500\)/);
+  assert.match(source, /AbortSignal\.timeout\(4000\)/);
+  assert.match(source, /AbortSignal\.timeout\(7000\)/);
+  assert.match(source, /retry-after/);
+});

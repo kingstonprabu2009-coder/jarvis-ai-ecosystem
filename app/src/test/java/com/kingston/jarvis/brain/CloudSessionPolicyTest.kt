@@ -35,4 +35,17 @@ class CloudSessionPolicyTest {
         assertFalse(CloudSessionPolicy.isSessionValid("", 2_000L, 1_000L))
         assertFalse(CloudSessionPolicy.isSessionValid("token", 0L, 1_000L))
     }
+    @Test fun accountSwitchCreatesDifferentConsentNamespace() {
+        val firstAccount = CloudSessionPolicy.accountNamespace("https://one.workers.dev", 42L)
+        val secondAccount = CloudSessionPolicy.accountNamespace("https://one.workers.dev", 43L)
+        assertNotEquals(firstAccount, secondAccount)
+        assertEquals("guest", CloudSessionPolicy.accountNamespace("https://one.workers.dev", 0L))
+    }
+
+    @Test fun logoutOrExpiryStateCannotReuseAnExpiredBearerSession() {
+        assertFalse(CloudSessionPolicy.isSessionValid("old-token", 1_000L, 1_000L))
+        assertFalse(CloudSessionPolicy.isSessionValid("old-token", 999L, 1_000L))
+        assertTrue(CloudSessionPolicy.isSessionValid("new-token", 2_000L, 1_000L))
+    }
+
 }
