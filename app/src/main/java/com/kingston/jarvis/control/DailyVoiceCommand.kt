@@ -121,3 +121,14 @@ object DailyVoiceCommandParser {
         return null
     }
 }
+
+data class CalendarEventWindow(val start: java.time.ZonedDateTime, val end: java.time.ZonedDateTime)
+
+object CalendarEventTimePolicy {
+    fun window(now: java.time.ZonedDateTime, dayOffset: Int, hour: Int, minute: Int, durationMinutes: Int): CalendarEventWindow {
+        require(durationMinutes in 5..480) { "Calendar event duration must be between 5 minutes and 8 hours." }
+        val start = ReminderTimePolicy.target(now, dayOffset, hour, minute)
+        require(ReminderTimePolicy.isFuture(now, start)) { "Calendar event time must be in the future." }
+        return CalendarEventWindow(start, start.plusMinutes(durationMinutes.toLong()))
+    }
+}

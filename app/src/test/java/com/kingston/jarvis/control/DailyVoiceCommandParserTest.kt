@@ -2,6 +2,7 @@ package com.kingston.jarvis.control
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.time.ZonedDateTime
 
@@ -93,5 +94,19 @@ class DailyVoiceCommandParserTest {
         val rows = listOf(ScheduledReminder("one", "first", 200L, "work-one"), ScheduledReminder("two", "second", 300L, "work-two"))
         assertEquals(listOf("two"), ReminderRecordPolicy.without(rows, "one").map { it.id })
     }
+
+    @Test fun calendarWindowUsesExplicitFutureTimeAndBoundedDuration() {
+        val now = ZonedDateTime.parse("2026-12-21T08:00:00+05:30[Asia/Kolkata]")
+        val window = CalendarEventTimePolicy.window(now, 0, 9, 15, 45)
+        assertEquals(45L, java.time.Duration.between(window.start, window.end).toMinutes())
+        assertEquals(now.zone, window.start.zone)
+    }
+
+    @Test fun calendarWindowRejectsPastTimeAndUnboundedDuration() {
+        val now = ZonedDateTime.parse("2026-12-21T08:00:00+05:30[Asia/Kolkata]")
+        assertThrows(IllegalArgumentException::class.java) { CalendarEventTimePolicy.window(now, 0, 7, 0, 60) }
+        assertThrows(IllegalArgumentException::class.java) { CalendarEventTimePolicy.window(now, 1, 9, 0, 481) }
+    }
+
 
 }
