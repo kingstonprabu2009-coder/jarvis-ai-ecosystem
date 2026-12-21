@@ -41,7 +41,7 @@ object CreatorWorkflowPlanner {
         val safeScript = cleanMultiline(script, CreatorWorkflowPolicy.MAX_SCRIPT_CHARS) ?: return emptyList()
         fun section(name: String, fallback: String): String = safeScript.lineSequence()
             .firstOrNull { it.trim().startsWith("$name ", true) || it.trim().startsWith("$name:", true) }
-            ?.substringAfter(':', "").trim().takeIf { it.isNotBlank() } ?: fallback
+            ?.substringAfter(':', "")?.trim()?.takeIf { it.isNotBlank() } ?: fallback
         return listOf(
             CreatorStoryboardScene("0-3s", "Open with the final result or strongest visual; keep the frame uncluttered.", section("HOOK", "Ask one short question about $safeTopic."), safeTopic.take(50)),
             CreatorStoryboardScene("3-6s", "Show the starting point and one clear context shot.", section("SETUP", "Explain what this short reel will demonstrate."), "THE SETUP"),
@@ -99,7 +99,7 @@ object CreatorWorkflowPolicy {
             val text = if (scene.onScreenText.isBlank()) "" else SearchSafetyPolicy.clean(scene.onScreenText, 120) ?: return null
             CreatorStoryboardScene(time, visual, narration, text)
         }
-        val stage = project.stage.takeIf { it in setOf("IDEA", "SCRIPT", "STORYBOARD") } ?: stageFor(script, scenes)
+        val stage = project.stage.takeIf { it in setOf("IDEA", "SCRIPT", "STORYBOARD") } ?: CreatorWorkflowPlanner.stageFor(script, scenes)
         return project.copy(topic = topic, idea = idea, script = script, storyboard = scenes, stage = stage)
     }
 
