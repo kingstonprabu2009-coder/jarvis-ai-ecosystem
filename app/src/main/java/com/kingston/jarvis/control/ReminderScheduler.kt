@@ -24,8 +24,20 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /** Persistent one-shot reminders. WorkManager restores scheduled work after process/device restart. */
+data class ScheduledReminder(val id: String, val text: String, val atMs: Long, val workName: String)
+
+object ReminderRecordPolicy {
+    fun pending(records: List<ScheduledReminder>, nowMs: Long): List<ScheduledReminder> =
+        records.filter { it.id.isNotBlank() && it.text.isNotBlank() && it.atMs > nowMs && it.workName.isNotBlank() }
+            .distinctBy { it.id }.sortedBy { it.atMs }.take(100)
+
+    fun without(records: List<ScheduledReminder>, id: String): List<ScheduledReminder> =
+        records.filterNot { it.id == id }
+}
+
 object ReminderScheduler {
     private const val CHANNEL_ID = "jarvis_reminders"
+    private const val KEY_REMINDERS = "scheduled_reminders"
     private const val INPUT_TEXT = "reminder_text"
     private const val INPUT_ID = "reminder_id"
 
@@ -48,8 +60,13 @@ object ReminderScheduler {
             .build()
         WorkManager.getInstance(context.applicationContext)
             .enqueueUniqueWork(workName, ExistingWorkPolicy.REPLACE, request)
-        context.getSharedPreferences("jarvis_daily_commands_v1", Context.MODE_PRIVATE)
-            .edit().putString("undo_kind", "reminder").putString("undo_work_name", workName).apply()
+        val prefs = context.getSharedPreferences("jarvis_daily_commands_v1", Context.MODE_PRIVATE)
+        synchronized(ReminderScheduler) {
+            val records = readRecords(prefs).filterNot { it.id == id }.toMutableList()
+            records += ScheduledReminder(id, safeText, target.toInstant().toEpochMilli(), workName)
+            prefs.edit().putString(KEY_REMINDERS, encodeRecords(records.takeLast(100)))
+                .putString("undo_kind", "reminder").putString("undo_work_name", workName).apply()
+        }
         val notificationsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled() &&
             (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
         val dateText = target.toLocalDate().toString()
@@ -57,13 +74,57 @@ object ReminderScheduler {
         else "Reminder schedule panniten: $dateText ${"%02d:%02d".format(hour, minute)}. Aana notifications OFF; Android settings-la notifications enable pannunga."
     }
 
+    fun listPending(context: Context, nowMs: Long = System.currentTimeMillis()): List<ScheduledReminder> {
+        val prefs = context.getSharedPreferences("jarvis_daily_commands_v1", Context.MODE_PRIVATE)
+        return synchronized(ReminderScheduler) { ReminderRecordPolicy.pending(readRecords(prefs), nowMs) }
+    }
+
+    fun cancel(context: Context, id: String): Boolean {
+        val prefs = context.getSharedPreferences("jarvis_daily_commands_v1", Context.MODE_PRIVATE)
+        synchronized(ReminderScheduler) {
+            val records = readRecords(prefs)
+            val target = records.firstOrNull { it.id == id } ?: return false
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(target.workName)
+            prefs.edit().putString(KEY_REMINDERS, encodeRecords(ReminderRecordPolicy.without(records, id)))
+            if (prefs.getString("undo_work_name", null) == target.workName) {
+                prefs.edit().remove("undo_work_name").remove("undo_kind")
+            }
+            prefs.edit().apply()
+            return true
+        }
+    }
+
     fun cancelLast(context: Context): Boolean {
         val prefs = context.getSharedPreferences("jarvis_daily_commands_v1", Context.MODE_PRIVATE)
         val name = prefs.getString("undo_work_name", null) ?: return false
-        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(name)
-        prefs.edit().remove("undo_work_name").remove("undo_kind").apply()
+        synchronized(ReminderScheduler) {
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(name)
+            val records = readRecords(prefs).filterNot { it.workName == name }
+            prefs.edit().putString(KEY_REMINDERS, encodeRecords(records)).remove("undo_work_name").remove("undo_kind").apply()
+        }
         return true
     }
+
+    internal fun markDelivered(context: Context, id: String) {
+        val prefs = context.getSharedPreferences("jarvis_daily_commands_v1", Context.MODE_PRIVATE)
+        synchronized(ReminderScheduler) {
+            prefs.edit().putString(KEY_REMINDERS, encodeRecords(ReminderRecordPolicy.without(readRecords(prefs), id))).apply()
+        }
+    }
+
+    private fun readRecords(prefs: android.content.SharedPreferences): List<ScheduledReminder> = runCatching {
+        val array = JSONArray(prefs.getString(KEY_REMINDERS, "[]") ?: "[]")
+        (0 until array.length()).mapNotNull { i ->
+            val row = array.optJSONObject(i) ?: return@mapNotNull null
+            ScheduledReminder(row.optString("id"), row.optString("text"), row.optLong("at_ms"), row.optString("work_name"))
+        }
+    }.getOrDefault(emptyList())
+
+    private fun encodeRecords(records: List<ScheduledReminder>): String = JSONArray().apply {
+        records.takeLast(100).forEach { row ->
+            put(JSONObject().put("id", row.id).put("text", row.text).put("at_ms", row.atMs).put("work_name", row.workName))
+        }
+    }.toString()
 
     internal fun showNotification(context: Context, text: String, id: String) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -107,6 +168,7 @@ class ReminderNotificationWorker(context: Context, params: WorkerParameters) : W
         val text = inputData.getString("reminder_text")?.take(120)?.takeIf { it.isNotBlank() } ?: return Result.failure()
         val id = inputData.getString("reminder_id") ?: this.id.toString()
         ReminderScheduler.showNotification(applicationContext, text, id)
+        ReminderScheduler.markDelivered(applicationContext, id)
         return Result.success()
     }
 }

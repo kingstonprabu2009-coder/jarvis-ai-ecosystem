@@ -79,4 +79,19 @@ class DailyVoiceCommandParserTest {
         assertEquals(null, DailyVoiceCommandParser.parse("set alarm for 8:75 am"))
     }
 
+    @Test fun reminderRegistryListsOnlyFutureUniqueEntriesInTimeOrder() {
+        val rows = listOf(
+            ScheduledReminder("late", "later", 300L, "work-late"),
+            ScheduledReminder("past", "past", 90L, "work-past"),
+            ScheduledReminder("early", "early", 200L, "work-early"),
+            ScheduledReminder("early", "duplicate", 250L, "work-duplicate")
+        )
+        assertEquals(listOf("early", "late"), ReminderRecordPolicy.pending(rows, 100L).map { it.id })
+    }
+
+    @Test fun reminderRegistryCanRemoveOneReminderWithoutTouchingOthers() {
+        val rows = listOf(ScheduledReminder("one", "first", 200L, "work-one"), ScheduledReminder("two", "second", 300L, "work-two"))
+        assertEquals(listOf("two"), ReminderRecordPolicy.without(rows, "one").map { it.id })
+    }
+
 }
