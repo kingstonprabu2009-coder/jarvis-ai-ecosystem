@@ -6,14 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceActivityGateTest {
-    @Test fun defaultPauseIsTwoPointFiveSecondsButExplicitShortCommandsRemainFast() {
-        assertEquals(2_500L, VoiceActivityGate.DEFAULT_END_OF_SPEECH_SILENCE_MS)
-        assertEquals(2_500L, VoiceActivityGate.END_OF_SPEECH_SILENCE_MS)
+    @Test fun defaultPauseIsEightHundredMillisecondsButExplicitShortCommandsRemainFast() {
+        assertEquals(800L, VoiceActivityGate.DEFAULT_END_OF_SPEECH_SILENCE_MS)
+        assertEquals(800L, VoiceActivityGate.END_OF_SPEECH_SILENCE_MS)
         val detector = VoiceActivityGate.EndOfSpeechDetector()
         assertFalse(detector.observe(0.05f, 100L))
         assertFalse(detector.observe(0f, 200L))
-        assertFalse(detector.observe(0f, 2_699L))
-        assertTrue(detector.observe(0f, 2_700L))
+        assertFalse(detector.observe(0f, 999L))
+        assertTrue(detector.observe(0f, 1_000L))
         assertEquals(500L, VoiceActivityGate.effectiveSilenceMs("stop scrolling", 2_000L))
         assertEquals(500L, VoiceActivityGate.effectiveSilenceMs("scroll", 2_000L))
         assertEquals(500L, VoiceActivityGate.effectiveSilenceMs("YouTube song play", 2_000L))
@@ -50,7 +50,7 @@ class VoiceActivityGateTest {
         }
     }
 
-    @Test fun incompletePhrasesWaitAtLeast2500msAndSimpleCommandsCanFinishAt500ms() {
+    @Test fun incompletePhrasesKeepTheirLongExtensionAndSimpleCommandsCanFinishAt500ms() {
         listOf("open panni", "apram", "and", "please open panni").forEach { phrase ->
             assertTrue(phrase, VoiceActivityGate.effectiveSilenceMs(phrase, 500L) >= 2_500L)
         }
@@ -76,15 +76,15 @@ class VoiceActivityGateTest {
         assertEquals(500L, VoiceActivityGate.effectiveSilenceMs("normal sentence", 100L))
         assertEquals(3_000L, VoiceActivityGate.effectiveSilenceMs("normal sentence", 5_000L))
     }
-    @Test fun pauseSliderUsesQuarterSecondStepsAndMigratesOldDefaultsToOnePointFiveSecondsOnce() {
+    @Test fun pauseSliderUsesQuarterSecondStepsAndMigratesOldDefaultsToEightHundredMillisecondsOnce() {
         assertEquals(0.5f, VoiceActivityGate.quantizePauseSeconds(0.51f), 0.0001f)
         assertEquals(0.75f, VoiceActivityGate.quantizePauseSeconds(0.74f), 0.0001f)
         assertEquals(1.5f, VoiceActivityGate.quantizePauseSeconds(1.62f), 0.0001f)
         assertEquals(3.0f, VoiceActivityGate.quantizePauseSeconds(3.2f), 0.0001f)
-        assertEquals(2.5f, VoiceActivityGate.migratePauseSeconds(0.5f, false), 0.0001f)
+        assertEquals(0.8f, VoiceActivityGate.migratePauseSeconds(2.5f, false), 0.0001f)
+        assertEquals(0.5f, VoiceActivityGate.migratePauseSeconds(0.5f, false), 0.0001f)
         assertEquals(0.5f, VoiceActivityGate.migratePauseSeconds(0.5f, true), 0.0001f)
-        assertEquals(2.5f, VoiceActivityGate.migratePauseSeconds(1.5f, false), 0.0001f)
-        assertEquals(2.5f, VoiceActivityGate.migratePauseSeconds(null, false), 0.0001f)
+        assertEquals(0.8f, VoiceActivityGate.migratePauseSeconds(null, false), 0.0001f)
         assertEquals(2.0f, VoiceActivityGate.migratePauseSeconds(2.0f, false), 0.0001f)
     }
 
@@ -113,6 +113,24 @@ class VoiceActivityGateTest {
         assertEquals("first turn", outcomes[0].getOrThrow())
         assertTrue(outcomes[1].isFailure)
         assertEquals("third turn", outcomes[2].getOrThrow())
+    }
+
+    @Test fun micTranscriptContextMergesIncrementalTextAndCapsReplayToTwelveTurns() {
+        var transcript = LiveTranscriptContext.merge("", "open YouTube")
+        transcript = LiveTranscriptContext.merge(transcript, "open YouTube Music")
+        transcript = LiveTranscriptContext.merge(transcript, "Music")
+        assertEquals("open YouTube Music", transcript)
+        val replay = LiveTranscriptContext.recentTurns((1..15).map {
+            LiveContextTurn("turn $it", if (it % 2 == 0) "user" else "model")
+        })
+        assertEquals(12, replay.size)
+        assertEquals("turn 4", replay.first().text)
+        assertEquals("turn 15", replay.last().text)
+        assertEquals("user", replay.first().role)
+    }
+
+    @Test fun bargeInDiscardFailsafeIsBoundedToOnePointFiveSeconds() {
+        assertEquals(1_500L, LIVE_BARGE_IN_DISCARD_FAILSAFE_MS)
     }
 
     @Test fun firstReplyAndFiveMinuteIdleUseTwentySecondsOtherwiseEight() {

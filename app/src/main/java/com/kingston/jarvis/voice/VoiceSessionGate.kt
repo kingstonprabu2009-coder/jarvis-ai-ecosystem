@@ -45,17 +45,17 @@ class LiveUtteranceJoiner {
 }
 
 object VoiceActivityGate {
-    const val DEFAULT_END_OF_SPEECH_SILENCE_MS = 2_500L
+    const val DEFAULT_END_OF_SPEECH_SILENCE_MS = 800L
     const val INCOMPLETE_SENTENCE_SILENCE_MS = 2_500L
     const val SIMPLE_COMMAND_SILENCE_MS = 500L
     const val MIN_CONFIGURABLE_SILENCE_MS = 500L
     const val MAX_CONFIGURABLE_SILENCE_MS = 3_000L
     const val END_OF_SPEECH_SILENCE_MS = DEFAULT_END_OF_SPEECH_SILENCE_MS
 
-    /** Migrate the previous short default to a 2.5 s pause once. */
+    /** Migrate the previous forced 2.5 s default to the 0.8 s quick default once. */
     fun migratePauseSeconds(storedSeconds: Float?, alreadyMigrated: Boolean): Float {
-        val stored = storedSeconds?.coerceIn(0.5f, 3.0f) ?: 2.5f
-        return if (!alreadyMigrated && (storedSeconds == null || storedSeconds <= 1.5f)) 2.5f else stored
+        val stored = storedSeconds?.coerceIn(0.5f, 3.0f)
+        return if (!alreadyMigrated && (stored == null || stored == 2.5f)) 0.8f else (stored ?: 0.8f)
     }
 
     /** Snap the Settings slider to quarter-second increments. */
@@ -128,6 +128,23 @@ object VoiceActivityGate {
     }
 }
 
+
+internal data class LiveContextTurn(val text: String, val role: String)
+
+/** Keeps mic-turn transcripts available as bounded context after reconnect. */
+internal object LiveTranscriptContext {
+    fun merge(current: String, incoming: String): String {
+        val next = incoming.trim()
+        val previous = current.trim()
+        if (next.isBlank()) return previous
+        if (previous.isBlank() || next.startsWith(previous)) return next
+        if (previous.endsWith(next)) return previous
+        return if (previous.last().isLetterOrDigit() && next.first().isLetterOrDigit()) "$previous $next" else previous + next
+    }
+
+    fun recentTurns(turns: List<LiveContextTurn>): List<LiveContextTurn> =
+        turns.filter { it.text.isNotBlank() && it.role in setOf("user", "model") }.takeLast(12)
+}
 
 object LiveThinkingRecoveryPolicy {
     const val DEADLINE_MS = 20_000L

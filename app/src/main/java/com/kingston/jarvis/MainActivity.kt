@@ -444,12 +444,11 @@ private data class JarvisAppState(
     remember(context){com.kingston.jarvis.control.TamilCorrectionMemory.initialize(context)}
     val voicePrefs=remember{context.getSharedPreferences("jarvis_voice_prefs_v1",android.content.Context.MODE_PRIVATE)}
     val initialLivePauseSeconds=remember(voicePrefs){
-        val alreadyMigrated=voicePrefs.getBoolean("live_pause_server_vad_migrated_5_0",false)
-        val stored=if(voicePrefs.contains("live_pause_seconds"))voicePrefs.getFloat("live_pause_seconds",2.5f) else null
-        // Use a 2.5 s default so natural pauses between words/syllables do not prematurely end speech.
-        // Preserve deliberate user settings except the previous forced 1.0 s default.
-        val migrated=if(!alreadyMigrated && (stored==null || stored==1.0f))2.5f else (stored?:2.5f).coerceIn(0.5f,3.0f)
-        voicePrefs.edit().putFloat("live_pause_seconds",migrated).putBoolean("live_pause_server_vad_migrated_5_0",true).apply()
+        val alreadyMigrated=voicePrefs.getBoolean("live_pause_quick_default_6_0",false)
+        val stored=if(voicePrefs.contains("live_pause_seconds"))voicePrefs.getFloat("live_pause_seconds",0.8f) else null
+        // Replace the previous forced 2.5 s default once; retain other deliberate slider choices.
+        val migrated=com.kingston.jarvis.voice.VoiceActivityGate.migratePauseSeconds(stored,alreadyMigrated)
+        voicePrefs.edit().putFloat("live_pause_seconds",migrated).putBoolean("live_pause_quick_default_6_0",true).apply()
         migrated
     }
     var livePauseSeconds by remember{mutableFloatStateOf(initialLivePauseSeconds)}
@@ -2686,7 +2685,7 @@ private data class JarvisAppState(
                             steps=9,
                             modifier=Modifier.fillMaxWidth().testTag("live-pause-slider")
                         )
-                        Text("Default 0.6 s · 0.25 s slider steps · lower pause gives faster replies",color=muted,fontSize=9.sp)
+                        Text("Default 0.8 s · 0.25 s slider steps · lower pause gives faster replies",color=muted,fontSize=9.sp)
                         Text("Tamil/Tanglish auto-correction · ON DEVICE · automatic backend active",color=green,fontSize=11.sp)
                         Text(com.kingston.jarvis.control.VoiceLearningStore.dailySummary(context)+" · stored on this phone only; no cloud sync or code edits",color=muted,fontSize=9.sp)
                         Text("Model",color=cyan,fontSize=14.sp)

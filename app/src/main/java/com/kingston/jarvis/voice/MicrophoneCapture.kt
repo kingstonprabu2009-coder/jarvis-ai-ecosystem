@@ -113,7 +113,7 @@ class MicrophoneCapture {
 
     /** Direct 16 kHz mono PCM streaming to Gemini Live; no local ASR or WAV staging. */
     fun startPcmLiveSession(
-        configuredSilenceMs: () -> Long = { 1500L },
+        configuredSilenceMs: () -> Long = { VoiceActivityGate.DEFAULT_END_OF_SPEECH_SILENCE_MS },
         onSpeechStarted: () -> Unit = {},
         onPcm: (ByteArray) -> Unit,
         onAudioEnd: (Long) -> Unit,

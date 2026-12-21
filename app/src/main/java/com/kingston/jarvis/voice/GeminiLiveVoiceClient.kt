@@ -25,6 +25,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.net.URLEncoder
 
+internal const val LIVE_BARGE_IN_DISCARD_FAILSAFE_MS = 1_500L
+
 internal object AudioPlaybackDrainPolicy {
     fun hasDrained(targetFrames: Long, playbackHeadPosition: Int): Boolean =
         (playbackHeadPosition.toLong() and 0xFFFF_FFFFL) >= targetFrames
@@ -69,7 +71,7 @@ class GeminiLiveVoiceClient(
     private var connectTimeout: Runnable? = null
     private var setupTimeout: Runnable? = null
     private var reconnectTask: Runnable? = null
-    private val contextTurns = ArrayDeque<String>()
+    private val contextTurns = ArrayDeque<LiveContextTurn>()
     @Volatile private var inputTranscriptListener: (String) -> Unit = {}
     @Volatile private var connectionStatusListener: (String) -> Unit = {}
     @Volatile private var functionCallListener: (String, String, JSONObject) -> Unit = { _, _, _ -> }
@@ -81,6 +83,7 @@ class GeminiLiveVoiceClient(
     private var pendingActivityStart = false
     private var latestSessionHandle: String? = null
     @Volatile private var discardAudioUntilInterrupted = false
+    private var discardAudioFailsafe: Runnable? = null
 
     private data class PendingMicMessage(val pcm: ByteArray?)
     private val pendingMicMessages = ArrayDeque<PendingMicMessage>()
@@ -103,6 +106,7 @@ class GeminiLiveVoiceClient(
         var micEndedAt: Long? = null,
         var firstAudioReceivedAt: Long? = null,
         var lastAudioChunkReceivedAt: Long? = null,
+        var inputTranscript: String = "",
     )
 
     override fun prepare() {
@@ -131,6 +135,7 @@ class GeminiLiveVoiceClient(
             val interruptingTurn = active?.let { !it.finished && pending !== it } == true
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             discardAudioUntilInterrupted = interruptingTurn
+            armDiscardAudioFailsafeLocked()
             if (supersedingTurn) clearQueuedAudioWrites("text_turn_superseded")
             active = turn
             pending = null
@@ -180,6 +185,7 @@ class GeminiLiveVoiceClient(
             val interruptingTurn = active?.let { !it.finished && pending !== it } == true
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             discardAudioUntilInterrupted = interruptingTurn
+            armDiscardAudioFailsafeLocked()
             if (supersedingTurn) clearQueuedAudioWrites("mic_barge_in")
             pending = null
             active = turn
@@ -204,6 +210,31 @@ class GeminiLiveVoiceClient(
                 }
             }
         }
+    }
+
+    private fun armDiscardAudioFailsafeLocked() {
+        discardAudioFailsafe?.let(main::removeCallbacks)
+        discardAudioFailsafe = null
+        if (!discardAudioUntilInterrupted) return
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        lateinit var task: Runnable
+        task = Runnable {
+            synchronized(lock) {
+                if (discardAudioFailsafe !== task || !discardAudioUntilInterrupted) return@Runnable
+                discardAudioUntilInterrupted = false
+                discardAudioFailsafe = null
+                LiveDiagnosticsLog.record("barge_in_discard_failsafe", "released_after_ms=${android.os.SystemClock.elapsedRealtime()-startedAt}")
+            }
+        }
+        discardAudioFailsafe = task
+        main.postDelayed(task, LIVE_BARGE_IN_DISCARD_FAILSAFE_MS)
+    }
+
+    private fun releaseDiscardAudioGateLocked(reason: String) {
+        discardAudioFailsafe?.let(main::removeCallbacks)
+        discardAudioFailsafe = null
+        if (discardAudioUntilInterrupted) LiveDiagnosticsLog.record("barge_in_discard_gate_released", "reason=$reason")
+        discardAudioUntilInterrupted = false
     }
 
     override fun sendAudioPcm16k(pcm: ByteArray) {
@@ -263,7 +294,7 @@ class GeminiLiveVoiceClient(
             val count = micPcmSentChunks.incrementAndGet()
             if (count == 1L || count % 50L == 0L) {
                 android.util.Log.i("JarvisLiveMic", "direct_pcm_sent count=$count bytes=${message.pcm.size}")
-                LiveDiagnosticsLog.record("pcm_sent", "count=$count bytes=${message.pcm.size} vad=server")
+                LiveDiagnosticsLog.record("pcm_sent", "count=$count bytes=${message.pcm.size} vad=manual")
             }
         }
         return sent
@@ -428,6 +459,15 @@ class GeminiLiveVoiceClient(
                                     if (closed || socket !== webSocket) return
                                     setupTimeout?.let(main::removeCallbacks); setupTimeout = null
                                     ready = true
+                                    val reconnectingTurn = pending
+                                    if (reconnectingTurn != null && active === reconnectingTurn &&
+                                        reconnectingTurn.reconnectAttempts > 0 && latestSessionHandle.isNullOrBlank()) {
+                                        LiveTranscriptContext.recentTurns(contextTurns.toList()).forEach { prior ->
+                                            webSocket.send(geminiTextTurn(prior.text, prior.role))
+                                        }
+                                        LiveDiagnosticsLog.record("voice_context_replayed", "turns=${contextTurns.size.coerceAtMost(12)} mic_turn=${reconnectingTurn.text.isBlank()}")
+                                    }
+                                    // Replay prior context before flushing buffered mic PCM for the active audio turn.
                                     flushPendingMicMessagesLocked()
                                     active?.takeIf { pending !== it }?.let(::armTurnTimeout)
                                     val setupMs = android.os.SystemClock.elapsedRealtime()-socketConnectStartedAt
@@ -438,9 +478,6 @@ class GeminiLiveVoiceClient(
                                     val turn = pending
                                     pending = null
                                     if (turn != null && active === turn) {
-                                        if (turn.reconnectAttempts > 0 && turn.text.isNotBlank() && latestSessionHandle.isNullOrBlank()) {
-                                            contextTurns.takeLast(12).forEach { prior -> webSocket.send(geminiTextTurn(prior, "model")) }
-                                        }
                                         if (turn.text.isBlank()) armTurnTimeout(turn)
                                         else if (webSocket.send(geminiTextTurn(turn.text, "user"))) armTurnTimeout(turn)
                                         else scheduleReconnectLocked(turn, "send_failed")
@@ -449,14 +486,19 @@ class GeminiLiveVoiceClient(
                                 return
                             }
                             val serverContent = message.optJSONObject("serverContent")
-                            if (serverContent?.optBoolean("interrupted", false) == true) {
-                                discardAudioUntilInterrupted = false
-                                LiveDiagnosticsLog.record("gemini_interrupted", "server_vad=true old_audio_discarded=true")
+                            val serverInterrupted = serverContent?.optBoolean("interrupted", false) == true
+                            if (serverInterrupted) {
+                                synchronized(lock) { releaseDiscardAudioGateLocked("gemini_interrupted") }
+                                LiveDiagnosticsLog.record("gemini_interrupted", "manual_vad=true old_audio_discarded=true")
                             }
                             serverContent?.optJSONObject("inputTranscription")?.optString("text")
                                 ?.takeIf { it.isNotBlank() }?.let { transcript ->
-                                    discardAudioUntilInterrupted = false
-                                    LiveDiagnosticsLog.record("gemini_input_transcribed", "characters=${transcript.length} barge_in_gate_released=true")
+                                    synchronized(lock) {
+                                        active?.takeIf { !it.finished }?.let { turn ->
+                                            turn.inputTranscript = LiveTranscriptContext.merge(turn.inputTranscript, transcript)
+                                        }
+                                    }
+                                    LiveDiagnosticsLog.record("gemini_input_transcribed", "characters=${transcript.length} transcript_context_updated=true")
                                     inputTranscriptListener(transcript)
                                 }
                             val toolCalls = message.optJSONObject("toolCall")?.optJSONArray("functionCalls")
@@ -502,7 +544,16 @@ class GeminiLiveVoiceClient(
                                 LiveDiagnosticsLog.record("gemini_go_away", "reconnect_required=true")
                                 synchronized(lock) { active?.let { scheduleReconnectLocked(it, "gemini_go_away") } }
                             }
-                            if (serverContent?.optBoolean("turnComplete", false) == true && !discardAudioUntilInterrupted) completeAfterQueuedAudio()
+                            if (serverContent?.optBoolean("turnComplete", false) == true) {
+                                val staleTurnComplete = serverInterrupted || synchronized(lock) {
+                                    if (discardAudioUntilInterrupted) {
+                                        releaseDiscardAudioGateLocked("stale_turn_complete")
+                                        true
+                                    } else false
+                                }
+                                if (staleTurnComplete) LiveDiagnosticsLog.record("stale_turn_complete", "discard_gate_released=true new_turn_not_completed=true")
+                                else completeAfterQueuedAudio()
+                            }
                             if (message.has("error")) {
                                 val error = message.optJSONObject("error")
                                 retryActive("gemini:${error?.optString("status", "server_error") ?: "server_error"}")
@@ -720,7 +771,9 @@ class GeminiLiveVoiceClient(
                     turn.finished = true
                     turn.timeout?.let(main::removeCallbacks)
                     active = null
-                    if (turn.text.isNotBlank()) contextTurns.addLast(turn.text)
+                    val isMicTurn = turn.text.isBlank()
+                    val contextText = turn.text.ifBlank { turn.inputTranscript }.trim()
+                    if (contextText.isNotBlank()) contextTurns.addLast(LiveContextTurn(contextText, if (isMicTurn) "user" else "model"))
                     while (contextTurns.size > 12) contextTurns.removeFirst()
                     reconnectStartedAt = 0L
                 }
@@ -800,7 +853,7 @@ class GeminiLiveVoiceClient(
             generation.incrementAndGet()
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             active = null; pending = null
-            discardAudioUntilInterrupted = false
+            releaseDiscardAudioGateLocked("cancel_turn")
             pendingMicMessages.clear()
             connectTimeout?.let(main::removeCallbacks); connectTimeout = null
             LiveDiagnosticsLog.record("turn_cancelled", "socket_kept_warm=true")
@@ -818,7 +871,7 @@ class GeminiLiveVoiceClient(
             reconnectTask?.let(main::removeCallbacks); reconnectTask = null
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             active = null; pending = null; ready = false
-            discardAudioUntilInterrupted = false
+            releaseDiscardAudioGateLocked("stop_session")
             latestSessionHandle = null
             pendingMicMessages.clear()
             tokenCall?.cancel(); tokenCall = null; tokenRequestInFlight = false
@@ -839,7 +892,7 @@ class GeminiLiveVoiceClient(
             reconnectTask?.let(main::removeCallbacks); reconnectTask = null
             active?.let { it.finished = true; it.timeout?.let(main::removeCallbacks) }
             active = null; pending = null; ready = false
-            discardAudioUntilInterrupted = false
+            releaseDiscardAudioGateLocked("dispose")
             contextTurns.clear()
             pendingMicMessages.clear()
             tokenCall?.cancel(); tokenCall = null; tokenRequestInFlight = false
