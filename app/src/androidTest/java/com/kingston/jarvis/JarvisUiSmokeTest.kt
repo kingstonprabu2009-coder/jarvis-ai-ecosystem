@@ -612,7 +612,8 @@ class JarvisUiSmokeTest {
         // Each ASR benchmark releases its recognizer in finally; create a fresh instance for
         // the next test instead of trying to prepare an already-disposed native recognizer.
         testSherpaAsr?.release()
-        val testContext = InstrumentationRegistry.getInstrumentation().context
+        // Sherpa model assets are packaged in the target APK, not the instrumentation APK.
+        val testContext = InstrumentationRegistry.getInstrumentation().targetContext
         val fresh = com.kingston.jarvis.voice.SherpaTamilAsr(testContext)
         testSherpaAsr = fresh
         awaitAppTamilAsr()
