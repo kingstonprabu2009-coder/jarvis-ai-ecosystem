@@ -31,6 +31,9 @@ import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.HslAdjustment
+import androidx.media3.effect.RgbAdjustment
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
@@ -177,6 +180,15 @@ class VideoEditor(private val context:Context){
                             Matrix().apply { postRotate(rotation,width*0.5f,height*0.5f) }
                         }
                     }
+                    val exposureEv=ColorGradePolicy.normalizedExposureEv(project.exposureEv)
+                    if(exposureEv!=0f){
+                        val exposureScale=ColorGradePolicy.exposureScale(exposureEv)
+                        effects+=RgbAdjustment.Builder().setRedScale(exposureScale).setGreenScale(exposureScale).setBlueScale(exposureScale).build()
+                    }
+                    val brightness=ColorGradePolicy.normalizedBrightness(project.brightness)
+                    if(brightness!=0f)effects+=Brightness(brightness)
+                    val contrast=ColorGradePolicy.normalizedContrast(project.contrast)
+                    if(contrast!=0f)effects+=Contrast(contrast)
                     if(project.hue!=0f||project.saturation!=0f||project.lightness!=0f){
                         effects+=HslAdjustment.Builder().adjustHue(project.hue.coerceIn(-180f,180f)).adjustSaturation(project.saturation.coerceIn(-100f,100f)).adjustLightness(project.lightness.coerceIn(-100f,100f)).build()
                     }

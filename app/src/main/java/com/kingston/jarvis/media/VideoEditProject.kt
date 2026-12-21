@@ -38,7 +38,10 @@ data class VideoEditProject(
     val audioTracks:List<AudioTrack> = emptyList(),
     val beatBpm:Float = 120f,
     val videoTracks:List<VideoTrack> = emptyList(),
-    val vfxGraphs:List<VfxGraph> = emptyList()
+    val vfxGraphs:List<VfxGraph> = emptyList(),
+    val exposureEv:Float = 0f,
+    val brightness:Float = 0f,
+    val contrast:Float = 0f
 )
 
 data class AudioTrack(val name:String,val clips:List<Uri>,val gain:Float=1f,val fadeInMs:Long=0L,val fadeOutMs:Long=0L,val muted:Boolean=false,val soloed:Boolean=false,val pan:Float=0f)

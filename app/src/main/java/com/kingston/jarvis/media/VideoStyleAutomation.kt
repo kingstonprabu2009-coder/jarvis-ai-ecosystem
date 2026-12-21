@@ -24,21 +24,23 @@ data class NormalizedTextBox(val left: Float, val top: Float, val right: Float, 
     val width: Float get() = (right - left).coerceAtLeast(0f)
     val height: Float get() = (bottom - top).coerceAtLeast(0f)
 }
-data class VideoFrameSignature(val timeMs: Long, val histogram: FloatArray, val spatialLuma: FloatArray, val averageLuma: Float, val motionEnergy: Float, val textBox: NormalizedTextBox? = null, val textConfidence: Float = 0f, val textColorArgb: Int? = null)
+data class VideoFrameSignature(val timeMs: Long, val histogram: FloatArray, val spatialLuma: FloatArray, val averageLuma: Float, val motionEnergy: Float, val textBox: NormalizedTextBox? = null, val textConfidence: Float = 0f, val textColorArgb: Int? = null, val sharpnessScore: Float = 0f, val perceptualHash: Long? = null)
 data class VideoStyleShot(val startMs: Long, val endMs: Long, val cutOnBeat: Boolean? = null) { val durationMs: Long get() = (endMs - startMs).coerceAtLeast(0L) }
 data class VideoStyleTransition(val atMs: Long, val type: String, val confidence: Float, val durationMs: Long = 360L)
 data class VideoStyleSpeedChange(val startMs: Long, val endMs: Long, val kind: String, val confidence: Float, val speedFactor: Float = 1f)
 data class VideoStyleCaption(val startMs: Long, val endMs: Long, val box: NormalizedTextBox, val estimatedFontScale: Float, val animationGuess: String, val confidence: Float, val estimatedColorArgb: Int? = null, val stylePreset: String = "POP_BOUNCE_OUTLINE_SHADOW")
+data class VideoQualityFlag(val kind:String,val startMs:Long,val endMs:Long,val score:Float,val confidence:Float)
 data class VideoAudioBeatMap(val bpm: Float?, val beatTimesMs: List<Long>, val confidence: Float, val pitchWindowsHz: List<Pair<Long, Float>> = emptyList(), val pitchConfidence: Float = 0f)
 
 data class VideoStyleProfile(
     val durationMs: Long, val sampleIntervalMs: Long, val shots: List<VideoStyleShot>,
     val speedChanges: List<VideoStyleSpeedChange>, val audio: VideoAudioBeatMap,
     val captions: List<VideoStyleCaption>, val transitions: List<VideoStyleTransition>,
-    val limitations: List<String>, val coarseIntervalMs: Long = 180L
+    val limitations: List<String>, val coarseIntervalMs: Long = 180L,
+    val qualityFlags:List<VideoQualityFlag> = emptyList()
 ) {
     fun toJson(): String = buildString {
-        append("{\n  \"version\": 2,\n")
+        append("{\n  \"version\": 3,\n")
         append("  \"duration_ms\": " + durationMs + ",\n")
         append("  \"sample_interval_ms\": " + sampleIntervalMs + ",\n")
         append("  \"frame_accuracy\": {\"target\": \"1 frame around detected coarse candidates\", \"coarse_recall_limit_ms\": " + coarseIntervalMs + "},\n")
@@ -58,6 +60,8 @@ data class VideoStyleProfile(
         })
         append("],\n  \"transitions\": [")
         append(transitions.joinToString(", ") { "{\"at_ms\":" + it.atMs + ",\"type\":" + jsonString(it.type) + ",\"duration_ms\":" + it.durationMs + ",\"confidence\":" + it.confidence + "}" })
+        append("],\n  \"quality_flags\": [")
+        append(qualityFlags.joinToString(", ") { "{\"kind\":" + jsonString(it.kind) + ",\"start_ms\":" + it.startMs + ",\"end_ms\":" + it.endMs + ",\"score\":" + it.score + ",\"confidence\":" + it.confidence + "}" })
         append("],\n  \"limitations\": [" + limitations.joinToString(", ") { jsonString(it) } + "]\n}")
     }
     private fun jsonString(v: String) = "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r") + "\""
@@ -163,7 +167,85 @@ object VideoStyleAnalyzerLogic {
         )
         if (audio.bpm == null) limits += "Audio beat/BPM could not be estimated confidently from local audio decode."
         if (durationMs > 20_000L) limits += "Audio beat analysis is limited to the first 20 seconds of the reference."
-        return VideoStyleProfile(durationMs, sampleIntervalMs, shots, motionChanges, audio, captions, transitions, limits, coarseIntervalMs)
+        val qualityFlags=FrameQualityAnalyzer.analyze(frames,durationMs,sampleIntervalMs)
+        limits+="Blur and repeated-frame indicators are heuristic review candidates only; inspect the source manually."
+        limits+="Blur scoring is relative to this clip; uniformly soft footage, low-texture scenes, darkness and compression may not be flagged."
+        limits+="Repeated-frame candidates may also be intentional static shots; no source media is modified."
+        return VideoStyleProfile(durationMs, sampleIntervalMs, shots, motionChanges, audio, captions, transitions, limits, coarseIntervalMs,qualityFlags)
+    }
+}
+
+object FrameQualityAnalyzer {
+    fun laplacianVariance(luma:ByteArray,width:Int,height:Int):Float? {
+        if(width<3||height<3||luma.size!=width*height)return null
+        var sum=0.0;var sumSquares=0.0;var count=0
+        for(y in 1 until height-1)for(x in 1 until width-1){
+            val index=y*width+x
+            val center=luma[index].toInt() and 255
+            val lap=((luma[index-1].toInt() and 255)+(luma[index+1].toInt() and 255)+(luma[index-width].toInt() and 255)+(luma[index+width].toInt() and 255)-4*center)/255.0
+            sum+=lap;sumSquares+=lap*lap;count++
+        }
+        if(count==0)return null
+        val mean=sum/count
+        return (sumSquares/count-mean*mean).coerceAtLeast(0.0).toFloat().takeIf{it.isFinite()}
+    }
+
+    fun differenceHash(luma:ByteArray,width:Int,height:Int):Long? {
+        if(width<9||height<8||luma.size!=width*height)return null
+        var hash=0L
+        for(y in 0 until 8){
+            val sy=(y*(height-1)/7).coerceIn(0,height-1)
+            for(x in 0 until 8){
+                val leftX=(x*(width-1)/8).coerceIn(0,width-1)
+                val rightX=((x+1)*(width-1)/8).coerceIn(0,width-1)
+                val left=luma[sy*width+leftX].toInt() and 255
+                val right=luma[sy*width+rightX].toInt() and 255
+                if(left>right)hash=hash or (1L shl (y*8+x))
+            }
+        }
+        return hash
+    }
+
+    fun hammingDistance(left:Long,right:Long):Int=java.lang.Long.bitCount(left xor right)
+
+    fun analyze(frames:List<VideoFrameSignature>,durationMs:Long,sampleIntervalMs:Long):List<VideoQualityFlag>{
+        val ordered=frames.sortedBy{it.timeMs}
+        if(ordered.size<3||durationMs<=0L)return emptyList()
+        val scores=ordered.map{if(it.sharpnessScore.isFinite())it.sharpnessScore.coerceAtLeast(0f) else 0f}
+        val sortedScores=scores.filter{it>0f}.sorted()
+        val median=if(sortedScores.isEmpty())0f else if(sortedScores.size%2==1)sortedScores[sortedScores.size/2] else (sortedScores[sortedScores.size/2-1]+sortedScores[sortedScores.size/2])/2f
+        val flags=mutableListOf<VideoQualityFlag>()
+        if(median>=0.0015f){
+            for(i in 1 until ordered.lastIndex){
+                val ratio=scores[i]/median
+                val neighborSharp=max(scores[i-1],scores[i+1])
+                if(ratio<=0.25f&&neighborSharp>=median*0.70f){
+                    val end=(ordered.getOrNull(i+1)?.timeMs?:ordered[i].timeMs+sampleIntervalMs).coerceAtMost(durationMs)
+                    val confidence=(0.35f+(0.25f-ratio)*1.8f).coerceIn(0.35f,0.85f)
+                    flags+=VideoQualityFlag("BLUR_RISK",ordered[i].timeMs,end.coerceAtLeast(ordered[i].timeMs+1L),ratio,confidence)
+                }
+            }
+        }
+        val repeated=BooleanArray(ordered.lastIndex){i->
+            val a=ordered[i];val b=ordered[i+1]
+            a.perceptualHash!=null&&b.perceptualHash!=null&&hammingDistance(a.perceptualHash,b.perceptualHash)<=1&&
+                VideoStyleAnalyzerLogic.visualDistance(a,b)<=0.015f&&b.motionEnergy<=0.0015f&&
+                max(a.averageLuma,b.averageLuma)>0.015f
+        }
+        var i=0
+        while(i<repeated.size){
+            if(!repeated[i]){i++;continue}
+            val start=i
+            while(i<repeated.size&&repeated[i])i++
+            val pairCount=i-start
+            if(pairCount>=2){
+                val first=ordered[start];val last=ordered[i]
+                val end=(last.timeMs+sampleIntervalMs).coerceAtMost(durationMs)
+                val confidence=(0.42f+pairCount*0.06f).coerceAtMost(0.78f)
+                flags+=VideoQualityFlag("REPEATED_FRAME_CANDIDATE",first.timeMs,end.coerceAtLeast(first.timeMs+1L),pairCount.toFloat(),confidence)
+            }
+        }
+        return flags.sortedBy{it.startMs}
     }
 }
 
@@ -288,7 +370,9 @@ class ReferenceVideoAnalyzer(private val context: Context) {
                     if(samples>0)textColor=Color.rgb((rr/samples).toInt(),(gg/samples).toInt(),(bb/samples).toInt())
                 }
             }
-            return VideoFrameSignature(time, hist, spatial, avg, motion, textBox, textScore.coerceAtMost(0.45f), textColor) to luma
+            val sharpness=FrameQualityAnalyzer.laplacianVariance(luma,64,36)?:0f
+            val perceptualHash=FrameQualityAnalyzer.differenceHash(luma,64,36)?:0L
+            return VideoFrameSignature(time, hist, spatial, avg, motion, textBox, textScore.coerceAtMost(0.45f), textColor, sharpness, perceptualHash) to luma
         } finally { if (scaled !== source) scaled.recycle() }
     }
 }
@@ -449,7 +533,16 @@ class VideoStyleProfileStore(private val context: Context) {
         val transitions = buildList { for(i in 0 until transitionsJson.length()){val v=transitionsJson.optJSONObject(i)?:continue;add(VideoStyleTransition(v.optLong("at_ms"),v.optString("type"),v.optDouble("confidence").toFloat(),v.optLong("duration_ms",360L)))} }
         val limitsJson = json.optJSONArray("limitations") ?: org.json.JSONArray()
         val limits = buildList { for(i in 0 until limitsJson.length()) add(limitsJson.optString(i)) }
-        VideoStyleProfile(json.optLong("duration_ms"),json.optLong("sample_interval_ms"),shots,speeds,audio,captions,transitions,limits,json.optJSONObject("frame_accuracy")?.optLong("coarse_recall_limit_ms",180L)?:180L)
+        val profileDuration=json.optLong("duration_ms").coerceAtLeast(0L)
+        val qualityJson=json.optJSONArray("quality_flags")?:org.json.JSONArray()
+        val qualityFlags=buildList{for(i in 0 until qualityJson.length()){
+            val v=qualityJson.optJSONObject(i)?:continue
+            val kind=v.optString("kind");val start=v.optLong("start_ms");val end=v.optLong("end_ms").coerceAtMost(profileDuration)
+            val rawScore=v.optDouble("score").toFloat();val rawConfidence=v.optDouble("confidence").toFloat()
+            if(kind in setOf("BLUR_RISK","REPEATED_FRAME_CANDIDATE")&&start>=0L&&start<profileDuration&&end>start)
+                add(VideoQualityFlag(kind,start,end,rawScore.takeIf{it.isFinite()}?:0f,rawConfidence.takeIf{it.isFinite()}?.coerceIn(0f,1f)?:0f))
+        }}
+        VideoStyleProfile(profileDuration,json.optLong("sample_interval_ms"),shots,speeds,audio,captions,transitions,limits,json.optJSONObject("frame_accuracy")?.optLong("coarse_recall_limit_ms",180L)?:180L,qualityFlags)
     }.getOrNull()
 }
 

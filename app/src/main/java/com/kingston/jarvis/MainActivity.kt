@@ -92,6 +92,7 @@ import com.kingston.jarvis.control.ScreenCaptureService
 import com.kingston.jarvis.control.SpeechCommandNormalizer
 import com.kingston.jarvis.media.VideoEditor
 import com.kingston.jarvis.media.EditorPreviewPolicy
+import com.kingston.jarvis.media.ColorGradePolicy
 import com.kingston.jarvis.media.VfxGraph
 import com.kingston.jarvis.media.VfxNode
 import com.kingston.jarvis.media.VfxNodeType
@@ -3061,7 +3062,10 @@ private fun VideoEditorScreen(
                 Text("Detected ${profile.shots.size} shots · ${profile.transitions.size} boundaries · ${profile.audio.bpm?.let{"%.1f BPM".format(it)}?:"BPM not confident"} · beat confidence ${"%.2f".format(profile.audio.confidence)}",color=Color.White,fontSize=10.sp)
                 Text("Cut candidates: ${profile.shots.drop(1).take(12).joinToString { "${it.startMs}ms" }.ifBlank { "none" }}",color=muted,fontSize=9.sp)
                 profile.audio.bpm?.takeIf{profile.audio.confidence>=0.12f}?.let{bpm->OutlinedButton(onClick={onUpdateProject(editProject.copy(beatBpm=bpm))},modifier=Modifier.fillMaxWidth()){Text("USE DETECTED BPM · ${"%.1f".format(bpm)}")}}
-                profile.limitations.take(3).forEach{Text("• $it",color=muted,fontSize=9.sp)}
+                Text("QUALITY REVIEW · advisory only · source files are never changed",color=cyan,fontSize=9.sp)
+                if(profile.qualityFlags.isEmpty())Text("No blur/repeated-frame candidates detected; this is not proof that every frame is sharp or unique.",color=muted,fontSize=9.sp)
+                profile.qualityFlags.take(8).forEach{flag->Text("${flag.kind.replace('_',' ')} · ${flag.startMs}–${flag.endMs} ms · confidence ${"%.2f".format(flag.confidence)}",color=Color(0xFFFFC66D),fontSize=9.sp)}
+                profile.limitations.take(6).forEach{Text("• $it",color=muted,fontSize=9.sp)}
             }
             Text("FULL TIMELINE PREVIEW · ${editProject.segments.size} clips · cuts / captions / transition motion",color=cyan,fontSize=9.sp)
             HardwareVideoTimelinePreview(editProject.segments,editProject.meeshoMode||editProject.muteSourceAudio,onPositionChanged={index,position->if(index==0)previewPlayheadMs=segment.startMs+position})
@@ -3345,6 +3349,16 @@ private fun VideoEditorGlobalSettings(project:VideoEditProject,onUpdateProject:(
     Slider(value=project.hue,valueRange=-180f..180f,onValueChange={onUpdateProject(project.copy(hue=it))})
     Slider(value=project.saturation,valueRange=-100f..100f,onValueChange={onUpdateProject(project.copy(saturation=it))})
     Slider(value=project.lightness,valueRange=-100f..100f,onValueChange={onUpdateProject(project.copy(lightness=it))})
+    Text("Exposure · ${"%.2f".format(ColorGradePolicy.normalizedExposureEv(project.exposureEv))} EV",color=Color.White,fontSize=10.sp)
+    Slider(value=ColorGradePolicy.normalizedExposureEv(project.exposureEv),valueRange=-2f..2f,onValueChange={onUpdateProject(project.copy(exposureEv=ColorGradePolicy.normalizedExposureEv(it)))})
+    Text("Brightness · ${"%.2f".format(ColorGradePolicy.normalizedBrightness(project.brightness))}",color=Color.White,fontSize=10.sp)
+    Slider(value=ColorGradePolicy.normalizedBrightness(project.brightness),valueRange=-1f..1f,onValueChange={onUpdateProject(project.copy(brightness=ColorGradePolicy.normalizedBrightness(it)))})
+    Text("Contrast · ${"%.2f".format(ColorGradePolicy.normalizedContrast(project.contrast))}",color=Color.White,fontSize=10.sp)
+    Slider(value=ColorGradePolicy.normalizedContrast(project.contrast),valueRange=-1f..1f,onValueChange={onUpdateProject(project.copy(contrast=ColorGradePolicy.normalizedContrast(it)))})
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
+        OutlinedButton(onClick={onUpdateProject(project.copy(hue=0f,saturation=0f,lightness=0f,exposureEv=0f,brightness=0f,contrast=0f))},modifier=Modifier.weight(1f)){Text("RESET COLOR")}
+        Text("Export grade only · live preview parity pending",color=muted,fontSize=8.sp,modifier=Modifier.weight(1f))
+    }
     OutlinedTextField(value=project.title,onValueChange={onUpdateProject(project.copy(title=it))},modifier=Modifier.fillMaxWidth(),label={Text("Title overlay · Tamil / English")},singleLine=true)
     OutlinedTextField(value=project.caption,onValueChange={onUpdateProject(project.copy(caption=it))},modifier=Modifier.fillMaxWidth(),label={Text("Caption / on-screen text")},maxLines=2)
     SettingToggle("Meesho 9:16 template","Adds T-SHIRTS category and individual supplied price badges.",project.meeshoMode){onUpdateProject(project.copy(meeshoMode=it,aspectRatio=if(it)"9:16" else project.aspectRatio))}
