@@ -640,12 +640,37 @@ private data class JarvisAppState(
     val editProjectStore=remember{EditProjectStore(context)}
     var editProject by remember{mutableStateOf(editProjectStore.load()?:VideoEditProject())}
     val editUndoStack=remember{mutableStateListOf<VideoEditProject>()}
+    var srtImportSegmentIndex by remember{mutableIntStateOf(-1)}
+    var srtImportSegmentDurationMs by remember{mutableStateOf<Long?>(null)}
+    var pendingSrtExportCaptions by remember{mutableStateOf<List<TimedCaption>?>(null)}
+    var pendingSrtImport by remember{mutableStateOf<Triple<Int,Uri,List<TimedCaption>>?>(null)}
+    var srtStatus by remember{mutableStateOf("SRT import/export stays local · selected clip times")}
     fun updateEditProject(next:VideoEditProject){
         if(next!=editProject){
             val history=VideoEditUndoHistory.record(editUndoStack.toList(),editProject,next)
             editUndoStack.clear();editUndoStack.addAll(history)
             editProject=next
         }
+    }
+    val importSrtLauncher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri==null){srtStatus="SRT import cancelled."}else runCatching{
+            val input=context.contentResolver.openInputStream(uri)?:error("Could not open selected SRT file.")
+            val raw=input.use{com.kingston.jarvis.media.SubtitleSrtCodec.readUtf8Bounded(it)}
+            val captions=com.kingston.jarvis.media.SubtitleSrtCodec.parse(raw)
+            val selected=editProject.segments.getOrNull(srtImportSegmentIndex)?:error("Selected clip no longer exists.")
+            srtImportSegmentDurationMs?.let{duration->require(captions.all{it.endMs<=duration}){"One or more subtitle cues exceed the selected clip duration."}}
+            pendingSrtImport=Triple(srtImportSegmentIndex,selected.uri,captions)
+            srtStatus="${captions.size} subtitle cue(s) parsed · waiting for your confirmation."
+        }.onFailure{srtStatus="SRT import failed · ${it.message?:"invalid file"}"}
+    }
+    val exportSrtLauncher=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/x-subrip")){uri->
+        if(uri==null){pendingSrtExportCaptions=null;srtStatus="SRT export cancelled."}else runCatching{
+            val captions=pendingSrtExportCaptions?:error("No subtitle export is pending.")
+            val encoded=com.kingston.jarvis.media.SubtitleSrtCodec.encode(captions)
+            context.contentResolver.openOutputStream(uri,"w")?.bufferedWriter(Charsets.UTF_8)?.use{it.write(encoded)}?:error("Could not write selected SRT file.")
+            srtStatus="Exported ${captions.size} subtitle cue(s) to the selected file."
+        }.onFailure{srtStatus="SRT export failed · ${it.message?:"file error"}"}
+        pendingSrtExportCaptions=null
     }
     LaunchedEffect(editProject){editProjectStore.save(editProject)}
     LaunchedEffect(selectedVideoUris){
@@ -2535,6 +2560,29 @@ private data class JarvisAppState(
                         canUndo=editUndoStack.isNotEmpty(),
                         onUndo={VideoEditUndoHistory.undo(editUndoStack.toList())?.let{snapshot->editUndoStack.clear();editUndoStack.addAll(snapshot.remainingHistory);editProject=snapshot.project;editProjectStore.save(editProject)}},
                         onSaveProject={editProjectStore.save(editProject);taskStatus="Edit project autosaved locally"},
+                        pendingSrtImport=pendingSrtImport,
+                        srtStatus=srtStatus,
+                        onImportSrt={index,durationMs->srtImportSegmentIndex=index;srtImportSegmentDurationMs=durationMs;importSrtLauncher.launch(arrayOf("application/x-subrip","text/plain","application/octet-stream"))},
+                        onExportSrt={index->
+                            val captions=editProject.segments.getOrNull(index)?.timedCaptions.orEmpty()
+                            if(captions.isEmpty())srtStatus="Selected clip has no captions to export."
+                            else{pendingSrtExportCaptions=captions;exportSrtLauncher.launch("jarvis-clip-${index+1}.srt")}
+                        },
+                        onConfirmSrtImport={
+                            val pending=pendingSrtImport
+                            if(pending==null){srtStatus="No pending SRT import."}else{
+                                val index=pending.first
+                                val current=editProject.segments.getOrNull(index)
+                                if(current==null||current.uri!=pending.second)srtStatus="Selected clip changed or no longer exists; project unchanged." else runCatching{
+                                    val merged=com.kingston.jarvis.media.SubtitleSrtCodec.merge(current.timedCaptions,pending.third)
+                                    val updated=editProject.segments.toMutableList();updated[index]=current.copy(timedCaptions=merged)
+                                    updateEditProject(editProject.copy(segments=updated))
+                                    srtStatus="Imported ${pending.third.size} cue(s) into clip ${index+1}; existing captions preserved."
+                                }.onFailure{srtStatus="Could not apply SRT · ${it.message?:"invalid captions"}"}
+                            }
+                            pendingSrtImport=null
+                        },
+                        onCancelSrtImport={pendingSrtImport=null;srtStatus="SRT import cancelled; project unchanged."},
                         onBack={tab="WORKSPACE"}
                     )
                     "MEMORY"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -2957,6 +3005,12 @@ private fun VideoEditorScreen(
     canUndo:Boolean,
     onUndo:()->Unit,
     onSaveProject:()->Unit,
+    pendingSrtImport:Triple<Int,Uri,List<TimedCaption>>?,
+    srtStatus:String,
+    onImportSrt:(Int,Long?)->Unit,
+    onExportSrt:(Int)->Unit,
+    onConfirmSrtImport:()->Unit,
+    onCancelSrtImport:()->Unit,
     onBack:()->Unit
 ){
     val context=androidx.compose.ui.platform.LocalContext.current
@@ -3004,8 +3058,16 @@ private fun VideoEditorScreen(
     }
     var previewPlayheadMs by remember(firstPreviewUri){mutableLongStateOf(0L)}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        pendingSrtImport?.let{pending->androidx.compose.material3.AlertDialog(
+            onDismissRequest=onCancelSrtImport,
+            title={Text("ADD SRT CAPTIONS TO CLIP ${pending.first+1}?")},
+            text={Text("${pending.third.size} clip-local subtitle cue(s) are ready. Existing captions will be preserved and duplicates removed. Apply this edit?")},
+            confirmButton={TextButton(onClick=onConfirmSrtImport){Text("ADD CAPTIONS")}},
+            dismissButton={TextButton(onClick=onCancelSrtImport){Text("CANCEL")}}
+        )}
         TextButton(onClick=onBack){Text("← WORKSPACE",color=cyan)}
         Text("VIDEO WORKBENCH · ADAPTIVE EXPORT",color=cyan,fontSize=18.sp)
+        Text("SRT · $srtStatus",color=muted,fontSize=9.sp)
         Text("EXECUTABLE VFX GRAPH · ${editProject.vfxGraphs.size} graph(s)",color=cyan,fontSize=10.sp)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
             OutlinedButton(onClick={onUpdateProject(editProject.copy(vfxGraphs=editProject.vfxGraphs+VfxGraph(listOf(VfxNode("in",VfxNodeType.INPUT),VfxNode("grade",VfxNodeType.COLOR,listOf("in"),mapOf("saturation" to 12f,"lightness" to 2f)),VfxNode("out",VfxNodeType.OUTPUT,listOf("grade"))),"out")))},modifier=Modifier.weight(1f),enabled=editProject.vfxGraphs.size<8){Text("ADD COLOR GRAPH")}
@@ -3086,7 +3148,9 @@ private fun VideoEditorScreen(
                 onMoveUp={VideoTimelineEditor.reorder(editProject,index,index-1)?.let(onUpdateProject)},
                 onMoveDown={VideoTimelineEditor.reorder(editProject,index,index+1)?.let(onUpdateProject)},
                 canMoveUp=index>0,canMoveDown=index<editProject.segments.lastIndex,
-                playheadMsOverride=if(index==0)previewPlayheadMs else null
+                playheadMsOverride=if(index==0)previewPlayheadMs else null,
+                onImportSrt={duration->onImportSrt(index,duration)},
+                onExportSrt={onExportSrt(index)}
             )
         }
         VideoEditorGlobalSettings(project=editProject,onUpdateProject=onUpdateProject,canUndo=canUndo,onUndo=onUndo,onSaveProject=onSaveProject)
@@ -3107,8 +3171,8 @@ private fun VideoEditorScreen(
         },modifier=Modifier.fillMaxWidth()){Text("SHARE EXPORTED VIDEO · MANUAL TAP")}
         if(editorMessage.isNotBlank())Text(editorMessage,color=green,fontSize=10.sp)
         Text("Render: $renderStatus",color=Color.White,fontSize=10.sp)
-        Text("Implemented: multi-clip preview; Media3 transitions; animated captions; reusable motion-graphics templates (cinematic title, kinetic title, lower third, callout, HUD label and end card); trim, speed/transform keyframes, HSL grade, overlays, autosave and undo. Export uses the same timeline.",color=muted,fontSize=10.sp)
-        Text("Remaining professional work: per-track fades/ducking and loudness QA; mask/chroma-key and background removal; object tracking; stabilization and denoise; advanced 2.5D/3D VFX worker; verified OCR/subtitle workflow; full external editor automation. These are not yet production-ready.",color=muted,fontSize=10.sp)
+        Text("Implemented: multi-clip preview; Media3 transitions; animated captions; clip-local SRT import/export; reusable motion-graphics templates (cinematic title, kinetic title, lower third, callout, HUD label and end card); trim, speed/transform keyframes, HSL grade, overlays, autosave and undo. Export uses the same timeline.",color=muted,fontSize=10.sp)
+        Text("Remaining professional work: per-track fades/ducking and loudness QA; mask/chroma-key and background removal; object tracking; stabilization and denoise; advanced 2.5D/3D VFX worker; OCR/auto-captioning and word-level subtitle timing QA; full external editor automation. These are not yet production-ready.",color=muted,fontSize=10.sp)
         Text("Automatic codec selection checks available H.264/HEVC encoders, decoder capabilities, supported frame size/rate and device RAM. Export logs are stored only in app-private storage. Thermal or critical-memory conditions stop the render safely; resume restarts it from the beginning. Real-device codec choice, speed, thermal response and output compatibility remain NEEDS-USER-TEST.",color=cyan,fontSize=10.sp)
     }
 }
@@ -3132,7 +3196,8 @@ private fun VideoTrackEditorCard(track:VideoTrack,onUpdate:(VideoTrack)->Unit,on
 @Composable
 private fun VideoClipEditorCard(
     index:Int,segment:VideoSegment,editProject:VideoEditProject,onUpdateProject:(VideoEditProject)->Unit,
-    onSplit:(Long)->Unit,onMoveUp:()->Unit,onMoveDown:()->Unit,canMoveUp:Boolean,canMoveDown:Boolean,playheadMsOverride:Long?
+    onSplit:(Long)->Unit,onMoveUp:()->Unit,onMoveDown:()->Unit,canMoveUp:Boolean,canMoveDown:Boolean,playheadMsOverride:Long?,
+    onImportSrt:(Long?)->Unit,onExportSrt:()->Unit
 ){
     val context=androidx.compose.ui.platform.LocalContext.current
     var clipDurationMs by remember(segment.uri){mutableStateOf<Long?>(null)}
@@ -3193,6 +3258,10 @@ private fun VideoClipEditorCard(
                 onUpdateProject(editProject.copy(segments=updated))
             }){Text("TRANSITION TO NEXT · ${segment.transitionTypeOut} · ${segment.transitionOutMs} ms ↻",color=cyan,fontSize=9.sp)}
             if(segment.transitionOutMs>0L)Slider(value=segment.transitionOutMs.toFloat().coerceIn(120f,1000f),onValueChange={duration->val updated=editProject.segments.toMutableList();updated[index]=segment.copy(transitionOutMs=duration.toLong());updated[index+1]=updated[index+1].copy(transitionInMs=duration.toLong());onUpdateProject(editProject.copy(segments=updated))},valueRange=120f..1000f)
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            OutlinedButton(onClick={onImportSrt(measuredDurationMs)},enabled=measuredDurationMs>0L,modifier=Modifier.weight(1f)){Text("IMPORT SRT",fontSize=9.sp)}
+            OutlinedButton(onClick=onExportSrt,enabled=segment.timedCaptions.isNotEmpty(),modifier=Modifier.weight(1f)){Text("EXPORT SRT",fontSize=9.sp)}
         }
         TextButton(onClick={val updated=editProject.segments.toMutableList();updated[index]=segment.copy(timedCaptions=segment.timedCaptions+TimedCaption("Caption text",0L,2500L,"POP_BOUNCE"));onUpdateProject(editProject.copy(segments=updated))}){Text("ADD TIMED CAPTION · ${segment.timedCaptions.size}",color=cyan,fontSize=10.sp)}
         segment.timedCaptions.forEachIndexed{captionIndex,caption->
