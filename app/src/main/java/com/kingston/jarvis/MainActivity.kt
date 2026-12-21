@@ -91,6 +91,7 @@ import com.kingston.jarvis.control.DeviceActionExecutor
 import com.kingston.jarvis.control.ScreenCaptureService
 import com.kingston.jarvis.control.SpeechCommandNormalizer
 import com.kingston.jarvis.media.VideoEditor
+import com.kingston.jarvis.media.EditorPreviewPolicy
 import com.kingston.jarvis.media.VfxGraph
 import com.kingston.jarvis.media.VfxNode
 import com.kingston.jarvis.media.VfxNodeType
@@ -103,6 +104,7 @@ import com.kingston.jarvis.media.VideoExportOverrideStore
 import com.kingston.jarvis.media.VideoExportJournal
 import com.kingston.jarvis.media.AudioTrack
 import com.kingston.jarvis.media.AudioTrackPlanner
+import com.kingston.jarvis.media.EditorPreviewPolicy
 import com.kingston.jarvis.media.MotionKeyframe
 import com.kingston.jarvis.media.BeatCutPlanner
 import com.kingston.jarvis.media.ClipMotionPlanner
@@ -3438,15 +3440,14 @@ private fun HardwareVideoTimelinePreview(segments:List<VideoSegment>,muted:Boole
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically){
             TextButton(onClick={player.seekTo(0L)},enabled=currentDuration>0L){Text("START",fontSize=9.sp)}
-            TextButton(onClick={EditorPreviewPolicy.stepPosition(currentPosition,-1,currentDuration,previewFrameRate)?.let(player::seekTo)},enabled=currentDuration>0L){Text("−1 FRAME",fontSize=9.sp)}
+            TextButton(onClick={EditorPreviewPolicy.stepPosition(currentPosition,-1,currentDuration,previewFrameRate)?.let{position->player.seekTo(position)}},enabled=currentDuration>0L){Text("−1 FRAME",fontSize=9.sp)}
             Button(onClick={if(player.isPlaying)player.pause() else player.play()},enabled=segments.isNotEmpty()){Text(if(isPlaying)"PAUSE" else "PLAY",fontSize=9.sp)}
-            TextButton(onClick={EditorPreviewPolicy.stepPosition(currentPosition,1,currentDuration,previewFrameRate)?.let(player::seekTo)},enabled=currentDuration>0L){Text("+1 FRAME",fontSize=9.sp)}
+            TextButton(onClick={EditorPreviewPolicy.stepPosition(currentPosition,1,currentDuration,previewFrameRate)?.let{position->player.seekTo(position)}},enabled=currentDuration>0L){Text("+1 FRAME",fontSize=9.sp)}
             TextButton(onClick={showSafeArea=!showSafeArea}){Text(if(showSafeArea)"HIDE GUIDES" else "SAFE AREA",fontSize=9.sp)}
-            TextButton(onClick={previewFrameRate=when(previewFrameRate.toInt()){24->25f;25->30f;30->50f;50->60f;else->24f}}){Text("FPS ${previewFrameRate.toInt()}",fontSize=9.sp)}
         }
         Slider(value=scrubFraction.coerceIn(0f,1f),onValueChange={fraction->
             scrubbing=true;scrubFraction=fraction
-            EditorPreviewPolicy.clampPosition((fraction*currentDuration).toLong(),currentDuration)?.let(player::seekTo)
+            EditorPreviewPolicy.clampPosition((fraction*currentDuration).toLong(),currentDuration)?.let{position->player.seekTo(position)}
         },onValueChangeFinished={scrubbing=false},enabled=currentDuration>0L)
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
             Text("FRAME STEP",color=Color(0xFF9DB4C5),fontSize=8.sp)
