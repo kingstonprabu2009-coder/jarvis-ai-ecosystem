@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { runBrainStreamWithFallbackGuard, measureGlmOnlyFirstToken, json, geminiRealtimeAudioPayload } from './src/index.ts';
+import { runBrainStreamWithFallbackGuard, measureGlmOnlyFirstToken, json, geminiRealtimeAudioPayload, extractModelText } from './src/index.ts';
 
 const encoder = new TextEncoder();
 const emptyStream = () => new ReadableStream({ start(controller) { controller.close(); } });
@@ -12,6 +12,14 @@ const textStream = (text) => new ReadableStream({
     controller.close();
   },
 });
+test('model response extraction normalizes supported envelopes and ignores non-text reasoning', () => {
+  assert.equal(extractModelText({ response: '  direct answer  ', output_text: 'ignored later' }), 'direct answer');
+  assert.equal(extractModelText({ choices: [{ message: { content: [{ type: 'text', text: 'choice answer' }] } }] }), 'choice answer');
+  assert.equal(extractModelText({ result: { response: { text: 'nested result' } } }), 'nested result');
+  assert.equal(extractModelText({ output: [{ content: [{ text: 'output block' }] }] }), 'output block');
+  assert.equal(extractModelText({ choices: [{ message: { reasoning: 'private reasoning' } }] }), '');
+});
+
 const readAll = async (stream) => {
   const reader = stream.getReader(); let output = '';
   while (true) { const part = await reader.read(); if (part.done) break; output += new TextDecoder().decode(part.value); }
@@ -145,6 +153,15 @@ test('Gemini Live uses manual VAD, immediate barge-in queue clearing, and voice 
   assert.match(client, /maxOf\(minimum, 4_800\)/);
 });
 
+test('model response normalizer accepts supported nested Workers AI text envelopes', () => {
+  assert.equal(extractModelText({ response: 'direct response' }), 'direct response');
+  assert.equal(extractModelText({ choices: [{ message: { content: 'chat completion' } }] }), 'chat completion');
+  assert.equal(extractModelText({ output_text: 'output text' }), 'output text');
+  assert.equal(extractModelText({ result: { response: { text: 'nested result' } } }), 'nested result');
+  assert.equal(extractModelText({ output: [{ content: [{ text: 'content block' }] }] }), 'content block');
+  assert.equal(extractModelText({ choices: [{ message: { reasoning_content: 'private reasoning' } }] }), '');
+});
+
 test('primary brain model remains GLM-4.7-flash', async () => {
   const source = await readFile(new URL('./src/index.ts', import.meta.url), 'utf8');
   assert.match(source, /const MODEL_DEFAULT = "@cf\/zai-org\/glm-4\.7-flash"/);
@@ -160,6 +177,23 @@ test('manual-VAD PCM brackets streamed audio with activityStart and activityEnd'
   assert.doesNotMatch(smoke, /pcm \+= bytes\(/);
   assert.match(client, /put\("activityStart", JSONObject\(\)\)/);
   assert.match(client, /put\("activityEnd", JSONObject\(\)\)/);
-  assert.match(mic, /streaming && wasSpeech && VoiceActivityGate\.isSpeechContinuation\(level\)/);
+  assert.match(mic, /streaming && wasSpeech\) emitPcm\(packet\).*send quiet frames too/);
   assert.match(mic, /LIVE_MIC_PRE_ROLL_FRAMES = 10/);
+});
+
+
+test('non-stream brain requests keep GLM-4.7-Flash primary for Tamil and Tanglish', async () => {
+  const source = await readFile(new URL('./src/index.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes("const tanglish=/\\b(naan|nan|nee|neenga"));
+  assert.ok(source.includes("const model: string = env.JARVIS_MODEL === MODEL_DEFAULT ? env.JARVIS_MODEL : MODEL_DEFAULT;"));
+  assert.ok(!source.includes("const model=voiceMode?MODEL_DEFAULT:"));
+});
+
+
+test('automatic conversation memory is opt-in; explicit memory saves remain available', async () => {
+  const source = await readFile(new URL('./src/index.ts', import.meta.url), 'utf8');
+  assert.equal(source.split('if(env.JARVIS_AUTO_MEMORY==="true"&&!sensitive)').length - 1, 2);
+  assert.ok(source.includes('memory_saved:env.JARVIS_AUTO_MEMORY==="true"&&!sensitive'));
+  assert.ok(source.includes('if(path==="/v1/memory"&&method==="POST")'));
+  assert.ok(source.includes('ORDER BY created_at DESC LIMIT 200'));
 });
