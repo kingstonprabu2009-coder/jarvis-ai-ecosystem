@@ -26,6 +26,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 /** Compact live HUD around the existing OpenGL core; all values are runtime state, not decoration-only claims. */
 @Composable
@@ -59,6 +61,9 @@ internal fun HologramHud(
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xB8071B2A))
             .border(1.dp, cyan.copy(alpha = 0.34f), RoundedCornerShape(16.dp))
+            .semantics(mergeDescendants = true) {
+                contentDescription = "JARVIS hologram status: $state. ${if (sessionActive) "Live session active" else "Live session offline"}. Render ${if (fps > 0) "$fps frames per second" else "not measured"}. Frame time ${if (frameMs > 0f) "${"%.1f".format(frameMs)} milliseconds" else "not measured"}."
+            }
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {

@@ -54,6 +54,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -2619,7 +2624,7 @@ private data class JarvisAppState(
                     }
                     "PERMISSIONS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         TextButton(onClick={tab="SET"}){Text("← SETTINGS",color=cyan)}
-                        Text("APP PERMISSIONS",color=cyan,fontSize=20.sp)
+                        Text("APP PERMISSIONS",color=cyan,fontSize=20.sp,modifier=Modifier.semantics { heading() })
                         Text("Android controls each permission. JARVIS reads the real grant state and refreshes it when this screen resumes; tapping a button never marks a permission as granted.",color=muted,fontSize=10.sp)
                         Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                             Text("MICROPHONE · ${if(micPermissionGranted)"ALLOWED" else "NOT ALLOWED"}",color=if(micPermissionGranted)green else Color(0xFFFFC36A),fontSize=12.sp)
@@ -2668,18 +2673,18 @@ private data class JarvisAppState(
                         var pluginIdInput by remember(cloud.currentUserNamespace()){mutableStateOf("")}
                         var pluginScopesInput by remember(cloud.currentUserNamespace()){mutableStateOf("")}
                         var pluginConsentStatus by remember(cloud.currentUserNamespace()){mutableStateOf("No new plugin access is granted automatically.")}
-                        Text("PLUGIN PERMISSION CENTER",color=cyan,fontSize=13.sp)
-                        OutlinedTextField(pluginIdInput,{pluginIdInput=it},Modifier.fillMaxWidth(),label={Text("Connected plugin ID")},singleLine=true)
-                        OutlinedTextField(pluginScopesInput,{pluginScopesInput=it},Modifier.fillMaxWidth(),label={Text("Exact scopes · comma separated")},singleLine=true)
+                        Text("PLUGIN PERMISSION CENTER",color=cyan,fontSize=13.sp,modifier=Modifier.semantics { heading() })
+                        OutlinedTextField(pluginIdInput,{pluginIdInput=it},Modifier.fillMaxWidth().semantics { contentDescription = "Connected plugin identifier" },label={Text("Connected plugin ID")},singleLine=true)
+                        OutlinedTextField(pluginScopesInput,{pluginScopesInput=it},Modifier.fillMaxWidth().semantics { contentDescription = "Exact plugin permission scopes, separated by commas" },label={Text("Exact scopes · comma separated")},singleLine=true)
                         if(cloud.currentUserId()<=0L)Text("Sign in to manage account-scoped plugin permissions.",color=Color(0xFFFFC17A),fontSize=10.sp)
-                        Button(onClick={val scopes=pluginScopesInput.split(',').map{it.trim()}.filter{it.isNotBlank()}.toSet();val ok=com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).grant(pluginIdInput,scopes);pluginConsentStatus=if(ok)"Scoped consent saved for 30 days. Plugin calls must match these exact scopes." else "Grant rejected. Check plugin ID and scope names.";pluginGrantRows=com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).grants()},modifier=Modifier.fillMaxWidth(),enabled=cloud.currentUserId()>0L){Text("GRANT SCOPED ACCESS · 30 DAYS")}
-                        Text(pluginConsentStatus,color=muted,fontSize=10.sp)
+                        Button(onClick={val scopes=pluginScopesInput.split(',').map{it.trim()}.filter{it.isNotBlank()}.toSet();val ok=com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).grant(pluginIdInput,scopes);pluginConsentStatus=if(ok)"Scoped consent saved for 30 days. Plugin calls must match these exact scopes." else "Grant rejected. Check plugin ID and scope names.";pluginGrantRows=com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).grants()},modifier=Modifier.fillMaxWidth().semantics { contentDescription = "Grant the listed exact plugin scopes for 30 days" },enabled=cloud.currentUserId()>0L&&pluginIdInput.isNotBlank()&&pluginScopesInput.isNotBlank()){Text("GRANT SCOPED ACCESS · 30 DAYS")}
+                        Text(pluginConsentStatus,color=muted,fontSize=10.sp,modifier=Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         Text("Each plugin must receive explicit, scoped, expiring consent. Revoking a grant blocks future calls and is written to the local audit log.",color=muted,fontSize=10.sp)
                         if(pluginGrantRows.isEmpty())Text("No plugin permissions granted. Plugins remain disabled until an explicit consent flow grants a scope.",color=muted,fontSize=11.sp)
                         pluginGrantRows.forEach{grant->Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                             Text(grant.pluginId,color=Color.White,fontSize=12.sp)
                             Text("Scopes: ${grant.scopes.joinToString()} · ${if(grant.revoked)"REVOKED" else "EXPIRES ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(grant.expiresAtMs))}"}",color=muted,fontSize=10.sp)
-                            Button(onClick={com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).revoke(grant.pluginId);pluginGrantRows=com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).grants()},modifier=Modifier.fillMaxWidth(),enabled=!grant.revoked&&cloud.currentUserId()>0L){Text("REVOKE PLUGIN ACCESS")}
+                            Button(onClick={com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).revoke(grant.pluginId);pluginGrantRows=com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).grants()},modifier=Modifier.fillMaxWidth().semantics { contentDescription = "Revoke plugin access for ${grant.pluginId}" },enabled=!grant.revoked&&cloud.currentUserId()>0L){Text("REVOKE PLUGIN ACCESS")}
                         }}
                         val recentPluginAudit=com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).audit().takeLast(5).asReversed()
                         Text("PLUGIN AUDIT · ${com.kingston.jarvis.plugins.PluginConsentStore(context,cloud.currentUserNamespace()).audit().size} recent events retained",color=cyan,fontSize=10.sp)
@@ -2688,7 +2693,7 @@ private data class JarvisAppState(
                     }
                     "DIAGNOSTICS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){
                         TextButton(onClick={advancedSettingsOpen=true;tab="SET"}){Text("← ADVANCED SETTINGS",color=cyan)}
-                        Text("DIAGNOSTICS",color=cyan,fontSize=20.sp)
+                        Text("DIAGNOSTICS",color=cyan,fontSize=20.sp,modifier=Modifier.semantics { heading() })
                         OutlinedButton(onClick={if(!testConnectionBusy){testConnectionBusy=true;testConnectionStatus="Checking /health + authenticated profile…";cloud.testConnection{ok,result->main.post{testConnectionBusy=false;testConnectionStatus=result;logVoiceEvent("connection_test",if(ok)"OK · $result" else result)}}}},modifier=Modifier.fillMaxWidth(),enabled=!testConnectionBusy){Text(if(testConnectionBusy)"TESTING CONNECTION…" else "TEST CONNECTION")}
                         Text("Test connection: $testConnectionStatus",color=muted,fontSize=10.sp)
                         TextButton(onClick={val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS voice diagnostics",LiveDiagnosticsLog.snapshot()))}){Text("COPY LAST 200 EVENTS",color=cyan,fontSize=10.sp)}
@@ -2710,7 +2715,7 @@ private data class JarvisAppState(
                     }
                     "SET"->{
                         if(!advancedSettingsOpen) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                            Text("SETTINGS",color=cyan,fontSize=22.sp)
+                            Text("SETTINGS",color=cyan,fontSize=22.sp,modifier=Modifier.semantics { heading() })
                             Text(if(authenticated)"Cloud account · signed in" else "Cloud account · signed out",color=muted,fontSize=10.sp)
                             if(!authenticated) OutlinedButton(onClick={tab="LOGIN"},modifier=Modifier.fillMaxWidth()){Text("SIGN IN TO CLOUD BRAIN")}
                             OutlinedButton(onClick={tab="NEURON_USAGE"},modifier=Modifier.fillMaxWidth()){Text("NEURON USAGE  →")}
@@ -2730,7 +2735,7 @@ private data class JarvisAppState(
                             OutlinedButton(onClick={advancedSettingsOpen=true},modifier=Modifier.fillMaxWidth()) { Text("ADVANCED SETTINGS  →") }
                         } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             TextButton(onClick={advancedSettingsOpen=false}){Text("← SETTINGS",color=cyan)}
-                        Text("ADVANCED SETTINGS",color=cyan,fontSize=20.sp)
+                        Text("ADVANCED SETTINGS",color=cyan,fontSize=20.sp,modifier=Modifier.semantics { heading() })
                         OutlinedButton(onClick={tab="DIAGNOSTICS"},modifier=Modifier.fillMaxWidth()){Text("OPEN DIAGNOSTICS  →")}
                         OutlinedButton(onClick={tab="DEBUGLOG"},modifier=Modifier.fillMaxWidth()){Text("OPEN DEBUG LOG  →")}
                         Text("Workspace",color=cyan,fontSize=14.sp)

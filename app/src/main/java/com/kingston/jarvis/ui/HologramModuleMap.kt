@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -48,6 +50,9 @@ internal fun HologramModuleMap(modifier: Modifier = Modifier) {
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xB8071B2A))
             .border(1.dp, cyan.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+            .semantics(mergeDescendants = true) {
+                contentDescription = "JARVIS system module map. Modules: Brain, Voice, Memory, Automation, Studio and Cloud. Diagram is informational, not a live health indicator."
+            }
             .padding(10.dp),
         contentAlignment = Alignment.Center,
     ) {
