@@ -60,6 +60,15 @@ object DailyVoiceCommandParser {
             if (s.contains(" am") && h==12) h=0
             if (h in 0..23 && m in 0..59) return DailyVoiceCommand.Reminder(it.groupValues[3].trim(),h,m,1)
         }
+        Regex("^(?:set )?(?:an )?alarm(?:\\s+(?:for|at))?\\s+([0-9]{1,2})(?::([0-9]{2}))?\\s*(am|pm)$").matchEntire(s)?.let {
+            val inputHour = it.groupValues[1].toIntOrNull() ?: -1
+            val minute = it.groupValues[2].toIntOrNull() ?: 0
+            val meridiem = it.groupValues[3]
+            if (inputHour in 1..12 && minute in 0..59) {
+                val hour = when { meridiem == "am" && inputHour == 12 -> 0; meridiem == "pm" && inputHour < 12 -> inputHour + 12; else -> inputHour }
+                return DailyVoiceCommand.Alarm(hour, minute)
+            }
+        }
         Regex("^(?:set )?(?:an )?alarm (?:for )?([0-9]{1,2})(?::([0-9]{2}))?$").matchEntire(s)?.let {
             val h = it.groupValues[1].toInt(); val m = it.groupValues[2].toIntOrNull() ?: 0
             if (h in 0..23 && m in 0..59) return DailyVoiceCommand.Alarm(h, m)

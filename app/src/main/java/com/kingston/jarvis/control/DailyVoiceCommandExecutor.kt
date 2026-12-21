@@ -151,9 +151,9 @@ object DailyVoiceCommandExecutor {
     private fun score(name:String, query:String):Int { val n=fold(name);val q=fold(query);if(q.isBlank())return 0;return when{n==q->100;n.startsWith(q)->85;n.contains(q)->70;q.contains(n)->60;else->{val a=n.toSet();val b=q.toSet();val overlap=a.intersect(b).size; if(overlap>=maxOf(2,b.size/2)) overlap*10 else 0}} }
 
     private fun setAlarm(context: Context, hour: Int, minute: Int, label: String): String {
-        val i = Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, hour).putExtra(AlarmClock.EXTRA_MINUTES, minute).putExtra(AlarmClock.EXTRA_MESSAGE, label).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val i = Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, hour).putExtra(AlarmClock.EXTRA_MINUTES, minute).putExtra(AlarmClock.EXTRA_MESSAGE, label).putExtra(AlarmClock.EXTRA_SKIP_UI, false).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(i)
-        return "$hour:$minute reminder/alarm-ஐ Clock app-ku அனுப்பினேன்; Clock screen-la confirm pannunga."
+        return "Alarm request $hour:${"%02d".format(minute)} Clock app-ku anuppinen. Clock screen-la time review panni neenga confirm pannunga; automatic-ah enable pannala."
     }
 
     private fun saveNote(prefs: android.content.SharedPreferences, text: String): String {

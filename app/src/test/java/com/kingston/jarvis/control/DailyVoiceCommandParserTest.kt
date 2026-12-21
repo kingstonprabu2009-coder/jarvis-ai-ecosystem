@@ -67,4 +67,16 @@ class DailyVoiceCommandParserTest {
         assertEquals(0, command.minute)
         assertEquals(1, command.dayOffset)
     }
+    @Test fun parsesExplicitTwelveHourAlarmWithoutGuessingMeridiem() {
+        assertEquals(DailyVoiceCommand.Alarm(20, 30), DailyVoiceCommandParser.parse("set alarm for 8:30 pm"))
+        assertEquals(DailyVoiceCommand.Alarm(8, 5), DailyVoiceCommandParser.parse("alarm at 8:05 am"))
+        assertEquals(DailyVoiceCommand.Alarm(0, 0), DailyVoiceCommandParser.parse("alarm for 12 am"))
+        assertEquals(DailyVoiceCommand.Alarm(12, 15), DailyVoiceCommandParser.parse("set alarm for 12:15 pm"))
+    }
+
+    @Test fun rejectsInvalidTwelveHourAlarmValues() {
+        assertEquals(null, DailyVoiceCommandParser.parse("set alarm for 13:30 pm"))
+        assertEquals(null, DailyVoiceCommandParser.parse("set alarm for 8:75 am"))
+    }
+
 }
