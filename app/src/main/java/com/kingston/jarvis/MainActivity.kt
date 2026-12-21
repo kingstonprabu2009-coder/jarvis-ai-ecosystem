@@ -934,6 +934,7 @@ private data class JarvisAppState(
         pendingYouTubeSongQuery=null
         ttsCaptureState.set(com.kingston.jarvis.voice.TtsCaptureSnapshot())
         activeSpeechText=null
+        com.kingston.jarvis.control.HologramOverlayService.clearPublishedVoiceAnswer()
         releaseLiveAudioRoute()
         audioInterrupted=false
         interruptedStage=null
@@ -1012,6 +1013,8 @@ private data class JarvisAppState(
         val cleanSpeech=speechText.trim()
         if(cleanSpeech.isBlank())return
         activeSpeechText=cleanSpeech
+        if(liveSessionActive && liveSessionId==sessionId && (replyEpoch==null || replyEpoch==liveReplyGeneration.get()))
+            com.kingston.jarvis.control.HologramOverlayService.publishVoiceAnswer(cleanSpeech)
         if(audioInterrupted){voiceOutputStatus="GEMINI LIVE PAUSED · waiting for audio focus";return}
         val replyStartedAtMs=SystemClock.elapsedRealtime()
         var retryCount=0

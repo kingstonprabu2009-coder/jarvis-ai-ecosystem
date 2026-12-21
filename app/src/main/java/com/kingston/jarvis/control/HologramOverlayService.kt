@@ -31,6 +31,9 @@ class HologramOverlayService : Service() {
     private var sensitiveScreen = false
     private var expanded = true
     private var enabled = false
+    private var voiceAnswer: String? = null
+    private var voiceAnswerCard: LinearLayout? = null
+    private var voiceAnswerText: TextView? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -78,6 +81,9 @@ class HologramOverlayService : Service() {
 
     override fun onDestroy() {
         enabled = false
+        voiceAnswer = null
+        voiceAnswerCard = null
+        voiceAnswerText = null
         removeOverlay()
         if (instance === this) instance = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -90,7 +96,10 @@ class HologramOverlayService : Service() {
             overlayPermissionGranted = Settings.canDrawOverlays(this),
             sensitiveScreen = sensitiveScreen,
         )
-        if (shouldShow) attachOverlay() else removeOverlay()
+        if (shouldShow) attachOverlay() else {
+            if (sensitiveScreen || !Settings.canDrawOverlays(this)) clearVoiceAnswer()
+            removeOverlay()
+        }
     }
 
     private fun attachOverlay() {
@@ -133,6 +142,20 @@ class HologramOverlayService : Service() {
         }
         overlayView = null
         overlayParams = null
+        voiceAnswerCard = null
+        voiceAnswerText = null
+    }
+
+    private fun clearVoiceAnswer() {
+        voiceAnswer = null
+        updateVoiceAnswerCard()
+    }
+
+    private fun updateVoiceAnswerCard() {
+        val display = HologramVoiceAnswerPolicy.displayText(voiceAnswer.orEmpty(), enabled, sensitiveScreen)
+        voiceAnswerText?.text = display.orEmpty()
+        voiceAnswerText?.contentDescription = display?.let { "JARVIS voice answer: $it" }.orEmpty()
+        voiceAnswerCard?.visibility = if (display.isNullOrBlank()) View.GONE else View.VISIBLE
     }
 
     private fun buildOverlay(): LinearLayout {
@@ -179,6 +202,38 @@ class HologramOverlayService : Service() {
         body.addView(infoLine("VOICE", "Standby"))
         body.addView(infoLine("AGENT", "Ready for a user command"))
         body.addView(infoLine("CREATOR", "No active render"))
+        val answerCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.argb(120, 4, 25, 42))
+                setStroke(dp(1), Color.argb(140, 53, 232, 255))
+            }
+            contentDescription = "JARVIS voice answer card"
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+        val answerHeading = TextView(this).apply {
+            text = "VOICE ANSWER"
+            setTextColor(Color.rgb(53, 232, 255))
+            textSize = 9f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val answerText = TextView(this).apply {
+            setTextColor(Color.rgb(235, 247, 252))
+            textSize = 12f
+            maxLines = 7
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(4), 0, 0)
+        }
+        answerCard.addView(answerHeading)
+        answerCard.addView(answerText)
+        body.addView(answerCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        voiceAnswerCard = answerCard
+        voiceAnswerText = answerText
+        updateVoiceAnswerCard()
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
@@ -295,10 +350,24 @@ class HologramOverlayService : Service() {
 
         fun isRunning(): Boolean = instance != null
 
+        /** Updates only the already-running HUD; a voice reply never starts an overlay service. */
+        fun publishVoiceAnswer(answer: String) {
+            instance?.let { service ->
+                val display = HologramVoiceAnswerPolicy.displayText(answer, service.enabled, service.sensitiveScreen)
+                service.voiceAnswer = display
+                service.updateVoiceAnswerCard()
+            }
+        }
+
+        fun clearPublishedVoiceAnswer() {
+            instance?.clearVoiceAnswer()
+        }
+
         /** Called only by the existing accessibility guard; never starts the overlay service. */
         fun setSensitiveScreen(sensitive: Boolean) {
             instance?.let { service ->
                 service.sensitiveScreen = sensitive
+                if (sensitive) service.clearVoiceAnswer()
                 service.refreshVisibility()
             }
         }
