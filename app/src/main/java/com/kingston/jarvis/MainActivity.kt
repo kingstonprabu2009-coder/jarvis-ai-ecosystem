@@ -83,6 +83,7 @@ import com.kingston.jarvis.brain.BrainTaskStore
 import com.kingston.jarvis.brain.PromptLibraryEntry
 import com.kingston.jarvis.brain.PromptLibraryStore
 import com.kingston.jarvis.control.DeviceActionExecutor
+import com.kingston.jarvis.control.ScreenCaptureService
 import com.kingston.jarvis.control.SpeechCommandNormalizer
 import com.kingston.jarvis.media.VideoEditor
 import com.kingston.jarvis.media.VideoExportResult
@@ -103,6 +104,7 @@ import com.kingston.jarvis.media.TimedCaption
 import com.kingston.jarvis.media.TimedCaptionPlanner
 import com.kingston.jarvis.media.VideoEditProject
 import com.kingston.jarvis.media.VideoStyleProfileStore
+import com.kingston.jarvis.media.VideoStyleProfile
 import com.kingston.jarvis.media.ReferenceVideoAnalyzer
 import com.kingston.jarvis.media.VideoEditMediaResolver
 import com.kingston.jarvis.media.VideoClipSource
@@ -117,6 +119,7 @@ import com.kingston.jarvis.media.MotionGraphic
 import com.kingston.jarvis.media.CapCutEditBrainStore
 import com.kingston.jarvis.media.CapCutEditPlan
 import com.kingston.jarvis.media.CapCutPreparedEdit
+import com.kingston.jarvis.media.JarvisPreparedEdit
 import com.kingston.jarvis.media.VideoTimelineEditor
 import com.kingston.jarvis.media.VideoEditUndoHistory
 import com.kingston.jarvis.media.EditProjectStore
@@ -181,6 +184,11 @@ private fun accessibilityServiceEnabled(context:android.content.Context):Boolean
     val enabled=android.provider.Settings.Secure.getString(context.contentResolver,android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
     val component=android.content.ComponentName(context,com.kingston.jarvis.control.JarvisAccessibilityService::class.java).flattenToString()
     return enabled.split(':').any{it.equals(component,true)}
+}
+
+private fun notificationsAllowed(context:android.content.Context):Boolean{
+    val runtimeGranted=android.os.Build.VERSION.SDK_INT<33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED
+    return runtimeGranted && androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
 }
 
 
@@ -329,6 +337,9 @@ class MainActivity:ComponentActivity(){
     @Volatile var debugOrbFrameMs: Float = 0f
     @Volatile var debugOrbFps: Int = 0
     private var renderStatus by mutableStateOf("No render started")
+    private var screenCaptureStatus by mutableStateOf(if(ScreenCaptureService.isActive)"Screen sharing active · local preview only" else "Screen sharing not active")
+    private var screenCaptureActive by mutableStateOf(ScreenCaptureService.isActive)
+    private var screenCaptureFrame by mutableStateOf<Bitmap?>(ScreenCaptureService.latestFrame)
     private var selectedVideoUris by mutableStateOf(emptyList<Uri>())
     private var selectedOverlayVideoUris by mutableStateOf(emptyList<Uri>())
     private var videoPickerTarget="MAIN"
@@ -356,14 +367,37 @@ class MainActivity:ComponentActivity(){
         selectedSfxUris=uris
         renderStatus=if(uris.isEmpty())"No SFX selected" else "${uris.size} SFX audio clip(s) selected"
     }
+    private val screenCaptureLauncher=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
+        val data=result.data
+        if(result.resultCode==RESULT_OK&&data!=null){
+            screenCaptureStatus="Starting screen sharing…"
+            ScreenCaptureService.start(this,result.resultCode,data)
+        }else screenCaptureStatus="Screen sharing consent declined; nothing was captured."
+    }
+    private fun requestScreenCapture(){
+        if(!notificationsAllowed(this)){
+            screenCaptureStatus="Enable notifications first so screen sharing has a visible STOP control."
+            startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
+            return
+        }
+        val manager=getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
+        screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
+    }
+    private fun stopScreenCapture(){ScreenCaptureService.stop(this)}
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState)
         activityCreatedAtMs=SystemClock.elapsedRealtime()
+        screenCaptureActive=ScreenCaptureService.isActive
+        screenCaptureFrame=ScreenCaptureService.latestFrame
+        ScreenCaptureService.frameListener={bitmap->runOnUiThread{screenCaptureFrame=bitmap;screenCaptureActive=true}}
+        ScreenCaptureService.statusListener={status->runOnUiThread{screenCaptureStatus=status;screenCaptureActive=ScreenCaptureService.isActive}}
         android.util.Log.i("JarvisStartup","activity_create at_elapsed_realtime_ms=$activityCreatedAtMs")
         getSharedPreferences("jarvis_daily_commands_v1",MODE_PRIVATE).edit().remove("pending_action").remove("pending_number").remove("pending_text").remove("contact_candidates").apply()
         getSharedPreferences("jarvis_reference_style_library_v1",MODE_PRIVATE).edit().remove("pending_delete").apply()
         getSharedPreferences("jarvis_watch_learn_v1",MODE_PRIVATE).edit().putBoolean("discard_pending",false).putBoolean("learn_active",false).apply()
-        setContent{JarvisApp(JarvisAppState(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFolder={pickWorkspaceFolder.launch(null)},workspaceFolderRevision=workspaceFolderRevision,selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f}))}}
+        setContent{JarvisApp(JarvisAppState(onPickVideo={videoPickerTarget="MAIN";pickVideo.launch(arrayOf("video/*"))},onPickOverlayVideo={videoPickerTarget="OVERLAY";pickVideo.launch(arrayOf("video/*"))},onPickSfx={pickSfx.launch(arrayOf("audio/*"))},onPickWorkspaceFolder={pickWorkspaceFolder.launch(null)},workspaceFolderRevision=workspaceFolderRevision,selectedVideoUris=selectedVideoUris,selectedOverlayVideoUris=selectedOverlayVideoUris,onOverlayVideoConsumed={selectedOverlayVideoUris=emptyList()},selectedSfxUris=selectedSfxUris,onExportProject={project,onResult->VideoEditor(this).exportProject(project,{status->runOnUiThread{renderStatus=status}},{result->runOnUiThread{renderStatus=if(result.isSuccess){val exported=result.getOrNull()!!;"Saved: ${exported.mediaStoreUri?:exported.file.absolutePath} · ${exported.file.length()} bytes · render time included"}else "Render error: ${result.exceptionOrNull()?.message}";onResult(result)}})},renderStatus=renderStatus,screenCaptureStatus=screenCaptureStatus,screenCaptureActive=screenCaptureActive,screenCaptureFrame=screenCaptureFrame,onStartScreenCapture={requestScreenCapture()},onStopScreenCapture={stopScreenCapture()},onOrbCreated={debugOrbView=it},onFrameMetrics={ms,f->debugOrbFrameMs=ms;debugOrbFps=f}))}}
     override fun onDestroy(){
+        if(ScreenCaptureService.frameListener!=null)ScreenCaptureService.frameListener=null
+        if(ScreenCaptureService.statusListener!=null)ScreenCaptureService.statusListener=null
         super.onDestroy()
     }
 }
@@ -372,7 +406,9 @@ private data class JarvisAppState(
  val onPickVideo:()->Unit,val onPickOverlayVideo:()->Unit,val onPickSfx:()->Unit,val onPickWorkspaceFolder:()->Unit,
  val workspaceFolderRevision:Int,val selectedVideoUris:List<Uri>,val selectedOverlayVideoUris:List<Uri>,val onOverlayVideoConsumed:()->Unit,
  val selectedSfxUris:List<Uri>,val onExportProject:(VideoEditProject,(Result<VideoExportResult>)->Unit)->Unit,
- val renderStatus:String,val onOrbCreated:(OrbView)->Unit,val onFrameMetrics:(Float,Int)->Unit)
+ val renderStatus:String,val screenCaptureStatus:String,val screenCaptureActive:Boolean,val screenCaptureFrame:Bitmap?,
+ val onStartScreenCapture:()->Unit,val onStopScreenCapture:()->Unit,
+ val onOrbCreated:(OrbView)->Unit,val onFrameMetrics:(Float,Int)->Unit)
 
 
 @Composable private fun LiveScreen(content: @Composable () -> Unit) { content() }
@@ -383,7 +419,7 @@ private data class JarvisAppState(
 @Composable private fun JarvisApp(input:JarvisAppState){
  val onPickVideo=input.onPickVideo; val onPickOverlayVideo=input.onPickOverlayVideo; val onPickSfx=input.onPickSfx; val onPickWorkspaceFolder=input.onPickWorkspaceFolder
  val workspaceFolderRevision=input.workspaceFolderRevision; val selectedVideoUris=input.selectedVideoUris; val selectedOverlayVideoUris=input.selectedOverlayVideoUris; val onOverlayVideoConsumed=input.onOverlayVideoConsumed
- val selectedSfxUris=input.selectedSfxUris; val onExportProject=input.onExportProject; val renderStatus=input.renderStatus; val onOrbCreated=input.onOrbCreated; val onFrameMetrics=input.onFrameMetrics
+ val selectedSfxUris=input.selectedSfxUris; val onExportProject=input.onExportProject; val renderStatus=input.renderStatus; val screenCaptureStatus=input.screenCaptureStatus; val screenCaptureActive=input.screenCaptureActive; val screenCaptureFrame=input.screenCaptureFrame; val onStartScreenCapture=input.onStartScreenCapture; val onStopScreenCapture=input.onStopScreenCapture; val onOrbCreated=input.onOrbCreated; val onFrameMetrics=input.onFrameMetrics
 
     val context=androidx.compose.ui.platform.LocalContext.current
     var backupStatus by remember{mutableStateOf("No local backup yet")}
@@ -408,16 +444,18 @@ private data class JarvisAppState(
     remember(context){com.kingston.jarvis.control.TamilCorrectionMemory.initialize(context)}
     val voicePrefs=remember{context.getSharedPreferences("jarvis_voice_prefs_v1",android.content.Context.MODE_PRIVATE)}
     val initialLivePauseSeconds=remember(voicePrefs){
-        val alreadyMigrated=voicePrefs.getBoolean("live_pause_server_vad_migrated_4_0",false)
-        val stored=if(voicePrefs.contains("live_pause_seconds"))voicePrefs.getFloat("live_pause_seconds",2.0f) else null
-        // Give server VAD a full 900 ms of trailing silence so quick natural pauses are not cut off.
-        val migrated=if(!alreadyMigrated && (stored==null || stored==0.6f))1.0f else (stored?:1.0f).coerceIn(0.5f,3.0f)
-        voicePrefs.edit().putFloat("live_pause_seconds",migrated).putBoolean("live_pause_server_vad_migrated_4_0",true).apply()
+        val alreadyMigrated=voicePrefs.getBoolean("live_pause_server_vad_migrated_5_0",false)
+        val stored=if(voicePrefs.contains("live_pause_seconds"))voicePrefs.getFloat("live_pause_seconds",2.5f) else null
+        // Use a 2.5 s default so natural pauses between words/syllables do not prematurely end speech.
+        // Preserve deliberate user settings except the previous forced 1.0 s default.
+        val migrated=if(!alreadyMigrated && (stored==null || stored==1.0f))2.5f else (stored?:2.5f).coerceIn(0.5f,3.0f)
+        voicePrefs.edit().putFloat("live_pause_seconds",migrated).putBoolean("live_pause_server_vad_migrated_5_0",true).apply()
         migrated
     }
     var livePauseSeconds by remember{mutableFloatStateOf(initialLivePauseSeconds)}
     val livePauseMs=remember{java.util.concurrent.atomic.AtomicLong((livePauseSeconds*1000f).toLong())}
     var privateMode by remember{mutableStateOf(settingsPrefs.getBoolean("private_mode",false))}
+    var liveCursorEnabled by remember{mutableStateOf(settingsPrefs.getBoolean("live_cursor_enabled",true))}
     var languageChoice by remember{mutableStateOf(settingsPrefs.getString("language","Auto detect")?:"Auto detect")}
     var modelChoice by remember{mutableStateOf(settingsPrefs.getString("model","Cloud")?:"Cloud")}
     var themeChoice by remember{mutableStateOf(settingsPrefs.getString("theme","Dark")?.let{if(it=="System")"Dark" else it}?:"Dark")}
@@ -475,7 +513,7 @@ private data class JarvisAppState(
     fun speakSetupStep(){
         if(!setupWizardActive)return
         val steps=com.kingston.jarvis.control.VoiceSetupWizard.steps(context)
-        val next=(setupWizardStep.coerceAtLeast(0) until steps.size).firstOrNull{!steps[it].granted}
+        val next=(setupWizardStep.coerceAtLeast(0) until steps.size).firstOrNull{steps[it].required && !steps[it].granted}
         if(next==null){
             setupWizardActive=false;setupWizardStep=steps.size
             setupPrefs.edit().putBoolean("completed",true).apply()
@@ -487,7 +525,9 @@ private data class JarvisAppState(
         }
         setupWizardStep=next
         val step=steps[next]
-        val prompt="Setup step ${next+1} of ${steps.size}. ${step.prompt}. Settings open aagum; neenga permission allow pannitu JARVIS-ku thirumbi vaanga. Skip panna setup skip sollunga."
+        val requiredCount=steps.count{it.required}
+        val requiredIndex=steps.take(next+1).count{it.required}
+        val prompt="Required setup step $requiredIndex of $requiredCount. ${step.prompt}. Settings open aagum; neenga permission allow pannitu JARVIS-ku thirumbi vaanga. Skip panna setup skip sollunga."
         geminiLive.speak(prompt,
             onFirstAudio={updateVoiceStatusOnMain{voiceEngineStatus="Gemini Live speaking"}},
             onComplete={updateVoiceStatusOnMain{
@@ -515,7 +555,7 @@ private data class JarvisAppState(
     }
     var orbView by remember{mutableStateOf<OrbView?>(null)}
     var authenticated by remember{mutableStateOf(cloud.isLoggedIn())}
-    var tab by remember{mutableStateOf(if(authenticated)"LIVE" else "LOGIN")}
+    var tab by remember{mutableStateOf("LIVE")}
     var dashboardReturnTab by remember{mutableStateOf("LIVE")}
     var dashboardCards by remember{mutableStateOf(emptyList<com.kingston.jarvis.control.DashboardCard>())}
     fun presentDashboardCard(appName:String,snapshot:String){
@@ -622,11 +662,14 @@ private data class JarvisAppState(
     val permissionPrefs=remember{context.getSharedPreferences("jarvis_permission_prompts",android.content.Context.MODE_PRIVATE)}
     var micPermissionGranted by remember{mutableStateOf(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)}
     var micPermissionAsked by remember{mutableStateOf(permissionPrefs.getBoolean("microphone_asked",false))}
-    var notificationPermissionGranted by remember{mutableStateOf(Build.VERSION.SDK_INT<33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)}
+    var notificationPermissionGranted by remember{mutableStateOf(notificationsAllowed(context))}
     var notificationPermissionAsked by remember{mutableStateOf(permissionPrefs.getBoolean("notifications_asked",false))}
     var backgroundServiceStatus by remember{mutableStateOf(if(notificationPermissionGranted)"BACKGROUND LIVE: notification control available" else "BACKGROUND LIVE: notification permission not yet granted")}
     var accessibilityEnabled by remember{mutableStateOf(accessibilityServiceEnabled(context))}
     var writeSettingsGranted by remember{mutableStateOf(android.provider.Settings.System.canWrite(context))}
+    var contactsPermissionGranted by remember{mutableStateOf(context.checkSelfPermission(Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED)}
+    var batteryOptimizationIgnored by remember{mutableStateOf(android.os.Build.VERSION.SDK_INT<23 || (context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)?.isIgnoringBatteryOptimizations(context.packageName)==true)}
+    var installPermissionGranted by remember{mutableStateOf(android.os.Build.VERSION.SDK_INT<26 || context.packageManager.canRequestPackageInstalls())}
     var showMicExplanation by remember{mutableStateOf(false)}
     var micStepStatus by remember{mutableStateOf(if(micPermissionGranted)"MIC: Permission granted · waiting for capture" else "MIC: Permission not granted")}
     var sttStepStatus by remember{mutableStateOf("STT: Gemini Live cloud input transcription")}
@@ -635,6 +678,7 @@ private data class JarvisAppState(
     var audioOutputStatus by remember{mutableStateOf("AUDIO OUTPUT: Idle")}
     var neuronUsageSummary by remember{mutableStateOf("Daily budget not loaded")}
     var liveSessionActive by remember{mutableStateOf(LiveSessionRuntime.isActive)}
+    var liveMicMuted by remember{mutableStateOf(false)}
     var liveStoppedByUser by remember{mutableStateOf(false)}
     var ownsLiveSession by remember{mutableStateOf(false)}
     val ownsLiveSessionState by rememberUpdatedState(ownsLiveSession)
@@ -843,6 +887,8 @@ private data class JarvisAppState(
         voiceSessionGate.stop()
         liveSessionId += 1
         liveSessionActive=false
+        liveMicMuted=false
+        micCapture.setLiveMuted(false)
         micCapture.stopLiveSession()
         responseInFlight=false
         liveUtteranceJoiner.clear()
@@ -880,16 +926,19 @@ private data class JarvisAppState(
         val observer = LifecycleEventObserver { _, event ->
             if(event==Lifecycle.Event.ON_RESUME){
                 micPermissionGranted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
-                notificationPermissionGranted=Build.VERSION.SDK_INT<33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED
+                notificationPermissionGranted=notificationsAllowed(context)
                 if(liveSessionActive && !micPermissionGranted) { if(!LiveSessionRuntime.requestStop()) stopVoiceSession() }
                 else if(liveSessionActive && !notificationPermissionGranted && LiveSessionRuntime.foregroundServiceActive) { if(!LiveSessionRuntime.requestStop()) stopVoiceSession() }
                 else if(liveSessionActive && notificationPermissionGranted && !LiveSessionRuntime.foregroundServiceActive){runCatching{LiveVoiceForegroundService.start(context.applicationContext)}.onSuccess{LiveSessionRuntime.setForegroundServiceActive(true);backgroundServiceStatus="BACKGROUND LIVE: visible STOP notification active"}.onFailure{backgroundServiceStatus="BACKGROUND LIVE unavailable · session will stop when app is backgrounded"}}
                 writeSettingsGranted=android.provider.Settings.System.canWrite(context)
+                contactsPermissionGranted=context.checkSelfPermission(Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED
+                batteryOptimizationIgnored=android.os.Build.VERSION.SDK_INT<23 || (context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)?.isIgnoringBatteryOptimizations(context.packageName)==true
+                installPermissionGranted=android.os.Build.VERSION.SDK_INT<26 || context.packageManager.canRequestPackageInstalls()
                 accessibilityEnabled=accessibilityServiceEnabled(context)
                 if(setupWizardActive){
                     val steps=com.kingston.jarvis.control.VoiceSetupWizard.steps(context)
                     val current=steps.getOrNull(setupWizardStep)
-                    if(current?.granted==true){setupWizardStep++;speakSetupStep()}
+                    if(current?.granted==true || current?.required==false){setupWizardStep++;speakSetupStep()}
                 }
                 val queued=com.kingston.jarvis.safety.BackgroundResourceGuard.consumePendingSpeech(context)
                 if(!queued.isNullOrBlank())geminiLive.speak(queued,
@@ -1304,18 +1353,29 @@ private data class JarvisAppState(
                 }
             }
             if(VideoEditChatIntent.isRequest(transcript)){
+                val baseEditProject = editProject
+                val selectedVoiceEditUris = chatAttachments.toList()
                 liveCommandScope.launch{
-                    val message=runCatching{
-                        withContext(Dispatchers.IO){com.kingston.jarvis.media.CapCutVoiceWorkflow.prepare(context,transcript)}
-                    }.getOrElse{it.message?: "Could not prepare the CapCut reference plan."}
+                    val prepared=runCatching{
+                        withContext(Dispatchers.IO){com.kingston.jarvis.media.NativeVideoEditWorkflow.prepare(context,transcript,baseEditProject,selectedVoiceEditUris)}
+                    }
+                    val message=prepared.fold(
+                        onSuccess={"JARVIS native timeline ready · ${it.project.segments.size} segments · ${it.needsPart2.size} review notes. Export has not started; open EDIT to preview and confirm export."},
+                        onFailure={it.message?:"Could not prepare the native JARVIS edit timeline."}
+                    )
                     main.post{
                         if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
+                            prepared.getOrNull()?.let { result ->
+                                updateEditProject(result.project)
+                                pendingEditExport=result.project.segments.isNotEmpty()
+                                localEditSummary=message+if(result.needsPart2.isEmpty())"" else "\nReview: "+result.needsPart2.joinToString("; ")
+                            }
                             localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
                             voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
-                            brainStepStatus="CAPCUT OPERATOR: local reference analysis and saved edit plan · no cloud AI"
+                            brainStepStatus="JARVIS EDITOR: native timeline prepared locally · export requires confirmation"
                             liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
                             saveLiveHistory(context,liveTranscript)
-                            modelLabel="CAPCUT EDIT BRAIN · local only"
+                            modelLabel="JARVIS NATIVE EDIT BRAIN · local"
                             mode=3
                             speakLive(sessionId,message,replyEpoch)
                         }
@@ -1410,10 +1470,25 @@ private data class JarvisAppState(
                 if(localAnswer!=null){
                     localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
                     voiceSessionGate.transition(sessionId, VoiceStage.SPEAKING)
-                    brainStepStatus=if(deviceAction!=null)"ON-DEVICE CONTROL: handled locally · no screen text sent to cloud" else "LOCAL COMMAND: answered offline · no cloud request"
+                    val actionBlocked = deviceAction?.message?.let { message ->
+                        message.startsWith("Blocked", ignoreCase = true) || message.contains("blocked by JARVIS safety policy", ignoreCase = true)
+                    } == true
+                    val approvalPending = deviceAction?.message?.contains("approval required", ignoreCase = true) == true ||
+                        deviceAction?.message?.contains("approval notification sent", ignoreCase = true) == true
+                    brainStepStatus = when {
+                        actionBlocked -> "BLOCKED: JARVIS safety policy · no action executed"
+                        approvalPending -> "APPROVAL REQUIRED: action paused · nothing executed"
+                        deviceAction != null -> "ON-DEVICE CONTROL: handled locally · no screen text sent to cloud"
+                        else -> "LOCAL COMMAND: answered offline · no cloud request"
+                    }
                     liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to localAnswer)).takeLast(100)
                     if(deviceAction?.sensitive!=true)saveLiveHistory(context,liveTranscript)
-                    modelLabel=if(deviceAction!=null)"ON-DEVICE ACTION · no Neurons used" else "LOCAL FAST PATH · no Neurons used"
+                    modelLabel = when {
+                        actionBlocked -> "BLOCKED · no action executed"
+                        approvalPending -> "APPROVAL REQUIRED · action paused"
+                        deviceAction != null -> "ON-DEVICE ACTION · no Neurons used"
+                        else -> "LOCAL FAST PATH · no Neurons used"
+                    }
                     mode=3
                     speakLive(sessionId,localAnswer,replyEpoch)
                 }else{
@@ -1665,8 +1740,8 @@ private data class JarvisAppState(
                             // Let the local reply supersede the model turn after the action is verified.
                             logVoiceEvent("instant_command_dispatch", "source=final_input_transcription local=true")
                         }
-                        val currentLines=liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}
-                        liveTranscript=(currentLines+(transcript to if(hasLocalCommand)"Executing locally…" else "Thinking…")).takeLast(100)
+                        // submitTranscript owns the single transcript row and updates it in place.
+                        // Pre-inserting here duplicated every Gemini Live input transcription.
                         submitTranscript(inputSession, TranscriptCapture(transcript,0.0,-1L,0L,0L,SystemClock.elapsedRealtime()), "Gemini Live input transcription · 16 kHz PCM")
                     } else {
                         logVoiceEvent("duplicate_command_suppressed", "source=transcription matched_prior_tool_call=true")
@@ -1804,7 +1879,7 @@ private data class JarvisAppState(
     }
     lateinit var requestNotificationPermissionThenStart: () -> Unit
     val notificationPermissionLauncher=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
-        notificationPermissionGranted=granted || Build.VERSION.SDK_INT<33
+        notificationPermissionGranted=notificationsAllowed(context)
         if(!liveSessionActive){
             LiveSessionRuntime.setForegroundServiceActive(false)
             backgroundServiceStatus="BACKGROUND LIVE: stopped"
@@ -1820,16 +1895,17 @@ private data class JarvisAppState(
     }
     requestNotificationPermissionThenStart={
         val needsNotificationPermission=Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED
-        if(!needsNotificationPermission){
+        val notificationsAvailable=notificationsAllowed(context)
+        if(notificationsAvailable){
             runCatching{LiveVoiceForegroundService.start(context.applicationContext)}.onSuccess{LiveSessionRuntime.setForegroundServiceActive(true);backgroundServiceStatus="BACKGROUND LIVE: visible STOP notification active"}.onFailure{LiveSessionRuntime.setForegroundServiceActive(false);backgroundServiceStatus="BACKGROUND LIVE unavailable · session will stop when app is backgrounded"}
             beginListeningAfterStart()
-        }else if(!notificationPermissionAsked){
+        }else if(needsNotificationPermission && !notificationPermissionAsked){
             notificationPermissionAsked=true
             permissionPrefs.edit().putBoolean("notifications_asked",true).apply()
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }else{
             LiveSessionRuntime.setForegroundServiceActive(false)
-            backgroundServiceStatus="BACKGROUND LIVE: enable notifications in App info for background use"
+            backgroundServiceStatus="BACKGROUND LIVE unavailable: enable JARVIS notifications in Android App info. Live will stop when app is backgrounded."
             beginListeningAfterStart()
         }
     }
@@ -1845,6 +1921,35 @@ private data class JarvisAppState(
             micStepStatus="MIC BLOCKED: Open App info → Permissions → Microphone to allow access."
         }
     }
+    val toggleLiveSession: () -> Unit = {
+        if(liveSessionActive) {
+            stopVoiceSession()
+        } else if(!authenticated) {
+            reply="Sign in to activate the authenticated JARVIS Live session."
+            tab="LOGIN"
+        } else {
+            liveStoppedByUser=false
+            liveMicMuted=false
+            micCapture.setLiveMuted(false)
+            liveSessionId=voiceSessionGate.start()
+            liveSessionActive=true
+            ownsLiveSession=true
+            geminiLive.prepare()
+            LiveSessionRuntime.activate(
+                stop={stopVoiceSession()},
+                releaseWhenDisposed={geminiLive.close();micCapture.shutdown()}
+            )
+            if(MainActivity.isDirectAsrInjectionEnabled() || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) requestNotificationPermissionThenStart()
+            else if(micPermissionAsked) {
+                stopVoiceSession()
+                micStepStatus="MIC BLOCKED: Open App info → Permissions → Microphone to allow access."
+            } else showMicExplanation=true
+        }
+    }
+    LaunchedEffect(liveSessionActive,liveCursorEnabled) {
+        com.kingston.jarvis.control.JarvisAccessibilityService.active?.setLiveCursorActive(liveSessionActive && liveCursorEnabled)
+    }
+
     val chatAttachmentPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){selected->
         selected.forEach{uri->runCatching{context.contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)}}
         chatAttachments=(chatAttachments+selected).distinct().take(4)
@@ -1878,7 +1983,7 @@ private data class JarvisAppState(
         }
     }
     LaunchedEffect(tab,authenticated,advancedSettingsOpen){
-        if(tab=="SET" && advancedSettingsOpen && authenticated){
+        if(authenticated && (tab=="NEURON_USAGE" || (tab=="SET" && advancedSettingsOpen))){
             neuronUsageSummary="Loading shared daily Neuron budget…"
             cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}
         }
@@ -1902,8 +2007,8 @@ private data class JarvisAppState(
             Box(Modifier.size(1.dp).testTag("jarvis-app-ready"))
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                 Column { Text("J A R V I S",color=cyan,fontSize=23.sp) }
-                if(authenticated) Row(verticalAlignment=Alignment.CenterVertically){
-                    Text("● $cloudStatus",color=if(cloudStatus=="CLOUD CONNECTED")green else Color(0xFFFFC36A),fontSize=9.sp)
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text(if(authenticated)"● $cloudStatus" else "● LOCAL MODE",color=if(authenticated&&cloudStatus=="CLOUD CONNECTED")green else Color(0xFFFFC36A),fontSize=9.sp)
                     TextButton(onClick={advancedSettingsOpen=false;tab="SET"}){Text("⚙",color=cyan,fontSize=23.sp)}
                 }
             }
@@ -1979,7 +2084,15 @@ private data class JarvisAppState(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             onOrbCreated = { view -> orbView = view; onOrbCreated(view) },
                             onFrameMetrics = { ms, f -> onFrameMetrics(ms, f); frameMs = ms; fps = f },
+                            onOrbTap = toggleLiveSession,
                         )
+                        com.kingston.jarvis.ui.HologramHud(
+                            mode = mode,
+                            sessionActive = liveSessionActive,
+                            fps = fps,
+                            frameMs = frameMs,
+                        )
+                        com.kingston.jarvis.ui.HologramModuleMap()
                         Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=if(mode==5)Color(0xFFFF6675) else cyan,fontSize=12.sp)
                         if(brainStepStatus.startsWith("JARVIS:")) Text(brainStepStatus.removePrefix("JARVIS: "),color=Color(0xFFFFA6A6),fontSize=10.sp)
                         if(replyFailureNeedsSignIn) OutlinedButton(onClick={tab="LOGIN"},modifier=Modifier.fillMaxWidth()){Text("SIGN IN AGAIN") }
@@ -1995,38 +2108,35 @@ private data class JarvisAppState(
                                 .verticalScroll(liveTranscriptScroll),
                             verticalArrangement=Arrangement.spacedBy(10.dp)
                         ){
-                            if(liveTranscript.isEmpty())Text("Tap START to begin a conversation",color=muted,fontSize=12.sp)
+                            if(liveTranscript.isEmpty())Text("Tap the orb to start a conversation",color=muted,fontSize=12.sp)
                             liveTranscript.takeLast(20).forEach{(userText,jarvisText)->
                                 if(userText.isNotBlank()) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
-                                    Surface(color=Color(0xFFE6F0FF),shape=RoundedCornerShape(topStart=20.dp,topEnd=20.dp,bottomStart=20.dp,bottomEnd=5.dp),modifier=Modifier.widthIn(max=320.dp)){
-                                        Text(userText,color=Color(0xFF172334),fontSize=15.sp,lineHeight=21.sp,modifier=Modifier.padding(horizontal=15.dp,vertical=11.dp))
+                                    Column(horizontalAlignment=Alignment.End) {
+                                        Text("YOU",color=cyan,fontSize=9.sp)
+                                        Surface(color=Color(0xFFE6F0FF),shape=RoundedCornerShape(topStart=20.dp,topEnd=20.dp,bottomStart=20.dp,bottomEnd=5.dp),modifier=Modifier.widthIn(max=320.dp)){
+                                            Text(userText,color=Color(0xFF172334),fontSize=15.sp,lineHeight=21.sp,modifier=Modifier.padding(horizontal=15.dp,vertical=11.dp))
+                                        }
                                     }
                                 }
                                 if(jarvisText.isNotBlank()) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Start){
-                                    Surface(color=Color(0xFF14243A),shape=RoundedCornerShape(topStart=20.dp,topEnd=20.dp,bottomStart=5.dp,bottomEnd=20.dp),modifier=Modifier.widthIn(max=330.dp)){
-                                        Text(jarvisText,color=Color(0xFFF2F6FC),fontSize=15.sp,lineHeight=21.sp,modifier=Modifier.padding(horizontal=15.dp,vertical=11.dp))
+                                    Column(horizontalAlignment=Alignment.Start) {
+                                        Text("JARVIS",color=cyan,fontSize=9.sp)
+                                        Surface(color=Color(0xFF14243A),shape=RoundedCornerShape(topStart=20.dp,topEnd=20.dp,bottomStart=5.dp,bottomEnd=20.dp),modifier=Modifier.widthIn(max=330.dp)){
+                                            Text(jarvisText,color=Color(0xFFF2F6FC),fontSize=15.sp,lineHeight=21.sp,modifier=Modifier.padding(horizontal=15.dp,vertical=11.dp))
+                                        }
                                     }
                                 }
                             }
                         }
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            Button(onClick={
-                                if(!liveSessionActive){
-                                    liveStoppedByUser=false
-                                    liveSessionId=voiceSessionGate.start()
-                                    liveSessionActive=true
-                                    ownsLiveSession=true
-                                    geminiLive.prepare()
-                                    LiveSessionRuntime.activate(
-                                        stop={stopVoiceSession()},
-                                        releaseWhenDisposed={geminiLive.close();micCapture.shutdown()}
-                                    )
-                                    if(MainActivity.isDirectAsrInjectionEnabled() || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) requestNotificationPermissionThenStart()
-                                    else if(micPermissionAsked) { stopVoiceSession();micStepStatus="MIC BLOCKED: Open App info → Permissions → Microphone to allow access." }
-                                    else showMicExplanation=true
-                                }
-                            },modifier=Modifier.weight(1f),enabled=!liveSessionActive){Text("START")}
-                            OutlinedButton(onClick={if(!LiveSessionRuntime.requestStop())stopVoiceSession()},modifier=Modifier.weight(1f),enabled=liveSessionActive){Text("STOP")}
+                        if(liveSessionActive) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            OutlinedButton(onClick={
+                                liveMicMuted=!liveMicMuted
+                                micCapture.setLiveMuted(liveMicMuted)
+                            },modifier=Modifier.weight(1f)){Text(if(liveMicMuted)"UNMUTE" else "MUTE")}
+                            Button(onClick={if(!LiveSessionRuntime.requestStop())stopVoiceSession()},modifier=Modifier.weight(1f)){Text("END LIVE")}
+                        } else {
+                            Text("TAP THE ORB TO START LIVE",color=cyan,fontSize=11.sp,modifier=Modifier.fillMaxWidth())
+                            if(!authenticated) OutlinedButton(onClick={tab="LOGIN"},modifier=Modifier.fillMaxWidth()){Text("SIGN IN TO ACTIVATE LIVE")}
                         }
                         if(showMicExplanation) AlertDialog(
                             onDismissRequest={showMicExplanation=false;stopVoiceSession()},
@@ -2165,14 +2275,15 @@ private data class JarvisAppState(
                                     }
                                     else if(!SafetyPolicy.authorizeChat(prompt)){taskStatus="Blocked by safety policy";taskSource="Chat";mode=5}
                                     else if(VideoEditChatIntent.isRequest(prompt)){
-                                        chatBusy=true;localEditInProgress=true;chatSources=emptyList();taskSource="CapCut operator · local Edit Brain";taskStatus="Analysing reference and preparing CapCut steps locally";task=prompt;taskPlan=listOf("Resolve the selected or latest reference video","Reuse or create a saved local analysis and CapCut edit plan","Map only visible CapCut accessibility controls; stop on protected screens")
+                                        chatBusy=true;localEditInProgress=true;chatSources=emptyList();taskSource="JARVIS native editor · local Edit Brain";taskStatus="Analysing source/reference clips and preparing native timeline locally";task=prompt;taskPlan=listOf("Resolve selected or Workspace source clips","Analyze source/reference video locally","Build a non-destructive JARVIS timeline","Preview and verify before export")
                                         chatMessages=chatMessages+(displayPrompt to "Thinking locally…")
                                         if(!privateMode)saveChatHistory(context,chatMessages)
                                         chatDraft="";keyboard?.hide()
+                                        val baseEditProject=editProject
                                         val referenceRequested=prompt.contains("reference",true)||prompt.contains("same style",true)||prompt.contains("same as this",true)||prompt.contains("match this video",true)||prompt.contains("copy this style",true)||VideoEditChatIntent.requestsLatestReference(prompt)||prompt.contains("capcut correction",true)
                                         chatScope.launch{
                                             try{
-                                                val plan=withContext(Dispatchers.IO){
+                                                val prepared=withContext(Dispatchers.IO){
                                                     val preferWorkspaceReference=prompt.contains("reference videos",true)||prompt.contains("reference video in workspace",true)||prompt.contains("workspace reference",true)||(prompt.contains("workspace folder",true)&&prompt.contains("reference",true))
                                                     val latestReference=VideoEditChatIntent.requestsLatestReference(prompt)
                                                     val inputs=VideoEditMediaResolver.resolve(context,selectedUris,referenceRequested,preferWorkspaceReference,latestReference)
@@ -2195,23 +2306,35 @@ private data class JarvisAppState(
                                                         if(cached==null)WorkspaceFolderStore.saveTextFile(context,"JARVIS-CapCut-plan-${referenceKey.take(16)}.json","application/json",selectedPlan.toJson())
                                                         selectedPlan
                                                     }else CapCutEditPlanBuilder.from("no-reference",profile)
-                                                    CapCutPreparedEdit(capCutPlan,inputs.clipUris.size,inputs.referenceUri?.let{ChatAttachmentProcessor.displayName(context,it)})
+                                                    val nativeClips=inputs.clipUris.mapNotNull{uri->analyzer.durationMs(uri).takeIf{it>0L}?.let{VideoClipSource(uri,it)}}
+                                                    val nativePlan=if(nativeClips.isNotEmpty())VideoStyleApplier.apply(profile,nativeClips,baseEditProject) else null
+                                                    JarvisPreparedEdit(CapCutPreparedEdit(capCutPlan,inputs.clipUris.size,inputs.referenceUri?.let{ChatAttachmentProcessor.displayName(context,it)}),nativePlan)
                                                 }
                                                 main.post{
-                                                    pendingEditExport=false
+                                                    val plan=prepared.capCut
+                                                    val nativePlan=prepared.nativePlan
+                                                    if(nativePlan!=null){
+                                                        updateEditProject(nativePlan.project)
+                                                        pendingEditExport=nativePlan.project.segments.isNotEmpty()
+                                                    }else pendingEditExport=false
                                                     val supported=plan.editPlan.steps.count{it.supported}
                                                     val unknown=plan.editPlan.steps.count{!it.supported}
-                                                    localEditSummary="CapCut plan ready · "+supported+" directly mapped items · "+unknown+" items need visual confirmation."+
+                                                    localEditSummary=if(nativePlan!=null){
+                                                        "JARVIS native timeline ready · "+nativePlan.project.segments.size+" segments · export awaits confirmation."+
+                                                            (if(nativePlan.needsPart2.isEmpty())"" else "\nReview: "+nativePlan.needsPart2.joinToString("; "))
+                                                    }else{
+                                                        "Reference plan saved, but no source clips were available for the native timeline. Add source clips in Workspace or Chat. "+supported+" directly mapped CapCut notes; "+unknown+" require visual confirmation."
+                                                    }+
                                                         (plan.referenceName?.let{"\nReference: "+it} ?: "")+
                                                         "\nSource clips found: "+plan.sourceClipCount+
-                                                        "\nSaved locally in Edit Brain. No internal JARVIS timeline or export was created."+
-                                                        (if(plan.editPlan.unresolved.isEmpty())"" else "\nNeeds confirmation: "+plan.editPlan.unresolved.joinToString("; "))
+                                                        (if(plan.editPlan.unresolved.isEmpty())"" else "\nReference notes: "+plan.editPlan.unresolved.joinToString("; "))
                                                     val updated=chatMessages.toMutableList();if(updated.isNotEmpty())updated[updated.lastIndex]=displayPrompt to "OK";chatMessages=updated
                                                     if(!privateMode)saveChatHistory(context,chatMessages)
-                                                    taskStatus="CapCut plan prepared · no JARVIS editor export"
-                                                    taskPlan=listOf("Open CapCut manually; JARVIS will only use visible, verified CapCut accessibility controls.")+plan.editPlan.steps.map{it.instruction}
+                                                    taskStatus=if(nativePlan!=null)"JARVIS native edit timeline prepared · export awaits confirmation" else "Reference plan saved · source clips required for native editing"
+                                                    taskPlan=listOf("Analyze selected/reference footage locally","Build a non-destructive native JARVIS timeline","Preview and verify the timeline before export")+
+                                                        (nativePlan?.needsPart2?:emptyList())+plan.editPlan.steps.map{it.instruction}
                                                     chatBusy=false;localEditInProgress=false;chatAttachments=emptyList()
-                                                    chatAttachmentStatus="Reference analysis and CapCut plan saved locally · no cloud AI or upload used"
+                                                    chatAttachmentStatus=if(nativePlan!=null)"Native JARVIS timeline saved locally · no cloud AI or upload · export not started" else "Reference plan saved locally · add source clips to build the native timeline"
                                                 }
                                             }catch(error:Exception){
                                                 main.post{
@@ -2438,6 +2561,16 @@ private data class JarvisAppState(
                             }
                         }
                     }
+                    "NEURON_USAGE"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        TextButton(onClick={tab="SET"}){Text("← SETTINGS",color=cyan)}
+                        Text("NEURON USAGE",color=cyan,fontSize=22.sp)
+                        Text("Shared daily cloud budget · account-scoped usage.",color=muted,fontSize=11.sp)
+                        Text(neuronUsageSummary,color=Color.White,fontSize=13.sp)
+                        OutlinedButton(onClick={
+                            if(authenticated){neuronUsageSummary="Refreshing…";cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}}
+                            else neuronUsageSummary="Sign in to view cloud Neuron usage."
+                        },modifier=Modifier.fillMaxWidth()){Text("REFRESH USAGE")}
+                    }
                     "PERMISSIONS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         TextButton(onClick={tab="SET"}){Text("← SETTINGS",color=cyan)}
                         Text("APP PERMISSIONS",color=cyan,fontSize=20.sp)
@@ -2456,9 +2589,36 @@ private data class JarvisAppState(
                         }
                         Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                             Text("MODIFY SYSTEM SETTINGS · ${if(writeSettingsGranted)"ALLOWED" else "NOT ALLOWED"}",color=if(writeSettingsGranted)green else Color(0xFFFFC36A),fontSize=12.sp)
+                            Text("Optional: brightness voice commands mattum indha access use pannum.",color=muted,fontSize=10.sp)
                             Button(onClick={context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,Uri.parse("package:"+context.packageName)))},modifier=Modifier.fillMaxWidth()){Text(if(writeSettingsGranted)"REVIEW SYSTEM SETTINGS" else "ALLOW SYSTEM SETTINGS")}
                         }
-                        Text("Return here after changing an Android setting. Status is re-read from Android; JARVIS never fakes a grant.",color=muted,fontSize=10.sp)
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Text("CONTACTS · ${if(contactsPermissionGranted)"ALLOWED" else "NOT ALLOWED"} · OPTIONAL",color=if(contactsPermissionGranted)green else Color(0xFFFFC36A),fontSize=12.sp)
+                            Text("Only contact lookup feature-ku thevai. Core Live Voice / Cursor-ku thevai illai.",color=muted,fontSize=10.sp)
+                            Button(onClick={context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+context.packageName)))},modifier=Modifier.fillMaxWidth()){Text("OPEN CONTACT PERMISSION SETTINGS")}
+                        }
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Text("BACKGROUND BATTERY · ${if(batteryOptimizationIgnored)"UNRESTRICTED" else "OPTIMIZATION ACTIVE"} · OPTIONAL",color=if(batteryOptimizationIgnored)green else Color(0xFFFFC36A),fontSize=12.sp)
+                            Text("Long-running Live reliability improve panna optional setting. Android permission grant-nu idhai count panna maattom.",color=muted,fontSize=10.sp)
+                            Button(onClick={com.kingston.jarvis.control.VoiceSetupWizard.openSettings(context,com.kingston.jarvis.control.VoiceSetupWizard.steps(context).first{it.id=="battery"})},modifier=Modifier.fillMaxWidth()){Text("OPEN BATTERY SETTINGS")}
+                        }
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Text("CURSOR OVERLAY · ${if(accessibilityEnabled)"ACCESSIBILITY OVERLAY READY" else "ACCESSIBILITY REQUIRED"}",color=if(accessibilityEnabled)green else Color(0xFFFFC36A),fontSize=12.sp)
+                            Text("JARVIS cursor TYPE_ACCESSIBILITY_OVERLAY use pannum. Separate Display-over-other-apps permission thevai illai; Accessibility user Settings-la enable pannanum.",color=muted,fontSize=10.sp)
+                        }
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Text("APK UPDATE INSTALL · ${if(installPermissionGranted)"ALLOWED" else "NOT ALLOWED"} · OPTIONAL",color=if(installPermissionGranted)green else Color(0xFFFFC36A),fontSize=12.sp)
+                            Text("Only for JARVIS in-app APK updater. Android still shows its own install confirmation; JARVIS cannot silently install an APK.",color=muted,fontSize=10.sp)
+                            Button(onClick={context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+context.packageName)))},modifier=Modifier.fillMaxWidth()){Text(if(installPermissionGranted)"REVIEW APK INSTALL ACCESS" else "OPEN APK INSTALL ACCESS SETTINGS")}
+                        }
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                            Text("LIVE SCREEN SHARING · ${if(screenCaptureActive)"ACTIVE" else "ON DEMAND"}",color=if(screenCaptureActive)green else cyan,fontSize=12.sp)
+                            Text("Android-oda per-session screen-share consent use pannum. Preview local device memory-la mattum irukkum; JARVIS indha service-la irundhu screen-ai cloud-ku auto-upload pannaadhu. Ongoing notification-la STOP control irukkum.",color=muted,fontSize=10.sp)
+                            Text(screenCaptureStatus,color=if(screenCaptureActive)green else muted,fontSize=10.sp)
+                            screenCaptureFrame?.let{frame->Image(bitmap=frame.asImageBitmap(),contentDescription="Live screen preview",modifier=Modifier.fillMaxWidth().heightIn(max=180.dp),contentScale=ContentScale.Fit)}
+                            Button(onClick={if(screenCaptureActive)onStopScreenCapture() else onStartScreenCapture()},modifier=Modifier.fillMaxWidth()){Text(if(screenCaptureActive)"STOP LIVE SCREEN SHARING" else "START LIVE SCREEN SHARING")}
+                        }
+                        Text("Return here after changing an Android setting. Status is re-read from Android; JARVIS never fakes a grant. Required for Live: Microphone + Accessibility. Notifications enable panna visible background STOP control kidaikkum.",color=muted,fontSize=10.sp)
                     }
                     "DIAGNOSTICS"->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){
                         TextButton(onClick={advancedSettingsOpen=true;tab="SET"}){Text("← ADVANCED SETTINGS",color=cyan)}
@@ -2485,6 +2645,10 @@ private data class JarvisAppState(
                     "SET"->{
                         if(!advancedSettingsOpen) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
                             Text("SETTINGS",color=cyan,fontSize=22.sp)
+                            Text(if(authenticated)"Cloud account · signed in" else "Cloud account · signed out",color=muted,fontSize=10.sp)
+                            if(!authenticated) OutlinedButton(onClick={tab="LOGIN"},modifier=Modifier.fillMaxWidth()){Text("SIGN IN TO CLOUD BRAIN")}
+                            OutlinedButton(onClick={tab="NEURON_USAGE"},modifier=Modifier.fillMaxWidth()){Text("NEURON USAGE  →")}
+                            OutlinedButton(onClick={tab="PERMISSIONS"},modifier=Modifier.fillMaxWidth()){Text("ANDROID PERMISSIONS  →")}
                             Text("VOICE · GEMINI LIVE · ta-IN",color=cyan,fontSize=13.sp)
                             Text("Status: $voiceEngineStatus",color=muted,fontSize=10.sp)
                             OutlinedButton(onClick={tab="DEBUGLOG"},modifier=Modifier.fillMaxWidth()){Text("DEBUG LOG  →")}
@@ -2492,6 +2656,8 @@ private data class JarvisAppState(
                             SettingChoice("Appearance",themeChoice){themeChoice=if(themeChoice=="Dark")"Deep Space" else "Dark";settingsPrefs.edit().putString("theme",themeChoice).apply()}
                             Text("ANIMATION",color=cyan,fontSize=13.sp)
                             SettingChoice("Animation level",animationChoice){animationChoice=when(animationChoice){"High"->"Balanced";"Balanced"->"Low";else->"High"};settingsPrefs.edit().putString("animation",animationChoice).apply();orbView?.setQualityLevel(when(animationChoice){"Low"->0;"Balanced"->1;else->2})}
+                            Text("LIVE CURSOR",color=cyan,fontSize=13.sp)
+                            SettingToggle("Automatic action cursor","Show when Live starts; animate to tap, type, scroll and swipe targets. Requires JARVIS Accessibility permission.",liveCursorEnabled){enabled->liveCursorEnabled=enabled;settingsPrefs.edit().putBoolean("live_cursor_enabled",enabled).apply();com.kingston.jarvis.control.JarvisAccessibilityService.active?.setLiveCursorActive(liveSessionActive&&enabled)}
                             Text("PRIVACY",color=cyan,fontSize=13.sp)
                             SettingToggle("Private mode","Keep new chat history off on this device.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply();if(it){searchStore.setEnabled(false);NightSearchScheduler.disable(context);ApprovedDatasetScheduler.stop(context)}}
                             Spacer(Modifier.height(8.dp))
@@ -2521,14 +2687,11 @@ private data class JarvisAppState(
                             modifier=Modifier.fillMaxWidth().testTag("live-pause-slider")
                         )
                         Text("Default 0.6 s · 0.25 s slider steps · lower pause gives faster replies",color=muted,fontSize=9.sp)
-                        Text("Language",color=cyan,fontSize=14.sp)
-                        SettingChoice("App language",languageChoice){languageChoice=when(languageChoice){"Auto detect"->"Tamil";"Tamil"->"Tanglish";else->"Auto detect"};settingsPrefs.edit().putString("language",languageChoice).apply()}
                         Text("Tamil/Tanglish auto-correction · ON DEVICE · automatic backend active",color=green,fontSize=11.sp)
                         Text(com.kingston.jarvis.control.VoiceLearningStore.dailySummary(context)+" · stored on this phone only; no cloud sync or code edits",color=muted,fontSize=9.sp)
                         Text("Model",color=cyan,fontSize=14.sp)
                         SettingChoice("Inference mode",modelChoice){modelChoice=if(modelChoice=="Cloud")"Local (not ready)" else "Cloud";settingsPrefs.edit().putString("model",modelChoice).apply()}
-                        Text("Shared daily Neuron budget: $neuronUsageSummary",color=muted,fontSize=9.sp)
-                        if(authenticated)OutlinedButton(onClick={neuronUsageSummary="Refreshing…";cloud.loadNeuronUsage{ok,summary->main.post{neuronUsageSummary=if(ok)summary else "Unavailable · $summary"}}},modifier=Modifier.fillMaxWidth()){Text("REFRESH NEURON USAGE")}
+
                         Text("Hidden Search · voice only",color=cyan,fontSize=13.sp)
                         Text("Search: ‘search <topic>’ · Night mode: ‘night search on/off’ · Topics: ‘search topic add/remove <topic>’ · Morning: ‘morning search summary’ · Approval: ‘approve search’. Night collection only 10 PM–7 AM, charging + unmetered Wi-Fi + screen off + cool thermal state. Private Mode disables it.",color=muted,fontSize=10.sp)
                         Text("Night Search: ${if(searchStore.enabled()&&!privateMode)"ON · pending ${searchStore.pendingCount()}" else "OFF"} · ${searchItems.size} latest live results",color=muted,fontSize=9.sp)
@@ -2573,7 +2736,7 @@ private data class JarvisAppState(
                         Text("About",color=cyan,fontSize=14.sp)
                         Text("JARVIS ${com.kingston.jarvis.BuildConfig.VERSION_NAME} · versionCode ${com.kingston.jarvis.BuildConfig.VERSION_CODE} · build ${com.kingston.jarvis.BuildConfig.BUILD_NUMBER} · Cloud-first Android assistant",color=muted,fontSize=10.sp)
                         Button(onClick={cloud.setEndpoint(endpoint);verifyBusy=true;connectionStatus="CHECKING CLOUD CONNECTION…";cloud.check{ok,s->main.post{verifyBusy=false;connectionStatus=s;cloudStatus=if(ok)"CLOUD CONNECTED" else "CONNECTION ERROR"}}},modifier=Modifier.fillMaxWidth(),enabled=!verifyBusy){if(verifyBusy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp);else Text("VERIFY CLOUD CONNECTION")}
-                        if(authenticated)OutlinedButton(onClick={cloud.logout();authenticated=false;tab="LOGIN";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
+                        if(authenticated)OutlinedButton(onClick={cloud.logout();authenticated=false;tab="LIVE";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
                         }
                     }
                     else->Column(Modifier.fillMaxSize().padding(bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -2585,13 +2748,13 @@ private data class JarvisAppState(
                         Spacer(Modifier.fillMaxWidth().height(1.dp).background(muted.copy(alpha=.25f)))
                         Text("ACCOUNT",color=cyan,fontSize=14.sp)
                         Text(if(authenticated)"Signed in to the cloud brain." else "Signed out.",color=muted,fontSize=11.sp)
-                        if(authenticated)Button(onClick={cloud.logout();authenticated=false;tab="LOGIN";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
+                        if(authenticated)Button(onClick={cloud.logout();authenticated=false;tab="LIVE";cloudStatus="SIGNED OUT";reply="Signed out from Cloud Brain."},modifier=Modifier.fillMaxWidth()){Text("SIGN OUT")}
                         Spacer(Modifier.fillMaxWidth().height(1.dp).background(muted.copy(alpha=.25f)))
                         Text("Banking/payment actions: BLOCKED",color=green,fontSize=11.sp)
                     }
                 }
             }
-            if(authenticated) com.kingston.jarvis.ui.JarvisPrimaryNavigation(
+            com.kingston.jarvis.ui.JarvisPrimaryNavigation(
                 selectedTab=tab,
                 onTabSelected={label->tab=label;mode=if(label=="LIVE")0 else if(label=="VOICE")1 else 0},
             )
@@ -2625,18 +2788,30 @@ private fun VideoEditorScreen(
     onBack:()->Unit
 ){
     val context=androidx.compose.ui.platform.LocalContext.current
+    val firstPreviewUri=editProject.segments.firstOrNull()?.uri
     var meeshoPrompt by remember{mutableStateOf("")}
     var lastExportUri by remember{mutableStateOf<Uri?>(null)}
     var editorMessage by remember{mutableStateOf("")}
     var exportOverride by remember{mutableStateOf(VideoExportOverrideStore.get(context))}
     var detectedExportChoice by remember{mutableStateOf<VideoExportChoice?>(null)}
     var detectedCapabilities by remember{mutableStateOf<DeviceVideoCapabilities?>(null)}
+    var sourceAnalysis by remember(firstPreviewUri){mutableStateOf<VideoStyleProfile?>(null)}
+    var sourceAnalysisStatus by remember(firstPreviewUri){mutableStateOf("")}
+    var analysisRequest by remember(firstPreviewUri){mutableIntStateOf(0)}
+    LaunchedEffect(analysisRequest,firstPreviewUri) {
+        val uri=firstPreviewUri
+        if(analysisRequest>0 && uri!=null){
+            sourceAnalysisStatus="Analyzing source frames and audio locally…"
+            val result=withContext(Dispatchers.IO){runCatching{ReferenceVideoAnalyzer(context).analyze(uri)}}
+            sourceAnalysis=result.getOrNull()
+            sourceAnalysisStatus=result.fold({"Analysis ready · ${it.shots.size} shots · ${it.transitions.size} scene boundaries"},{"Analysis failed · ${it.message?:"unknown error"}"})
+        }
+    }
     LaunchedEffect(exportOverride,editProject.aspectRatio) {
         val detected = withContext(Dispatchers.IO) { runCatching { VideoExportPolicy.detect(context) }.getOrNull() }
         detectedCapabilities = detected
         detectedExportChoice = detected?.let { runCatching { VideoExportPolicy.choose(it,editProject.aspectRatio,exportOverride) }.getOrNull() }
     }
-    val firstPreviewUri=editProject.segments.firstOrNull()?.uri
     var previewPlayheadMs by remember(firstPreviewUri){mutableLongStateOf(0L)}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
         TextButton(onClick=onBack){Text("← WORKSPACE",color=cyan)}
@@ -2669,13 +2844,34 @@ private fun VideoEditorScreen(
         }
         Text("${editProject.segments.size} main clip(s) · ${editProject.videoTracks.size} parallel overlay video track(s) · ${AudioTrackPlanner.effectiveTracks(editProject).size} SFX audio track(s) · source audio ${if(editProject.muteSourceAudio||editProject.meeshoMode)"muted" else "kept"}",color=Color.White,fontSize=11.sp)
         editProject.segments.firstOrNull()?.let{segment->
+            OutlinedButton(onClick={analysisRequest++},modifier=Modifier.fillMaxWidth(),enabled=analysisRequest==0 || !sourceAnalysisStatus.startsWith("Analyzing") ){Text("ANALYZE SOURCE · SCENES + BEATS")}
+            if(sourceAnalysisStatus.isNotBlank())Text(sourceAnalysisStatus,color=if(sourceAnalysis!=null)cyan else muted,fontSize=10.sp)
+            sourceAnalysis?.let{profile->
+                Text("Detected ${profile.shots.size} shots · ${profile.transitions.size} boundaries · ${profile.audio.bpm?.let{"%.1f BPM".format(it)}?:"BPM not confident"} · beat confidence ${"%.2f".format(profile.audio.confidence)}",color=Color.White,fontSize=10.sp)
+                Text("Cut candidates: ${profile.shots.drop(1).take(12).joinToString { "${it.startMs}ms" }.ifBlank { "none" }}",color=muted,fontSize=9.sp)
+                profile.audio.bpm?.takeIf{profile.audio.confidence>=0.12f}?.let{bpm->OutlinedButton(onClick={onUpdateProject(editProject.copy(beatBpm=bpm))},modifier=Modifier.fillMaxWidth()){Text("USE DETECTED BPM · ${"%.1f".format(bpm)}")}}
+                profile.limitations.take(3).forEach{Text("• $it",color=muted,fontSize=9.sp)}
+            }
             Text("FULL TIMELINE PREVIEW · ${editProject.segments.size} clips · cuts / captions / transition motion",color=cyan,fontSize=9.sp)
             HardwareVideoTimelinePreview(editProject.segments,editProject.meeshoMode||editProject.muteSourceAudio,onPositionChanged={index,position->if(index==0)previewPlayheadMs=segment.startMs+position})
         }
         AudioTrackPlanner.effectiveTracks(editProject).forEachIndexed{trackIndex,track->
-            Row(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(8.dp),verticalAlignment=Alignment.CenterVertically){
-                Text("${track.name} · ${track.clips.size} clip(s) · parallel from start",color=Color.White,fontSize=10.sp,modifier=Modifier.weight(1f))
-                TextButton(onClick={val remaining=AudioTrackPlanner.effectiveTracks(editProject).filterIndexed{index,_->index!=trackIndex};onUpdateProject(editProject.copy(audioTracks=remaining,sfxUris=remaining.flatMap{it.clips}))}){Text("REMOVE",color=cyan,fontSize=9.sp)}
+            Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(8.dp)){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Text("${track.name} · ${track.clips.size} clip(s) · parallel from start",color=Color.White,fontSize=10.sp,modifier=Modifier.weight(1f))
+                    TextButton(onClick={val remaining=AudioTrackPlanner.effectiveTracks(editProject).filterIndexed{index,_->index!=trackIndex};onUpdateProject(editProject.copy(audioTracks=remaining,sfxUris=remaining.flatMap{it.clips}))}){Text("REMOVE",color=cyan,fontSize=9.sp)}
+                }
+                val gain=AudioTrackPlanner.normalizedGain(track.gain)
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text("TRACK VOLUME",color=cyan,fontSize=9.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text("${(gain*100).toInt()}%",color=Color.White,fontSize=9.sp)
+                }
+                Slider(value=gain,onValueChange={value->
+                    val tracks=AudioTrackPlanner.effectiveTracks(editProject).toMutableList()
+                    tracks[trackIndex]=track.copy(gain=AudioTrackPlanner.normalizedGain(value))
+                    onUpdateProject(editProject.copy(audioTracks=tracks,sfxUris=tracks.flatMap{it.clips}))
+                },valueRange=0f..1f)
             }
         }
         editProject.videoTracks.forEachIndexed{trackIndex,track->
@@ -2710,7 +2906,7 @@ private fun VideoEditorScreen(
         if(editorMessage.isNotBlank())Text(editorMessage,color=green,fontSize=10.sp)
         Text("Render: $renderStatus",color=Color.White,fontSize=10.sp)
         Text("Implemented: multi-clip preview; Media3 transitions; animated captions; reusable motion-graphics templates (cinematic title, kinetic title, lower third, callout, HUD label and end card); trim, speed/transform keyframes, HSL grade, overlays, autosave and undo. Export uses the same timeline.",color=muted,fontSize=10.sp)
-        Text("Still unfinished: automatic beat detection, masks/chroma key, background removal, object tracking, stabilization, advanced noise cleanup, 3D particle/VFX systems, semantic reference OCR and full external editor control. Screen recording is not included in the FPS sample recorder.",color=muted,fontSize=10.sp)
+        Text("Remaining professional work: per-track fades/ducking and loudness QA; mask/chroma-key and background removal; object tracking; stabilization and denoise; advanced 2.5D/3D VFX worker; verified OCR/subtitle workflow; full external editor automation. These are not yet production-ready.",color=muted,fontSize=10.sp)
         Text("Automatic codec selection checks available H.264/HEVC encoders, decoder capabilities, supported frame size/rate and device RAM. Export logs are stored only in app-private storage. Thermal or critical-memory conditions stop the render safely; resume restarts it from the beginning. Real-device codec choice, speed, thermal response and output compatibility remain NEEDS-USER-TEST.",color=cyan,fontSize=10.sp)
     }
 }
@@ -2877,7 +3073,7 @@ private fun VideoEditorGlobalSettings(project:VideoEditProject,onUpdateProject:(
     Text("Speed · ${"%.2f".format(project.speed)}×",color=Color.White,fontSize=11.sp)
     Slider(value=project.speed,valueRange=0.5f..2f,onValueChange={onUpdateProject(project.copy(speed=it))})
     SettingToggle("Speed ramp keyframes","Built-in 1× → fast → slow → base-speed ramp per clip.",project.speedRamp){onUpdateProject(project.copy(speedRamp=it))}
-    Text("Manual beat grid · ${project.beatBpm.toInt()} BPM · no automatic audio beat detection",color=Color.White,fontSize=10.sp)
+    Text("Beat grid · ${project.beatBpm.toInt()} BPM · use Analyze Source to estimate BPM locally, then review before snapping cuts",color=Color.White,fontSize=10.sp)
     Slider(value=project.beatBpm.coerceIn(40f,240f),onValueChange={onUpdateProject(project.copy(beatBpm=it))},valueRange=40f..240f)
     OutlinedButton(onClick={
         val updated=project.segments.map{segment->val start=BeatCutPlanner.snapToBeat(segment.startMs,project.beatBpm);val end=segment.endMs?.let{BeatCutPlanner.snapToBeat(it,project.beatBpm)}?.takeIf{it>start};segment.copy(startMs=start,endMs=end)}

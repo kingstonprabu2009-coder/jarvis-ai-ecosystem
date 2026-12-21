@@ -455,6 +455,7 @@ class VideoStyleProfileStore(private val context: Context) {
 
 data class VideoClipSource(val uri: Uri, val durationMs: Long)
 data class VideoStylePlan(val project: VideoEditProject, val summary: String, val needsPart2: List<String>, val sourceDurationMs: Long, val plannedDurationMs: Long)
+data class JarvisPreparedEdit(val capCut: CapCutPreparedEdit, val nativePlan: VideoStylePlan?)
 
 data class VideoSourceSlice(val sourceIndex: Int, val shotIndex: Int, val sourceStartMs: Long, val sourceEndMs: Long, val elapsedInShotMs: Long)
 
@@ -532,10 +533,11 @@ object VideoStyleApplier {
             val take = slice.sourceEndMs - slice.sourceStartMs
             val sliceStart = shot.startMs + slice.elapsedInShotMs
             val sliceEnd = sliceStart + take
-            val captions = profile.captions.mapNotNull { c ->
-                val start = max(c.startMs, sliceStart)
-                val end = min(c.endMs, sliceEnd)
-                if (end <= start) null else VideoStyleMapping.caption(c,start-sliceStart,end-sliceStart)
+            // Caption regions are only visual detections; OCR text is not available.
+            // Never export fabricated placeholder text such as "Add caption".
+            val captions = emptyList<TimedCaption>()
+            if (profile.captions.isNotEmpty()) {
+                needs += "Caption-like regions were detected, but exact words are unavailable; no placeholder captions were inserted. Add verified text in the editor."
             }
             val transition = if(slice.elapsedInShotMs==0L)profile.transitions.firstOrNull { abs(it.atMs - shot.startMs) <= profile.sampleIntervalMs * 2L } else null
             val mapping=VideoStyleMapping.transition(transition?.type)
@@ -547,7 +549,6 @@ object VideoStyleApplier {
             }
             if (transitionType != "NONE") needs += "Transition at ${transition?.atMs ?: shot.startMs} ms uses $transitionType for ${transitionDuration} ms; exact source effect is approximate."
             segments += VideoSegment(source.uri, slice.sourceStartMs, slice.sourceEndMs, timedCaptions = captions, transitionInMs = transitionDuration, transitionTypeIn = transitionType)
-            if (captions.isNotEmpty()) needs += "Caption words, exact font and stickers are not extracted; selected closest POP_BOUNCE or SLIDE_UP preset with estimated position, size and colour."
         }
         profile.speedChanges.forEach { change ->
             if (change.kind == "CONFIRMED_SPEED_RAMP_PITCH_AND_MOTION") {
@@ -579,6 +580,28 @@ object VideoStyleApplier {
     }
 }
 
+object FastReelPreset {
+    /**
+     * Deterministic low-cost montage: 11 shots create exactly 10 cut boundaries.
+     * Every boundary is an explicit hard-cut transition event; no synthetic BPM,
+     * fake caption text, optical-flow analysis, or GPU effect is added.
+     */
+    fun profile(durationMs: Long, sampleIntervalMs: Long = 100L): VideoStyleProfile {
+        val duration = durationMs.coerceIn(5_000L, 90_000L)
+        val shotCount = 11
+        val bounds = (0..shotCount).map { index -> duration * index / shotCount }
+        val shots = bounds.zipWithNext().map { (start, end) -> VideoStyleShot(start, end) }
+        val transitions = bounds.drop(1).dropLast(1).map { at ->
+            VideoStyleTransition(at, "HARD_CUT", 1f, 0L)
+        }
+        return VideoStyleProfile(
+            duration, sampleIntervalMs, shots, emptyList(),
+            VideoAudioBeatMap(null, emptyList(), 0f), emptyList(), transitions,
+            listOf("Extreme-fast local preset: 11 shots, 10 hard cuts; no beat map or caption text was fabricated.")
+        )
+    }
+}
+
 object NoReferenceReelRules {
     fun profile(durationMs: Long, sampleIntervalMs: Long = 100L): VideoStyleProfile {
         val duration = durationMs.coerceIn(5_000L, 90_000L)
@@ -604,6 +627,10 @@ object VideoEditChatIntent {
     fun requestsLatestReference(text: String): Boolean {
         val value = text.lowercase()
         return listOf("last uploaded", "last video", "latest file", "most recent video", "last-aa potta", "last ah potta", "latest reference", "most recent reference").any { it in value }
+    }
+    fun requestsExtremeFastMode(text: String): Boolean {
+        val value = text.lowercase()
+        return listOf("extreme fast", "super fast", "total fast", "totally fast", "10 cuts", "10 transitions", "10 cut", "10 transition").any { it in value }
     }
     fun requestedDurationMs(text: String): Long {
         val match = Regex("(\\d{1,3})\\s*(seconds?|secs?|s)\\b", RegexOption.IGNORE_CASE).find(text)
@@ -671,6 +698,42 @@ object VideoEditMediaResolver {
         } ?: throw IllegalArgumentException("Attach a reference video in Chat or place one in Workspace/reference videos.")
         val clips = (if (attachedReference != null && reference == attachedReference) attached.drop(1) else attached) + workspaceClips
         return VideoEditMediaInputs(reference, clips.distinct().filterNot { it == reference })
+    }
+}
+
+/** Builds a native JARVIS timeline from user-selected/workspace clips; never exports automatically. */
+object NativeVideoEditWorkflow {
+    fun prepare(context: Context, utterance: String, base: VideoEditProject, attachedUris: List<Uri> = emptyList()): VideoStylePlan {
+        val referenceRequested = utterance.contains("reference", true) ||
+            utterance.contains("same style", true) || utterance.contains("match this video", true) ||
+            utterance.contains("copy this style", true) || VideoEditChatIntent.requestsLatestReference(utterance)
+        val inputs = VideoEditMediaResolver.resolve(
+            context,
+            attachedUris = attachedUris,
+            referenceRequested = referenceRequested,
+            preferWorkspaceReference = referenceRequested,
+            latestReferenceRequested = VideoEditChatIntent.requestsLatestReference(utterance),
+        )
+        val analyzer = ReferenceVideoAnalyzer(context)
+        val clips = inputs.clipUris.mapNotNull { uri ->
+            analyzer.durationMs(uri).takeIf { it > 0L }?.let { VideoClipSource(uri, it) }
+        }
+        require(clips.isNotEmpty()) { "No source clips found. Add a video in Workspace or attach one in Chat before asking JARVIS to edit." }
+        inputs.referenceUri?.let { CapCutReferenceStore(context).remember(it) }
+        val availableDuration = clips.sumOf { it.durationMs }.coerceIn(5_000L, 90_000L)
+        val profile = if (inputs.referenceUri != null) {
+            analyzer.analyze(inputs.referenceUri).also { analyzed ->
+                VideoStyleProfileStore(context).save(analyzed)
+            }
+        } else {
+            val targetDuration = min(VideoEditChatIntent.requestedDurationMs(utterance), availableDuration)
+            if (VideoEditChatIntent.requestsExtremeFastMode(utterance)) {
+                FastReelPreset.profile(targetDuration)
+            } else {
+                NoReferenceReelRules.profile(targetDuration)
+            }
+        }
+        return VideoStyleApplier.apply(profile, clips, base)
     }
 }
 

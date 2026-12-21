@@ -33,6 +33,12 @@ class MicrophoneCapture {
     @Volatile var isLiveSessionRunning: Boolean = false
         private set
     @Volatile private var liveSessionQueued: Boolean = false
+    @Volatile private var liveMuted: Boolean = false
+
+    fun setLiveMuted(muted: Boolean) {
+        liveMuted = muted
+        LiveDiagnosticsLog.record("live_mic_mute", if (muted) "muted" else "unmuted")
+    }
 
     fun captureWav(onAmplitude: (Float) -> Unit = {}, callback: (Result<ByteArray>) -> Unit) {
         val requestId = generation.incrementAndGet()
@@ -127,6 +133,7 @@ class MicrophoneCapture {
             var streaming = false
             var pcmChunkCount = 0L
             fun emitPcm(packet: ByteArray) {
+                if (liveMuted) return
                 onPcm(packet)
                 pcmChunkCount++
                 if (pcmChunkCount == 1L || pcmChunkCount % 50L == 0L) {
@@ -171,9 +178,34 @@ class MicrophoneCapture {
                 val preRoll = ArrayDeque<ByteArray>()
                 initializedRecorder.startRecording()
                 check(initializedRecorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone did not enter recording state" }
+                var recorderPausedForMute = false
                 isLiveSessionRunning = true
                 android.util.Log.i("JarvisLiveMic", "Direct Gemini PCM input active · 16 kHz mono · no local ASR")
                 while (requestId == generation.get()) {
+                    if (liveMuted) {
+                        if (!recorderPausedForMute) {
+                            if (streaming) onAudioEnd(detector.speechEndAtMs ?: SystemClock.elapsedRealtime())
+                            streaming = false
+                            detector = VoiceActivityGate.EndOfSpeechDetector(configuredSilenceMs)
+                            preRoll.clear()
+                            initializedRecorder.stop()
+                            recorderPausedForMute = true
+                            onAmplitude(0f)
+                            LiveDiagnosticsLog.record("live_mic_capture", "AudioRecord paused by mute")
+                        }
+                        Thread.sleep(30L)
+                        continue
+                    }
+                    if (recorderPausedForMute) {
+                        initializedRecorder.startRecording()
+                        check(initializedRecorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                            "Microphone did not resume after unmute"
+                        }
+                        recorderPausedForMute = false
+                        detector = VoiceActivityGate.EndOfSpeechDetector(configuredSilenceMs)
+                        preRoll.clear()
+                        LiveDiagnosticsLog.record("live_mic_capture", "AudioRecord resumed after unmute")
+                    }
                     val count = initializedRecorder.read(frame, 0, frame.size)
                     if (requestId != generation.get()) break
                     if (count < 0) error("Microphone read failed: $count")
@@ -192,7 +224,7 @@ class MicrophoneCapture {
                         streaming = true
                         onSpeechStarted()
                         while (preRoll.isNotEmpty()) emitPcm(preRoll.removeFirst())
-                    } else if (streaming && wasSpeech && VoiceActivityGate.isSpeechContinuation(level)) emitPcm(packet)
+                    } else if (streaming && wasSpeech) emitPcm(packet) // send quiet frames too: dropping them glued words together and cut sentences
                     if (ended && streaming) {
                         val speechEndAt = detector.speechEndAtMs ?: now
                         LiveDiagnosticsLog.record("vad_end", "silence_wait_ms=${(now-speechEndAt).coerceAtLeast(0L)} configured_pause_ms=${configuredSilenceMs().coerceIn(500L,3000L)}")
@@ -221,6 +253,7 @@ class MicrophoneCapture {
     fun cancel() = stopLiveSession()
 
     fun stopLiveSession() {
+        liveMuted = false
         generation.incrementAndGet()
         val recorder = activeRecorder
         try { recorder?.stop() } catch (_: Exception) {}

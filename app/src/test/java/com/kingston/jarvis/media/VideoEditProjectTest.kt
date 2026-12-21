@@ -84,6 +84,19 @@ class VideoEditProjectTest {
         assertTrue(pack.all { it.endMs <= 12_000L })
     }
 
+    @Test fun motionGraphicsPackIgnoresBlankCalloutsAndDistributesOnlyTheSixSupportedLayers() {
+        val pack = MotionGraphicsTemplateLibrary.buildPack(
+            "JARVIS",
+            listOf("", "  ", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT"),
+            20_000L
+        )
+        val callouts = pack.filter { it.type == "CALLOUT" }
+        assertEquals(6, callouts.size)
+        assertEquals(listOf("ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX"), callouts.map { it.text })
+        assertTrue(callouts.zipWithNext().all { (left, right) -> left.startMs < right.startMs })
+        assertTrue(pack.all { it.endMs <= 20_000L })
+    }
+
     @Test fun motionGraphicAnimationIsBoundedAndInvisibleOutsideItsTimeRange() {
         val graphic = MotionGraphicsTemplateLibrary.create("kinetic_title", "JARVIS", startMs = 1_000L, durationMs = 2_000L)
         assertEquals(0f, MotionGraphicsPlanner.state(graphic, 999L).alpha, 0.001f)

@@ -23,7 +23,9 @@ import kotlinx.coroutines.withContext
     val sensitive:Boolean=false,
     val stopSession:Boolean=false,
     /** True only when the operation's own API/postcondition confirms completion. */
-    val verified:Boolean=false
+    val verified:Boolean=false,
+    /** True when the platform accepted this bounded step; distinct from verified outcome. */
+    val stepCompleted:Boolean=verified
 )
 
 object DeviceActionExecutor {
@@ -44,8 +46,12 @@ object DeviceActionExecutor {
             DeviceCommandParser.parse(input, labels)?.singleOrNull()
         } ?: return null
         if (command.type != DeviceCommandType.SHOW_APP_DASHBOARD) return null
-        if (SafetyPolicy.isFinancialIntent(input) || SafetyPolicy.isRestrictedIntent(input) || SafetyPolicy.requiresConfirmation(input)) {
+        if (SafetyPolicy.isFinancialIntent(input) || SafetyPolicy.isRestrictedIntent(input)) {
             return DeviceActionResult("Blocked by JARVIS safety policy.")
+        }
+        if (SafetyPolicy.requiresConfirmation(input)) {
+            val notified = ActionApprovalNotifier.post(context, input)
+            return DeviceActionResult(if (notified) "Approval notification sent. Action paused; nothing was executed. Review it in JARVIS." else "Approval required. Notifications are unavailable; action paused and nothing was executed.")
         }
         val service = JarvisAccessibilityService.active
             ?: return DeviceActionResult("Enable JARVIS Accessibility to navigate and verify the dashboard.")
@@ -107,7 +113,10 @@ object DeviceActionExecutor {
         when(DeviceActionSafetyGate.evaluate(commands)) {
             DeviceActionGateDecision.STOP -> {cancelPendingActions();return DeviceActionResult("Stopping the Live session.",stopSession=true)}
             DeviceActionGateDecision.BLOCKED -> return DeviceActionResult("Blocked by JARVIS safety policy.")
-            DeviceActionGateDecision.CONFIRM_REQUIRED -> return DeviceActionResult("This action needs your confirmation. I will not call, send, post, delete, buy or share anything automatically.")
+            DeviceActionGateDecision.CONFIRM_REQUIRED -> {
+                val notified = ActionApprovalNotifier.post(context, input)
+                return DeviceActionResult(if (notified) "Approval notification sent. Action paused; nothing was executed. Review it in JARVIS." else "Approval required. Notifications are unavailable; action paused and nothing was executed.")
+            }
             DeviceActionGateDecision.ALLOW -> Unit
         }
         commands.firstOrNull { it.type == DeviceCommandType.CLARIFY }?.let { return DeviceActionResult(it.value) }
@@ -130,6 +139,7 @@ object DeviceActionExecutor {
         }
 
         val messages=mutableListOf<String>()
+        val lastStepVerified=mutableListOf<Boolean>()
         var sensitive=false
         commands.forEachIndexed { index,command ->
             if(index !in taskPlan.steps.indices){
@@ -158,40 +168,59 @@ object DeviceActionExecutor {
             }
             val result=executeOne(context,command,mediaDelay,tapSnapshot?.ref)
             messages+=result.message
+            lastStepVerified+=result.verified
             sensitive=sensitive||result.sensitive
             if(result.stopSession){
                 agent.cancel()
                 return DeviceActionResult(messages.joinToString(" "),sensitive,stopSession=true)
             }
-            val completed=result.verified
+            val completed=result.stepCompleted
             if(!agent.recordStep(taskPlan.steps[index].id,completed,SystemClock.elapsedRealtime())){
                 agent.cancel()
                 return DeviceActionResult(messages.joinToString(" "),sensitive)
             }
         }
         if(!agent.finish())return DeviceActionResult("JARVIS task runtime did not reach a completed state.",sensitive)
-        return DeviceActionResult(if (messages.all { it == "OK" }) "OK" else messages.joinToString(" "),sensitive,verified=true)
+        // Platform acceptance completes the plan; verified remains true only when every
+        // action also has an explicit postcondition.
+        val allVerified = commands.size == messages.size && messages.isNotEmpty() && lastStepVerified.all { it }
+        return DeviceActionResult(
+            if (messages.all { it == "OK" }) "OK" else messages.joinToString(" "),
+            sensitive,
+            verified = allVerified,
+            stepCompleted = true
+        )
     }
 
     private fun executeOne(context:Context,command:DeviceCommand,mediaDelay:Long=0L,tapSnapshot:com.kingston.jarvis.agent.ScreenSnapshotRef?=null):DeviceActionResult {
         if(command.type==DeviceCommandType.BLOCKED)return DeviceActionResult("Blocked by JARVIS safety policy.")
-        if(command.type==DeviceCommandType.CONFIRM_REQUIRED)return DeviceActionResult("This action needs your confirmation. I will not call, send, post, delete, buy or share anything automatically.")
+        if(command.type==DeviceCommandType.CONFIRM_REQUIRED){
+            val notified = ActionApprovalNotifier.post(context, command.value)
+            return DeviceActionResult(if (notified) "Approval notification sent. Action paused; nothing was executed." else "Approval required. Notifications are unavailable; nothing was executed.")
+        }
         val service=JarvisAccessibilityService.active
         fun accessibilityMissing()=DeviceActionResult("Enable JARVIS Accessibility in Android Settings to verify the active screen before controlling it.")
         // One shared preflight protects every action type, including settings actions that
         // do not themselves go through AccessibilityNodeInfo.
         if(service!=null && !service.canControlCurrentWindow())return DeviceActionResult("Blocked: this screen is protected.")
         return when(command.type){
-            DeviceCommandType.BACK->if(service?.safeBack()==true)DeviceActionResult("OK") else accessibilityMissing()
-            DeviceCommandType.HOME->if(service?.safeHome()==true)DeviceActionResult("OK") else accessibilityMissing()
-            DeviceCommandType.RECENTS->if(service?.safeRecents()==true)DeviceActionResult("OK") else accessibilityMissing()
-            DeviceCommandType.SCROLL_UP->if(service?.safeScroll("up")==true)DeviceActionResult("OK") else DeviceActionResult("Could not scroll up on this screen.")
-            DeviceCommandType.SCROLL_DOWN->if(service?.safeScroll("down")==true)DeviceActionResult("OK") else DeviceActionResult("Could not scroll down on this screen.")
-            DeviceCommandType.MOVE_LEFT->if(service?.safeMove("left")==true)DeviceActionResult("OK") else DeviceActionResult("Could not move left on this screen.")
-            DeviceCommandType.MOVE_RIGHT->if(service?.safeMove("right")==true)DeviceActionResult("OK") else DeviceActionResult("Could not move right on this screen.")
-            DeviceCommandType.MOVE_UP->if(service?.safeMove("up")==true)DeviceActionResult("OK") else DeviceActionResult("Could not move up on this screen.")
-            DeviceCommandType.MOVE_DOWN->if(service?.safeMove("down")==true)DeviceActionResult("OK") else DeviceActionResult("Could not move down on this screen.")
-            DeviceCommandType.TAP->if(command.value.isBlank())DeviceActionResult("Tell me the visible button or label to tap.") else if(tapSnapshot!=null&&service?.tapAgentTargetIfFresh(tapSnapshot,command.value)==true)DeviceActionResult("Android accepted the tap; resulting screen state is not yet verified.") else DeviceActionResult("Could not safely tap ${command.value}: target was missing, ambiguous, stale or protected.")
+            DeviceCommandType.BACK->if(service?.safeBack()==true)DeviceActionResult("Android accepted Back.", stepCompleted=true) else accessibilityMissing()
+            DeviceCommandType.HOME->if(service?.safeHome()==true)DeviceActionResult("Android accepted Home.", stepCompleted=true) else accessibilityMissing()
+            DeviceCommandType.RECENTS->if(service?.safeRecents()==true)DeviceActionResult("Android accepted Recents.", stepCompleted=true) else accessibilityMissing()
+            DeviceCommandType.SCROLL_UP->if(service?.safeScroll("up")==true)DeviceActionResult("Android accepted scroll up.", stepCompleted=true) else DeviceActionResult("Could not scroll up on this screen.")
+            DeviceCommandType.SCROLL_DOWN->if(service?.safeScroll("down")==true)DeviceActionResult("Android accepted scroll down.", stepCompleted=true) else DeviceActionResult("Could not scroll down on this screen.")
+            DeviceCommandType.MOVE_LEFT->if(service?.safeMove("left")==true)DeviceActionResult("Android accepted swipe left.", stepCompleted=true) else DeviceActionResult("Could not move left on this screen.")
+            DeviceCommandType.MOVE_RIGHT->if(service?.safeMove("right")==true)DeviceActionResult("Android accepted swipe right.", stepCompleted=true) else DeviceActionResult("Could not move right on this screen.")
+            DeviceCommandType.MOVE_UP->if(service?.safeMove("up")==true)DeviceActionResult("Android accepted swipe up.", stepCompleted=true) else DeviceActionResult("Could not move up on this screen.")
+            DeviceCommandType.MOVE_DOWN->if(service?.safeMove("down")==true)DeviceActionResult("Android accepted swipe down.", stepCompleted=true) else DeviceActionResult("Could not move down on this screen.")
+            DeviceCommandType.TAP->{
+                if(command.value.isBlank())DeviceActionResult("Tell me the visible button or label to tap.")
+                else when(tapSnapshot?.let{service?.tapAgentTargetIfFresh(it,command.value)}?:com.kingston.jarvis.agent.AgentTapOutcome.REJECTED){
+                    com.kingston.jarvis.agent.AgentTapOutcome.ACCEPTED_VISIBLE_CHANGE->DeviceActionResult("Tap accepted; visible UI changed. The requested in-app effect still needs its own confirmation.",stepCompleted=true)
+                    com.kingston.jarvis.agent.AgentTapOutcome.ACCEPTED_NO_VISIBLE_CHANGE->DeviceActionResult("Tap accepted by Android, but no visible screen change was observed. The requested effect is unverified.",stepCompleted=true)
+                    com.kingston.jarvis.agent.AgentTapOutcome.REJECTED->DeviceActionResult("Could not safely tap ${command.value}: target was missing, ambiguous, stale or protected.")
+                }
+            }
             DeviceCommandType.TYPE_TEXT->if(command.value.isBlank())DeviceActionResult("Tell me what text to type.") else if(service?.safeType(command.value)==true && service.focusedEditableText()==command.value)DeviceActionResult("Typed and verified the requested text in the focused non-password field.", verified = true) else DeviceActionResult("Could not safely type here. Check that a normal text field is focused; password and protected screens are blocked.")
             DeviceCommandType.READ_SCREEN->{
                 val text=service?.readVisibleText()?:return accessibilityMissing()
@@ -234,7 +263,7 @@ object DeviceActionExecutor {
                 val launch=context.packageManager.getLaunchIntentForPackage(pkg)?:return DeviceActionResult("Could not launch ${command.value}.")
                 // "OK" acknowledges that Android accepted startActivity; it does not claim
                 // foreground verification or say that the app was already opened.
-                return try{context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));DeviceActionResult("Android accepted the app-open request; foreground state is not verified.")}catch(_:Exception){DeviceActionResult("Could not open ${command.value}.")}
+                return try{context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));DeviceActionResult("Android accepted the app-open request; foreground state is not verified.", stepCompleted=true)}catch(_:Exception){DeviceActionResult("Could not open ${command.value}.")}
             }
             DeviceCommandType.OPEN_AND_PLAY->{
                 if(service!=null && !service.canControlCurrentWindow())return DeviceActionResult("Blocked: this screen is protected.")
@@ -244,20 +273,20 @@ object DeviceActionExecutor {
                 val launch=context.packageManager.getLaunchIntentForPackage(pkg)?:return DeviceActionResult("Could not launch the selected media app.")
                 context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 dispatchMedia(context,KeyEvent.KEYCODE_MEDIA_PLAY,900L)
-                DeviceActionResult("Android accepted the media-app launch; play key queued, playback state not verified.")
+                DeviceActionResult("Android accepted the media-app launch; play key queued, playback state not verified.", stepCompleted=true)
             }
             DeviceCommandType.PLAY_LAST->{
                 dispatchMedia(context,KeyEvent.KEYCODE_MEDIA_PLAY,mediaDelay)
-                DeviceActionResult("Media play key queued; playback state is not verified.")
+                DeviceActionResult("Media play key queued; playback state is not verified.", stepCompleted=true)
             }
             DeviceCommandType.PAUSE_MEDIA->{
                 dispatchMedia(context,KeyEvent.KEYCODE_MEDIA_PAUSE,0L)
-                DeviceActionResult("Media pause key queued; playback state is not verified.")
+                DeviceActionResult("Media pause key queued; playback state is not verified.", stepCompleted=true)
             }
             DeviceCommandType.SEARCH_WEB->openSearch(context,"https://www.google.com/search?q=${Uri.encode(command.value)}",null,"Web",command.value)
             DeviceCommandType.SEARCH_MUSIC->openSearch(context,"https://www.youtube.com/results?search_query=${Uri.encode(command.value)}","com.google.android.youtube","YouTube",command.value)
             DeviceCommandType.SEARCH_VIDEO->openSearch(context,"https://www.youtube.com/results?search_query=${Uri.encode(command.value)}","com.google.android.youtube","YouTube",command.value)
-            DeviceCommandType.STOP_SCROLL->DeviceActionResult("Scrolling stopped at the current screen position. Live listening continues.")
+            DeviceCommandType.STOP_SCROLL->DeviceActionResult("Scrolling stopped at the current screen position. Live listening continues.", stepCompleted=true)
             DeviceCommandType.STOP->DeviceActionResult("Stopping the Live session.",stopSession=true)
             DeviceCommandType.CLARIFY->DeviceActionResult(command.value)
             DeviceCommandType.UNDO->DeviceActionResult("Say undo while Live is active to reverse the last verified multi-step command.")
@@ -320,7 +349,7 @@ object DeviceActionExecutor {
         if(JarvisAccessibilityService.active?.canControlCurrentWindow()==false)return DeviceActionResult("Blocked: this screen is protected.")
         val intent=Intent(Intent.ACTION_VIEW,Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if(packageName!=null && context.packageManager.getLaunchIntentForPackage(packageName)!=null)intent.setPackage(packageName)
-        return try{context.startActivity(intent);DeviceActionResult("Android accepted the $label search request; displayed results are not verified.")}catch(_:Exception){DeviceActionResult("Could not open $label search.")}
+        return try{context.startActivity(intent);DeviceActionResult("Android accepted the $label search request; displayed results are not verified.", stepCompleted=true)}catch(_:Exception){DeviceActionResult("Could not open $label search.")}
     }
 
     private fun dispatchMedia(context:Context,keyCode:Int,delay:Long){

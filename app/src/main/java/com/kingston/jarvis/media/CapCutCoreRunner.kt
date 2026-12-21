@@ -8,6 +8,11 @@ import org.json.JSONObject
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
+internal object CapCutRunCompletion {
+    fun status(skippedStepIndices: List<Int>): String =
+        if (skippedStepIndices.isEmpty()) "complete" else "needs_attention"
+}
+
 /** Accessibility-label-only CapCut runner. A checkpoint is advanced only after the next UI is verified. */
 class CapCutCoreRunner private constructor(context: Context) {
     private val app = context.applicationContext
@@ -60,7 +65,7 @@ class CapCutCoreRunner private constructor(context: Context) {
                 }) return false
             val runner = CapCutCoreRunner(context)
             runner.persistPlan(planId, steps)
-            runner.prefs.edit().putInt("last_done_step", -1).putString("status", "running").apply()
+            runner.prefs.edit().putInt("last_done_step", -1).putString("skipped_steps", "[]").putString("status", "running").apply()
             active = runner
             stopRequested = false
             runner.launchFromCheckpoint()
@@ -124,6 +129,10 @@ class CapCutCoreRunner private constructor(context: Context) {
             prefs.edit().putString("status", "invalid").apply()
             return
         }
+        val skipped = runCatching {
+            val stored = JSONArray(prefs.getString("skipped_steps", "[]") ?: "[]")
+            (0 until stored.length()).map { stored.optInt(it) }.toMutableList()
+        }.getOrDefault(mutableListOf())
         val lastDone = prefs.getInt("last_done_step", -1)
         for (index in (lastDone + 1) until steps.size) {
             if (stopRequested) return
@@ -139,11 +148,15 @@ class CapCutCoreRunner private constructor(context: Context) {
                 if (!completed) recordStep(index, step.label, "${if (attempt == 1) "RETRY" else "SKIP"}: ${if (!tapped) "kandupidikka mudiyala" else "ready timeout"}")
             }
             if (stopRequested) return
-            // A failed step is explicitly skipped and checkpointed so resume never loops forever.
+            if (!completed && index !in skipped) {
+                skipped += index
+                prefs.edit().putString("skipped_steps", JSONArray(skipped).toString()).apply()
+            }
+            // Checkpoint every attempted step, but never report a partial run as fully complete.
             prefs.edit().putInt("last_done_step", index).putString("last_result", if (completed) "done" else "skipped").apply()
             recordStep(index, step.label, if (completed) "DONE" else "SKIPPED")
         }
-        if (!stopRequested) prefs.edit().putString("status", "complete").apply()
+        if (!stopRequested) prefs.edit().putString("status", CapCutRunCompletion.status(skipped)).apply()
     }
 
     private fun awaitReady(label: String, generationBeforeTap: Long): Boolean {

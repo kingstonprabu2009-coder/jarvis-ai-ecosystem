@@ -128,9 +128,10 @@ object MotionGraphicsTemplateLibrary {
             create("cinematic_open", title, subtitle, 0L, openingEnd)
         )
         val usableEnd = (durationMs - 1_600L).coerceAtLeast(openingEnd)
-        if (callouts.isNotEmpty() && usableEnd > openingEnd) {
-            val slot = ((usableEnd - openingEnd) / callouts.size).coerceAtLeast(700L)
-            callouts.take(6).forEachIndexed { index, text ->
+        val selectedCallouts = callouts.map { it.trim() }.filter { it.isNotEmpty() }.take(6)
+        if (selectedCallouts.isNotEmpty() && usableEnd > openingEnd) {
+            val slot = ((usableEnd - openingEnd) / selectedCallouts.size).coerceAtLeast(700L)
+            selectedCallouts.forEachIndexed { index, text ->
                 val start = openingEnd + index * slot
                 if (start < usableEnd) result += create("feature_callout", text, "", start, minOf(slot, usableEnd - start).coerceAtLeast(300L), 0.5f, 0.72f)
             }

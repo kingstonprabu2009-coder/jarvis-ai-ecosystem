@@ -49,6 +49,32 @@ class CapCutEditBrainTest {
         assertNull(CapCutScreenMapper.effectLibraryFailureHint(listOf("Effects", "Trending")))
     }
 
+    @Test fun capCutRunnerNeverMarksSkippedStepsAsFullyComplete() {
+        assertEquals("complete", CapCutRunCompletion.status(emptyList()))
+        assertEquals("needs_attention", CapCutRunCompletion.status(listOf(2)))
+        assertEquals("needs_attention", CapCutRunCompletion.status(listOf(0, 3)))
+    }
+
+
+
+    @Test fun extremeFastPresetBuildsExactlyTenHardCutBoundariesWithoutFakeBeatOrCaptionData() {
+        val profile = FastReelPreset.profile(60_000L)
+        assertEquals(11, profile.shots.size)
+        assertEquals(10, profile.transitions.size)
+        assertTrue(profile.transitions.all { it.type == "HARD_CUT" && it.durationMs == 0L })
+        assertTrue(profile.shots.first().startMs == 0L)
+        assertEquals(60_000L, profile.shots.last().endMs)
+        assertNull(profile.audio.bpm)
+        assertTrue(profile.audio.beatTimesMs.isEmpty())
+        assertTrue(profile.captions.isEmpty())
+    }
+
+    @Test fun fastModeIntentIsExplicitAndDoesNotMatchUnrelatedRequests() {
+        assertTrue(VideoEditChatIntent.requestsExtremeFastMode("make it super fast with 10 cuts"))
+        assertTrue(VideoEditChatIntent.requestsExtremeFastMode("10 transitions"))
+        assertFalse(VideoEditChatIntent.requestsExtremeFastMode("make a cinematic documentary"))
+    }
+
     @Test fun latestReferencePhrasesAreRecognizedForChatAndVoice() {
         assertTrue(VideoEditChatIntent.isRequest("last-aa potta video edit pannu"))
         assertTrue(VideoEditChatIntent.requestsLatestReference("last uploaded video"))

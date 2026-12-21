@@ -1,6 +1,7 @@
 package com.kingston.jarvis.control
 
 import com.kingston.jarvis.agent.ActionRisk
+import com.kingston.jarvis.agent.AgentToolRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -27,6 +28,20 @@ class DeviceCommandTaskPlannerTest {
             DeviceCommand(DeviceCommandType.READ_SCREEN)
         }
         assertNull(DeviceCommandTaskPlanner.create("too many", tooMany))
+    }
+
+    @Test fun runtimeRegistryCoversEveryRiskClassifiedDeviceCommand() {
+        val executable = DeviceCommandType.values().filter {
+            AgentPolicyGateway.riskFor(DeviceCommand(it)) != null
+        }
+        assertTrue(executable.isNotEmpty())
+        executable.forEach { type ->
+            assertNotNull("Missing APK runtime tool for $type", AgentToolRegistry.resolve("device.${type.name.lowercase()}"))
+            assertNotNull("Missing action proposal for $type", DeviceCommandTaskPlanner.proposal(DeviceCommand(type)))
+        }
+        assertNull(AgentToolRegistry.resolve("device.stop"))
+        assertNull(AgentToolRegistry.resolve("device.blocked"))
+        assertTrue(AgentToolRegistry.resolve("device.tap")!!.requiresFreshScreenSnapshot)
     }
 
     @Test fun commandRisksAreClassifiedAndStopCannotBecomeAnAction() {

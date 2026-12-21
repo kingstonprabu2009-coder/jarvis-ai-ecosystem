@@ -25,6 +25,8 @@ import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.MatrixTransformation
@@ -250,7 +252,20 @@ class VideoEditor(private val context:Context){
                 }
             }
             audioTracks.forEach{track->
-                val sfxItems=track.clips.map{uri->EditedMediaItem.Builder(MediaItem.fromUri(uri)).setRemoveVideo(true).build()}
+                val gain=AudioTrackPlanner.normalizedGain(track.gain)
+                val sfxItems=track.clips.map{uri->
+                    val mixer=ChannelMixingAudioProcessor().apply{
+                        // Register a unity-channel-count matrix for common mono through 7.1 inputs.
+                        // Scaling the identity matrix applies the track gain without changing layout.
+                        for(channels in 1..8)putChannelMixingMatrix(
+                            ChannelMixingMatrix.create(channels,channels).scaleBy(gain)
+                        )
+                    }
+                    EditedMediaItem.Builder(MediaItem.fromUri(uri))
+                        .setRemoveVideo(true)
+                        .setEffects(Effects(listOf(mixer), emptyList()))
+                        .build()
+                }
                 if(sfxItems.isNotEmpty())sequences+=EditedMediaItemSequence.Builder().addItems(sfxItems).build()
             }
             val compositorSettings=object:VideoCompositorSettings{

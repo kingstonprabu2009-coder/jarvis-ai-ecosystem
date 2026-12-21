@@ -45,17 +45,17 @@ class LiveUtteranceJoiner {
 }
 
 object VoiceActivityGate {
-    const val DEFAULT_END_OF_SPEECH_SILENCE_MS = 1_500L
+    const val DEFAULT_END_OF_SPEECH_SILENCE_MS = 2_500L
     const val INCOMPLETE_SENTENCE_SILENCE_MS = 2_500L
     const val SIMPLE_COMMAND_SILENCE_MS = 500L
     const val MIN_CONFIGURABLE_SILENCE_MS = 500L
     const val MAX_CONFIGURABLE_SILENCE_MS = 3_000L
     const val END_OF_SPEECH_SILENCE_MS = DEFAULT_END_OF_SPEECH_SILENCE_MS
 
-    /** Migrate the previous pause default to the new 1.5 s default once. */
+    /** Migrate the previous short default to a 2.5 s pause once. */
     fun migratePauseSeconds(storedSeconds: Float?, alreadyMigrated: Boolean): Float {
-        val stored = storedSeconds?.coerceIn(0.5f, 3.0f) ?: 1.5f
-        return if (!alreadyMigrated && storedSeconds != null && storedSeconds <= 1.5f) 1.5f else stored
+        val stored = storedSeconds?.coerceIn(0.5f, 3.0f) ?: 2.5f
+        return if (!alreadyMigrated && (storedSeconds == null || storedSeconds <= 1.5f)) 2.5f else stored
     }
 
     /** Snap the Settings slider to quarter-second increments. */

@@ -35,6 +35,9 @@ object ReminderScheduler {
         require(safeText.isNotBlank())
         val now = ZonedDateTime.now()
         val target = ReminderTimePolicy.target(now, dayOffset, hour, minute)
+        if (!ReminderTimePolicy.isFuture(now, target)) {
+            return "Andha time already pass aagiduchu; reminder schedule pannala. Future time sollunga."
+        }
         val delayMillis = Duration.between(now, target).toMillis().coerceAtLeast(1_000L)
         val id = UUID.randomUUID().toString()
         val workName = "jarvis_reminder_$id"
@@ -89,6 +92,9 @@ internal object ReminderTimePolicy {
         require(dayOffset in 0..30 && hour in 0..23 && minute in 0..59)
         return now.plusDays(dayOffset.toLong()).withHour(hour).withMinute(minute).withSecond(0).withNano(0)
     }
+
+    /** Same-day reminders must not silently become immediate notifications when their time passed. */
+    fun isFuture(now: ZonedDateTime, target: ZonedDateTime): Boolean = target.isAfter(now)
 }
 
 class ReminderNotificationWorker(context: Context, params: WorkerParameters) : Worker(context, params) {

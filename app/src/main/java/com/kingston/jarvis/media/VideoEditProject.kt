@@ -40,7 +40,7 @@ data class VideoEditProject(
     val videoTracks:List<VideoTrack> = emptyList()
 )
 
-data class AudioTrack(val name:String,val clips:List<Uri>)
+data class AudioTrack(val name:String,val clips:List<Uri>,val gain:Float=1f)
 data class VideoTrack(val name:String,val segments:List<VideoSegment>,val offsetMs:Long=0L,val opacity:Float=0.85f,val scale:Float=0.38f)
 data class TimedCaption(
     val text:String,val startMs:Long,val endMs:Long,val animation:String="FADE",val positionX:Float=0f,val positionY:Float=-0.76f,val fontScale:Float=1f,
@@ -212,6 +212,7 @@ object BeatCutPlanner {
 }
 
 object AudioTrackPlanner {
+    fun normalizedGain(gain:Float):Float = if(gain.isFinite()) gain.coerceIn(0f,1f) else 1f
     fun parallelTrackCount(trackClipCounts:List<Int>,legacyClipCount:Int):Int {
         val active=trackClipCounts.count{it>0}
         return if(active>0)active else if(legacyClipCount>0)1 else 0

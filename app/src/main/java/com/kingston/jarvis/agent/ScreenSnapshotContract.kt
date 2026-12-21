@@ -25,3 +25,6 @@ object ScreenSnapshotFingerprint {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 }
+
+/** Distinguishes platform click acceptance from an observable UI transition. */
+enum class AgentTapOutcome { REJECTED, ACCEPTED_NO_VISIBLE_CHANGE, ACCEPTED_VISIBLE_CHANGE }

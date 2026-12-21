@@ -22,10 +22,10 @@ internal fun JarvisPrimaryNavigation(
     val cyan = Color(0xFF00D9FF)
     val muted = Color(0xFF8AA8BE)
     val destinations = listOf(
-        Triple("LIVE", "◉", "Live assistant"),
+        Triple("LIVE", "⌂", "Home"),
         Triple("CHAT", "▤", "Chat"),
-        Triple("VOICE", "♫", "Voice controls"),
-        Triple("WORKSPACE", "▦", "Creator workspace"),
+        Triple("WORKSPACE", "▦", "Workspace"),
+        Triple("SET", "⚙", "Settings"),
     )
 
     NavigationBar(
@@ -48,7 +48,7 @@ internal fun JarvisPrimaryNavigation(
                         color = if (selected) cyan else muted,
                     )
                 },
-                label = { Text(route, maxLines = 1) },
+                label = { Text(description, maxLines = 1) },
                 alwaysShowLabel = true,
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = cyan,

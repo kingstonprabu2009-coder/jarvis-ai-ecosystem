@@ -36,7 +36,7 @@ class EditProjectStore(context:Context){
     fun save(project:VideoEditProject,durable:Boolean=false){
         val clips=encodeSegments(project.segments)
         val sfx=JSONArray().apply{project.sfxUris.forEach{put(it.toString())}}
-        val audioTracks=JSONArray().apply{project.audioTracks.forEach{track->put(JSONObject().put("name",track.name).put("clips",JSONArray().apply{track.clips.forEach{put(it.toString())}}))}}
+        val audioTracks=JSONArray().apply{project.audioTracks.forEach{track->put(JSONObject().put("name",track.name).put("clips",JSONArray().apply{track.clips.forEach{put(it.toString())}}).put("gain",AudioTrackPlanner.normalizedGain(track.gain).toDouble()))}}
         val videoTracks=JSONArray().apply{project.videoTracks.forEach{track->put(JSONObject().put("name",track.name).put("segments",encodeSegments(track.segments)).put("offset_ms",track.offsetMs).put("opacity",track.opacity.toDouble()).put("scale",track.scale.toDouble()))}}
         val json=JSONObject().put("clips",clips).put("sfx",sfx).put("audio_tracks",audioTracks).put("video_tracks",videoTracks).put("beat_bpm",project.beatBpm.toDouble()).put("aspect",project.aspectRatio)
             .put("speed",project.speed.toDouble()).put("speed_ramp",project.speedRamp)
@@ -53,7 +53,7 @@ class EditProjectStore(context:Context){
         val sfx=json.optJSONArray("sfx")?:JSONArray()
         val sfxUris=buildList{for(i in 0 until sfx.length())sfx.optString(i).takeIf{it.isNotBlank()}?.let{add(Uri.parse(it))}}
         val audioJson=json.optJSONArray("audio_tracks")?:JSONArray()
-        val audioTracks=buildList{for(i in 0 until audioJson.length()){val item=audioJson.optJSONObject(i)?:continue;val files=item.optJSONArray("clips")?:JSONArray();val clips=buildList{for(j in 0 until files.length())files.optString(j).takeIf{it.isNotBlank()}?.let{add(Uri.parse(it))}};if(clips.isNotEmpty())add(AudioTrack(item.optString("name","SFX Track ${i+1}"),clips))}}
+        val audioTracks=buildList{for(i in 0 until audioJson.length()){val item=audioJson.optJSONObject(i)?:continue;val files=item.optJSONArray("clips")?:JSONArray();val clips=buildList{for(j in 0 until files.length())files.optString(j).takeIf{it.isNotBlank()}?.let{add(Uri.parse(it))}};if(clips.isNotEmpty())add(AudioTrack(item.optString("name","SFX Track ${i+1}"),clips,AudioTrackPlanner.normalizedGain(item.optDouble("gain",1.0).toFloat())))}}
         val videoJson=json.optJSONArray("video_tracks")?:JSONArray()
         val videoTracks=buildList{for(i in 0 until videoJson.length()){val item=videoJson.optJSONObject(i)?:continue;val trackSegments=decodeSegments(item.optJSONArray("segments")?:JSONArray());if(trackSegments.isNotEmpty())add(VideoTrack(item.optString("name","Video Track ${i+2}"),trackSegments,item.optLong("offset_ms",0L).coerceAtLeast(0L),item.optDouble("opacity",0.85).toFloat().coerceIn(0f,1f),item.optDouble("scale",0.38).toFloat().coerceIn(0.15f,1f)))}}
         VideoEditProject(segments,sfxUris,json.optString("aspect","9:16"),json.optDouble("speed",1.0).toFloat(),json.optBoolean("speed_ramp",false),json.optDouble("saturation",0.0).toFloat(),json.optDouble("lightness",0.0).toFloat(),json.optDouble("hue",0.0).toFloat(),json.optString("title"),json.optString("caption"),json.optBoolean("meesho",true),json.optBoolean("mute_source_audio",true),audioTracks,json.optDouble("beat_bpm",120.0).toFloat(),videoTracks)

@@ -7,6 +7,7 @@ import android.provider.AlarmClock
 import android.provider.Settings
 import android.net.Uri
 import android.provider.ContactsContract
+import android.provider.CalendarContract
 import android.content.pm.PackageManager
 import android.Manifest
 import java.net.URLEncoder
@@ -79,6 +80,7 @@ object DailyVoiceCommandExecutor {
                     if (command.hour == null || command.minute == null) "Reminder time தெளிவாக இல்லை; create pannala."
                     else ReminderScheduler.schedule(app, command.text, command.hour, command.minute, command.dayOffset)
                 }
+                is DailyVoiceCommand.CalendarEvent -> openCalendarEvent(app, command)
                 is DailyVoiceCommand.Remember -> saveNote(prefs, command.text)
                 is DailyVoiceCommand.ListTodos -> listNotes(prefs)
                 is DailyVoiceCommand.ActivitySummary -> if (privateMode) "Private Mode active; activity log save pannala." else activitySummary(prefs)
@@ -93,6 +95,28 @@ object DailyVoiceCommandExecutor {
             appendLog(prefs, safeLabel(command), result)
         }
         return DailyCommandResult(result, sensitive = command is DailyVoiceCommand.ConfirmCall || command is DailyVoiceCommand.ConfirmMessage)
+    }
+
+    /** Opens the user's calendar with a prefilled event; the user reviews and taps Save. */
+    private fun openCalendarEvent(context: Context, command: DailyVoiceCommand.CalendarEvent): String {
+        val zone = java.time.ZoneId.systemDefault()
+        val now = java.time.ZonedDateTime.now(zone)
+        val start = java.time.LocalDate.now(zone).plusDays(command.dayOffset.toLong())
+            .atTime(command.hour, command.minute).atZone(zone)
+        require(start.isAfter(now)) { "Calendar event time must be in the future." }
+        val beginMillis = start.toInstant().toEpochMilli()
+        val endMillis = start.plusMinutes(command.durationMinutes.toLong()).toInstant().toEpochMilli()
+        val intent = Intent(Intent.ACTION_INSERT).apply {
+            data = CalendarContract.Events.CONTENT_URI
+            putExtra(CalendarContract.Events.TITLE, command.title)
+            putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, beginMillis)
+            putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMillis)
+            putExtra(CalendarContract.Events.EVENT_TIMEZONE, zone.id)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        val day = if (command.dayOffset == 0) "today" else "tomorrow"
+        return "Calendar event ready: ${command.title}, $day ${"%02d:%02d".format(command.hour, command.minute)}. Calendar-la review panni Save tap pannunga; naan automatic-ah save pannala."
     }
 
     private data class ContactMatch(val name: String, val number: String)
@@ -201,7 +225,7 @@ object DailyVoiceCommandExecutor {
         if(!message.contains("pending"))prefs.edit().remove("undo_kind").apply();return message
     }
     private fun saveUndo(context:Context,kind:String,value:Int)=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().putString("undo_kind",kind).putInt("undo_value",value).apply()
-    private fun safeLabel(c:DailyVoiceCommand)=when(c){is DailyVoiceCommand.Remember->"note_saved";is DailyVoiceCommand.Alarm->"alarm_requested";is DailyVoiceCommand.Timer->"timer_requested";is DailyVoiceCommand.Reminder->"reminder_requested";is DailyVoiceCommand.Media->"media_${c.operation.name.lowercase()}";is DailyVoiceCommand.PhoneSetting->"settings_${c.setting.name.lowercase()}";is DailyVoiceCommand.ConfirmCall->"call_unavailable";is DailyVoiceCommand.ConfirmMessage->"message_unavailable";is DailyVoiceCommand.QuickAnswer->"search_unavailable";is DailyVoiceCommand.ListTodos->"todo_list_read";is DailyVoiceCommand.ActivitySummary->"activity_summary_read";is DailyVoiceCommand.Undo->"undo_requested";is DailyVoiceCommand.RepeatLast->"repeat_last";DailyVoiceCommand.Stop->"stop"}
+    private fun safeLabel(c:DailyVoiceCommand)=when(c){is DailyVoiceCommand.Remember->"note_saved";is DailyVoiceCommand.Alarm->"alarm_requested";is DailyVoiceCommand.Timer->"timer_requested";is DailyVoiceCommand.Reminder->"reminder_requested";is DailyVoiceCommand.CalendarEvent->"calendar_event_draft_opened";is DailyVoiceCommand.Media->"media_${c.operation.name.lowercase()}";is DailyVoiceCommand.PhoneSetting->"settings_${c.setting.name.lowercase()}";is DailyVoiceCommand.ConfirmCall->"call_unavailable";is DailyVoiceCommand.ConfirmMessage->"message_unavailable";is DailyVoiceCommand.QuickAnswer->"search_unavailable";is DailyVoiceCommand.ListTodos->"todo_list_read";is DailyVoiceCommand.ActivitySummary->"activity_summary_read";is DailyVoiceCommand.Undo->"undo_requested";is DailyVoiceCommand.RepeatLast->"repeat_last";DailyVoiceCommand.Stop->"stop"}
     private fun appendLog(prefs:android.content.SharedPreferences,action:String,result:String){val rows=readArray(prefs.getString(LOG,"[]"));rows.put(JSONObject().put("at",System.currentTimeMillis()).put("action",action).put("result",result.take(120)));while(rows.length()>80)rows.remove(0);prefs.edit().putString(LOG,rows.toString()).apply()}
     private fun activitySummary(prefs:android.content.SharedPreferences):String{val rows=readArray(prefs.getString(LOG,"[]"));if(rows.length()==0)return "இன்னைக்கு JARVIS activity log empty.";val today=java.time.LocalDate.now();val actions=(0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.filter{runCatching{java.time.Instant.ofEpochMilli(it.optLong("at")).atZone(java.time.ZoneId.systemDefault()).toLocalDate()==today}.getOrDefault(false)};return if(actions.isEmpty())"இன்னைக்கு activity எதுவும் பதிவு ஆகலை." else "இன்னைக்கு ${actions.size} action பதிவு: "+actions.takeLast(6).joinToString(", "){it.optString("action")}}
     private fun readArray(raw:String?)=runCatching{JSONArray(raw?:"[]")}.getOrDefault(JSONArray())

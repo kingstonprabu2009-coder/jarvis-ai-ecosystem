@@ -22,6 +22,29 @@ class DailyVoiceCommandParserTest {
         assertEquals("2026-12-20T08:05+05:30[Asia/Kolkata]", target.toString())
     }
 
+    @Test fun rejectsReminderTargetThatAlreadyPassed() {
+        val now = ZonedDateTime.parse("2026-12-19T09:00:00+05:30[Asia/Kolkata]")
+        val passedToday = ReminderTimePolicy.target(now, 0, 8, 30)
+        val futureTomorrow = ReminderTimePolicy.target(now, 1, 8, 30)
+        assertEquals(false, ReminderTimePolicy.isFuture(now, passedToday))
+        assertEquals(true, ReminderTimePolicy.isFuture(now, futureTomorrow))
+    }
+
+    @Test fun parsesExplicitCalendarEventWithoutGuessingDateOrTime() {
+        val command = DailyVoiceCommandParser.parse("Add calendar event Team Review tomorrow at 14:30")
+        assertTrue(command is DailyVoiceCommand.CalendarEvent)
+        command as DailyVoiceCommand.CalendarEvent
+        assertEquals("Team Review", command.title)
+        assertEquals(1, command.dayOffset)
+        assertEquals(14, command.hour)
+        assertEquals(30, command.minute)
+    }
+
+    @Test fun rejectsAmbiguousOrInvalidCalendarEventTime() {
+        assertEquals(null, DailyVoiceCommandParser.parse("add event Team Review tomorrow"))
+        assertEquals(null, DailyVoiceCommandParser.parse("add event Team Review today at 25:90"))
+    }
+
     @Test fun parsesTamilTomorrowReminder() {
         val command = DailyVoiceCommandParser.parse("naalaiku 9 manikku class ninaivu paduthu")
         assertTrue(command is DailyVoiceCommand.Reminder)

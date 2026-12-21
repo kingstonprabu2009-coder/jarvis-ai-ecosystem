@@ -1,6 +1,7 @@
 package com.kingston.jarvis.control
 
 import com.kingston.jarvis.agent.ActionProposal
+import com.kingston.jarvis.agent.AgentToolRegistry
 import com.kingston.jarvis.agent.TaskPlan
 import com.kingston.jarvis.agent.TaskStep
 
@@ -30,8 +31,9 @@ object DeviceCommandTaskPlanner {
 
     fun proposal(command: DeviceCommand): ActionProposal? {
         val risk = AgentPolicyGateway.riskFor(command) ?: return null
+        val tool = AgentToolRegistry.resolve("device.${command.type.name.lowercase()}") ?: return null
         return ActionProposal(
-            toolName = "device.${command.type.name.lowercase()}",
+            toolName = tool.name,
             risk = risk
         )
     }

@@ -13,6 +13,7 @@ fun LiveOrbPanel(
     animationChoice: String,
     onOrbCreated: (OrbView) -> Unit,
     onFrameMetrics: (Float, Int) -> Unit,
+    onOrbTap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
@@ -20,11 +21,13 @@ fun LiveOrbPanel(
             factory = { context -> OrbView(context).also { view ->
                 onOrbCreated(view)
                 view.setFrameListener { ms, fps -> onFrameMetrics(ms, fps) }
+                view.setOnOrbTapListener(onOrbTap)
             } },
             modifier = Modifier.fillMaxSize(),
             update = { view ->
                 onOrbCreated(view)
                 view.setFrameListener { ms, fps -> onFrameMetrics(ms, fps) }
+                view.setOnOrbTapListener(onOrbTap)
                 view.setMode(mode)
                 view.setQualityLevel(when (animationChoice) { "Low" -> 0; "Balanced" -> 1; else -> 2 })
             }

@@ -31,6 +31,11 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
     private var lastSpan = 0f
     private var lastTouchAngle = 0f
     private var touchDownAt = 0L
+    private var touchStartX = 0f
+    private var touchStartY = 0f
+    private var touchMoved = false
+    @Volatile private var onOrbTap: (() -> Unit)? = null
+    fun setOnOrbTapListener(listener: (() -> Unit)?) { onOrbTap = listener }
     init {
         setEGLContextClientVersion(2)
         setEGLConfigChooser(8, 8, 8, 8, 16, 0)
@@ -65,16 +70,18 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                lastX=e.x; lastY=e.y; touchDownAt=e.eventTime
-                lastSpan=0f; renderer.gather=0f; renderer.pulse=1f
+                lastX=e.x; lastY=e.y; touchStartX=e.x; touchStartY=e.y; touchDownAt=e.eventTime
+                touchMoved=false; lastSpan=0f; renderer.gather=0f; renderer.pulse=1f
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                touchMoved=true
                 if(e.pointerCount>=2){lastSpan=pointerSpan(e);lastTouchAngle=pointerAngle(e)}
                 renderer.pulse=1f
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (sqrt((e.x-touchStartX)*(e.x-touchStartX)+(e.y-touchStartY)*(e.y-touchStartY)) > 12f) touchMoved=true
                 if(e.pointerCount>=2){
                     val span=pointerSpan(e).coerceAtLeast(1f)
                     val touchAngle=pointerAngle(e)
@@ -110,10 +117,12 @@ class OrbView(context: Context) : GLSurfaceView(context), SensorEventListener {
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                val tap = !touchMoved && e.eventTime-touchDownAt < 400L
                 renderer.gather=if(e.eventTime-touchDownAt>=480L)1f else 0f
                 renderer.pulse=1f
                 renderer.burst=1f
                 lastSpan=0f
+                if (tap) onOrbTap?.invoke()
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {

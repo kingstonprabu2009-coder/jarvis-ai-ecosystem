@@ -5,6 +5,7 @@ sealed class DailyVoiceCommand {
     data class Alarm(val hour: Int, val minute: Int, val label: String = "JARVIS") : DailyVoiceCommand()
     data class Timer(val minutes: Int, val seconds: Int = 0) : DailyVoiceCommand()
     data class Reminder(val text: String, val hour: Int? = null, val minute: Int? = null, val dayOffset: Int = 1) : DailyVoiceCommand()
+    data class CalendarEvent(val title: String, val dayOffset: Int, val hour: Int, val minute: Int, val durationMinutes: Int = 60) : DailyVoiceCommand()
     data class Remember(val text: String) : DailyVoiceCommand()
     data object ListTodos : DailyVoiceCommand()
     data object Undo : DailyVoiceCommand()
@@ -37,6 +38,17 @@ object DailyVoiceCommandParser {
         if (s in setOf("thirumba sollu", "repeat that", "say that again", "மீண்டும் சொல்லு", "திரும்ப சொல்லு")) return DailyVoiceCommand.RepeatLast
         if (s.contains("innaiku enna pannina") || s.contains("what did you do today") || s.contains("இன்னைக்கு என்ன பண்ணின")) return DailyVoiceCommand.ActivitySummary
         if (s in setOf("naalaiku enna velai", "what are my tasks tomorrow", "என்ன வேலை")) return DailyVoiceCommand.ListTodos
+
+        // Explicit date + 24-hour time only: never guess a calendar date or silently save.
+        Regex("^(?:add calendar event|calendar event|add event)\\s+(.+?)\\s+(today|tomorrow|innaiku|naalaiku)\\s+(?:at|mani|manikku)\\s+([0-9]{1,2}):([0-9]{2})$", RegexOption.IGNORE_CASE).matchEntire(raw)?.let {
+            val title = it.groupValues[1].trim()
+            val dayOffset = if (it.groupValues[2].lowercase() in setOf("today", "innaiku")) 0 else 1
+            val hour = it.groupValues[3].toIntOrNull() ?: -1
+            val minute = it.groupValues[4].toIntOrNull() ?: -1
+            if (title.isNotBlank() && hour in 0..23 && minute in 0..59) {
+                return DailyVoiceCommand.CalendarEvent(title.take(120), dayOffset, hour, minute)
+            }
+        }
 
         Regex("^(?:([0-9]{1,2})\\s*)?(?:nimisham|minutes?|mins?)\\s*(?:timer|таймер)?\\s*(?:vai|set|start)?$").matchEntire(s)?.let {
             val n = it.groupValues[1].toIntOrNull() ?: return null

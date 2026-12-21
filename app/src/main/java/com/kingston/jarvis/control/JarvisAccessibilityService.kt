@@ -27,12 +27,14 @@ class JarvisAccessibilityService:AccessibilityService(){
  @Volatile private var lastExternalPackageAt:Long=0L
  private var cursorOverlay:JarvisCursorOverlay?=null
  enum class DashboardStep { FOUND, TARGET_TAPPED, NAVIGATION_TAPPED, NOT_FOUND, BLOCKED }
- override fun onServiceConnected(){super.onServiceConnected();active=this;cursorOverlay=JarvisCursorOverlay(this);com.kingston.jarvis.media.CapCutCoreRunner.onAccessibilityWindowChanged();com.kingston.jarvis.media.CapCutCoreRunner.resume(this)}
+ override fun onServiceConnected(){super.onServiceConnected();active=this;cursorOverlay=JarvisCursorOverlay(this);com.kingston.jarvis.media.CapCutCoreRunner.onAccessibilityWindowChanged();com.kingston.jarvis.media.CapCutCoreRunner.resume(this);if(com.kingston.jarvis.voice.LiveSessionRuntime.isActive&&cursorEnabledInSettings())setLiveCursorActive(true)}
  override fun onDestroy(){cursorOverlay?.hide();cursorOverlay=null;if(active===this)active=null;super.onDestroy()}
  /** Shows a short, non-interactive target marker using the system-owned accessibility overlay window. */
- fun showActionCursor(x:Int,y:Int,label:String="JARVIS"){if(!isSafeWindow())return;cursorOverlay?.show(x,y,label)}
+ private fun cursorEnabledInSettings():Boolean=getSharedPreferences("jarvis_settings_v1",MODE_PRIVATE).getBoolean("live_cursor_enabled",true)
+ fun setLiveCursorActive(enabled:Boolean){if(!enabled||!cursorEnabledInSettings()){cursorOverlay?.hide();return};if(!isSafeWindow()){cursorOverlay?.hide();return};val dm=resources.displayMetrics;cursorOverlay?.setLiveActive(true,dm.widthPixels/2,dm.heightPixels/2,"JARVIS LIVE")}
+ fun showActionCursor(x:Int,y:Int,label:String="JARVIS"){if(!cursorEnabledInSettings()||!isSafeWindow())return;cursorOverlay?.show(x,y,label)}
  private val heldVolumeKeys=mutableSetOf<Int>()
- override fun onAccessibilityEvent(event:AccessibilityEvent?){if(event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,AccessibilityEvent.TYPE_WINDOWS_CHANGED))com.kingston.jarvis.media.CapCutCoreRunner.onAccessibilityWindowChanged();val pkg=event?.packageName?.toString()?:return;if(SafetyPolicy.isBlockedPackage(pkg)){blockedWindow=true;lastExternalPackage=null;lastExternalPackageAt=0L;return};if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){blockedWindow=false;if(pkg!=packageName){lastExternalPackage=pkg;lastExternalPackageAt=SystemClock.elapsedRealtime()}};if(com.kingston.jarvis.control.WatchLearnStore.isActive(this)&&!SafetyPolicy.isBlockedPackage(pkg)&&isSafeWindow()){val root=rootInActiveWindow;if(root!=null){val text=StringBuilder();collectText(root,text);com.kingston.jarvis.control.WatchLearnStore.captureVisibleText(this,text.toString(),event.eventType)}}}
+ override fun onAccessibilityEvent(event:AccessibilityEvent?){if(event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,AccessibilityEvent.TYPE_WINDOWS_CHANGED))com.kingston.jarvis.media.CapCutCoreRunner.onAccessibilityWindowChanged();val pkg=event?.packageName?.toString()?:return;if(SafetyPolicy.isBlockedPackage(pkg)){blockedWindow=true;cursorOverlay?.hide();lastExternalPackage=null;lastExternalPackageAt=0L;return};if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){blockedWindow=false;if(pkg!=packageName){lastExternalPackage=pkg;lastExternalPackageAt=SystemClock.elapsedRealtime()};if(com.kingston.jarvis.voice.LiveSessionRuntime.isActive&&cursorEnabledInSettings())setLiveCursorActive(true)};if(com.kingston.jarvis.control.WatchLearnStore.isActive(this)&&!SafetyPolicy.isBlockedPackage(pkg)&&isSafeWindow()){val root=rootInActiveWindow;if(root!=null){val text=StringBuilder();collectText(root,text);com.kingston.jarvis.control.WatchLearnStore.captureVisibleText(this,text.toString(),event.eventType)}}}
  override fun onInterrupt(){blockedWindow=true;cursorOverlay?.hide()}
  fun canControlCurrentWindow():Boolean=isSafeWindow()
  fun stopWatchLearn(){com.kingston.jarvis.media.CapCutCoreRunner.stopActive();com.kingston.jarvis.control.WatchLearnStore.stop(this)}
@@ -241,15 +243,13 @@ class JarvisAccessibilityService:AccessibilityService(){
   * Executes only against the exact fresh snapshot supplied by the planner.
   * Rejects stale windows, changed content, ambiguous labels and protected screens.
   */
- fun tapAgentTargetIfFresh(expected:ScreenSnapshotRef,label:String):Boolean{
-  if(label.isBlank()||label.length>160||!expected.isUsable()||!isSafeWindow())return false
+ fun tapAgentTargetIfFresh(expected:ScreenSnapshotRef,label:String):com.kingston.jarvis.agent.AgentTapOutcome{
+  if(label.isBlank()||label.length>160||!expected.isUsable()||!isSafeWindow())return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
   val age=SystemClock.elapsedRealtime()-expected.capturedAtElapsedMs
-  if(age !in 0L..5_000L)return false
-  val before=captureAgentSnapshot()?:return false
-  if(before.ref.packageName!=expected.packageName||
-   before.ref.windowId!=expected.windowId||
-   before.ref.fingerprint!=expected.fingerprint)return false
-  val root=rootInActiveWindow?:return false
+  if(age !in 0L..5_000L)return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
+  val before=captureAgentSnapshot()?:return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
+  if(before.ref.packageName!=expected.packageName||before.ref.windowId!=expected.windowId||before.ref.fingerprint!=expected.fingerprint)return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
+  val root=rootInActiveWindow?:return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
   val matches=mutableListOf<AccessibilityNodeInfo>()
   fun find(node:AccessibilityNodeInfo){
    if(!node.isVisibleToUser||!node.isEnabled||!node.isClickable||node.isPassword)return
@@ -257,10 +257,10 @@ class JarvisAccessibilityService:AccessibilityService(){
    for(i in 0 until node.childCount)node.getChild(i)?.let(::find)
   }
   find(root)
-  if(matches.size!=1||!isSafeWindow())return false
-  val current=captureAgentSnapshot()?:return false
-  if(current.ref.fingerprint!=expected.fingerprint)return false
-  val freshRoot=rootInActiveWindow?:return false
+  if(matches.size!=1||!isSafeWindow())return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
+  val current=captureAgentSnapshot()?:return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
+  if(current.ref.fingerprint!=expected.fingerprint)return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
+  val freshRoot=rootInActiveWindow?:return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
   val freshMatches=mutableListOf<AccessibilityNodeInfo>()
   fun findFresh(node:AccessibilityNodeInfo){
    if(!node.isVisibleToUser||!node.isEnabled||!node.isClickable||node.isPassword)return
@@ -268,12 +268,19 @@ class JarvisAccessibilityService:AccessibilityService(){
    for(i in 0 until node.childCount)node.getChild(i)?.let(::findFresh)
   }
   findFresh(freshRoot)
-  val target=freshMatches.singleOrNull()?:return false
+  val target=freshMatches.singleOrNull()?:return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
   val targetBounds=android.graphics.Rect().also{target.getBoundsInScreen(it)}
   showActionCursor(targetBounds.centerX(),targetBounds.centerY(),"Tap: ${label.take(24)}")
-  val accepted=target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-  if(!accepted)return false
-  return isSafeWindow()
+  if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
+  // Accessibility events may arrive just after ACTION_CLICK. Observe briefly without
+  // treating the click acknowledgement itself as proof that the requested effect happened.
+  repeat(4){
+   SystemClock.sleep(60L)
+   if(!isSafeWindow())return com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
+   val after=captureAgentSnapshot()
+   if(after!=null && after.ref.fingerprint!=expected.fingerprint)return com.kingston.jarvis.agent.AgentTapOutcome.ACCEPTED_VISIBLE_CHANGE
+  }
+  return if(isSafeWindow())com.kingston.jarvis.agent.AgentTapOutcome.ACCEPTED_NO_VISIBLE_CHANGE else com.kingston.jarvis.agent.AgentTapOutcome.REJECTED
  }
 
  fun safeTap(text:String):Boolean{if(!isSafeWindow()||SafetyPolicy.isFinancialIntent(text)||SafetyPolicy.isRestrictedIntent(text)||SafetyPolicy.isPasswordScreen(null,text))return false;val root=rootInActiveWindow?:return false;val node=root.findAccessibilityNodeInfosByText(text).firstOrNull{it.isVisibleToUser&&it.isClickable&&it.isEnabled}?:return false;val bounds=android.graphics.Rect().also{node.getBoundsInScreen(it)};showActionCursor(bounds.centerX(),bounds.centerY(),"Tap: ${text.take(24)}");val accepted=node.performAction(AccessibilityNodeInfo.ACTION_CLICK);return accepted&&isSafeWindow()}
@@ -340,9 +347,9 @@ class JarvisAccessibilityService:AccessibilityService(){
   collectText(root,out)
   return pkg to out.toString().take(12000)
  }
- fun safeScroll(direction:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val action=when(direction.lowercase()){ "forward","down"->AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;"backward","up"->AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;else->return false };val accepted=findScrollable(root,action);return accepted&&isSafeWindow()}
+ fun safeScroll(direction:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val action=when(direction.lowercase()){ "forward","down"->AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;"backward","up"->AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;else->return false };val target=findScrollableNode(root)?:return false;if(!isSafeWindow())return false;val bounds=android.graphics.Rect().also{target.getBoundsInScreen(it)};if(!bounds.isEmpty)showActionCursor(bounds.centerX(),bounds.centerY(),"Scroll");val accepted=target.performAction(action);return accepted&&isSafeWindow()}
  fun safeType(text:String):Boolean{if(!isSafeWindow()||text.length>4000||SafetyPolicy.isFinancialIntent(text)||SafetyPolicy.isRestrictedIntent(text))return false;val root=rootInActiveWindow?:return false;val field=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?:findEditable(root)?.also{it.performAction(AccessibilityNodeInfo.ACTION_FOCUS)}?:return false;if(!field.isEditable||field.isPassword)return false;val bounds=android.graphics.Rect().also{field.getBoundsInScreen(it)};showActionCursor(bounds.centerX(),bounds.centerY(),"Typing");val accepted=field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text)});return accepted&&isSafeWindow()}
- fun safeSwipe(x1:Float,y1:Float,x2:Float,y2:Float,durationMs:Long=350):Boolean{if(!isSafeWindow())return false;if(listOf(x1,y1,x2,y2).any{it !in 0f..1f})return false;val w=resources.displayMetrics.widthPixels.toFloat();val h=resources.displayMetrics.heightPixels.toFloat();showActionCursor((x2*w).toInt(),(y2*h).toInt(),"Swipe");val path=Path().apply{moveTo(x1*w,y1*h);lineTo(x2*w,y2*h)};val stroke=GestureDescription.StrokeDescription(path,0,durationMs.coerceIn(100,1200));return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(),null,null)}
+ fun safeSwipe(x1:Float,y1:Float,x2:Float,y2:Float,durationMs:Long=350):Boolean{if(!isSafeWindow())return false;if(listOf(x1,y1,x2,y2).any{it !in 0f..1f})return false;val w=resources.displayMetrics.widthPixels.toFloat();val h=resources.displayMetrics.heightPixels.toFloat();val path=Path().apply{moveTo(x1*w,y1*h);lineTo(x2*w,y2*h)};val duration=durationMs.coerceIn(100,1200);val stroke=GestureDescription.StrokeDescription(path,0,duration);val accepted=dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(),null,null);if(accepted&&cursorEnabledInSettings())cursorOverlay?.animateSwipe((x1*w).toInt(),(y1*h).toInt(),(x2*w).toInt(),(y2*h).toInt(),duration.toLong());return accepted}
  fun safeBack():Boolean{if(!isSafeWindow())return false;return performGlobalAction(GLOBAL_ACTION_BACK)}
  fun safeHome():Boolean{if(!isSafeWindow())return false;return performGlobalAction(GLOBAL_ACTION_HOME)}
  fun safeRecents():Boolean{if(!isSafeWindow())return false;return performGlobalAction(GLOBAL_ACTION_RECENTS)}
@@ -352,7 +359,7 @@ class JarvisAccessibilityService:AccessibilityService(){
  fun safeOpenApp(packageName:String):Boolean{if(!isSafeWindow()||SafetyPolicy.isBlockedPackage(packageName))return false;val launch=packageManager.getLaunchIntentForPackage(packageName)?:return false;launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);return try{startActivity(launch);true}catch(_:Exception){false}}
  private fun isSafeWindow():Boolean{if(blockedWindow)return false;val root=rootInActiveWindow?:return false;if(SafetyPolicy.isBlockedPackage(root.packageName?.toString())||containsProtectedScreen(root))return false;return true}
  private fun collectText(n:AccessibilityNodeInfo,out:StringBuilder){if(n.isPassword)return;val value=n.text?.toString()?.trim().orEmpty();if(value.isNotEmpty())out.append(value).append('\n');val desc=n.contentDescription?.toString()?.trim().orEmpty();if(desc.isNotEmpty()&&desc!=value)out.append(desc).append('\n');for(i in 0 until n.childCount)n.getChild(i)?.let{collectText(it,out)}}
- private fun findScrollable(n:AccessibilityNodeInfo,action:Int):Boolean{if(n.isVisibleToUser&&n.isScrollable&&n.isEnabled&&n.performAction(action))return true;for(i in 0 until n.childCount){val child=n.getChild(i)?:continue;if(findScrollable(child,action))return true};return false}
+ private fun findScrollableNode(n:AccessibilityNodeInfo):AccessibilityNodeInfo?{if(n.isVisibleToUser&&n.isScrollable&&n.isEnabled)return n;for(i in 0 until n.childCount){val child=n.getChild(i)?:continue;findScrollableNode(child)?.let{return it}};return null}
  override fun onKeyEvent(event:KeyEvent):Boolean{val key=event.keyCode;if(key!=KeyEvent.KEYCODE_VOLUME_UP&&key!=KeyEvent.KEYCODE_VOLUME_DOWN)return false;if(event.action==KeyEvent.ACTION_DOWN){heldVolumeKeys.add(key);if(heldVolumeKeys.contains(KeyEvent.KEYCODE_VOLUME_UP)&&heldVolumeKeys.contains(KeyEvent.KEYCODE_VOLUME_DOWN)){disableSelf();heldVolumeKeys.clear();return true}}else if(event.action==KeyEvent.ACTION_UP){heldVolumeKeys.remove(key)};return false}
  private fun containsProtectedScreen(n:AccessibilityNodeInfo):Boolean{if(n.isPassword||SafetyPolicy.isProtectedScreen(n.className,n.text,n.contentDescription))return true;for(i in 0 until n.childCount)if(n.getChild(i)?.let{containsProtectedScreen(it)}==true)return true;return false}
 }
