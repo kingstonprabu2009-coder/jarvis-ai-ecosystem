@@ -76,3 +76,9 @@ Collect a small daily digest from free, public, unauthenticated Tamil-language R
 - RSS endpoint live-fetch, notification delivery and WorkManager timing on the physical phone: NOT TESTED.
 
 - Notification channel hardened to silent/low priority to avoid interrupting active phone use; GitHub CI verification pending.
+
+## Alternatives and notification hardening update
+
+- Ten RSS/news alternatives reviewed before further implementation: `docs/DAILY_NEWS_ALTERNATIVES_2026-12-21.md`. GPL/AGPL projects were analysis-only; no code or dependency reused.
+- Current local notification diff uses a new silent channel ID, `IMPORTANCE_LOW`, no sound/vibration/lights/badge, and low-priority silent/only-alert-once notification settings.
+- This final notification hardening change is pending the third and final allowed Daily News CI run. No phone runtime claim is made.
