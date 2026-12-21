@@ -101,8 +101,7 @@ object DailyVoiceCommandExecutor {
     private fun openCalendarEvent(context: Context, command: DailyVoiceCommand.CalendarEvent): String {
         val zone = java.time.ZoneId.systemDefault()
         val now = java.time.ZonedDateTime.now(zone)
-        val start = java.time.LocalDate.now(zone).plusDays(command.dayOffset.toLong())
-            .atTime(command.hour, command.minute).atZone(zone)
+        val start = ReminderTimePolicy.target(now, command.dayOffset, command.hour, command.minute)
         require(start.isAfter(now)) { "Calendar event time must be in the future." }
         val beginMillis = start.toInstant().toEpochMilli()
         val endMillis = start.plusMinutes(command.durationMinutes.toLong()).toInstant().toEpochMilli()

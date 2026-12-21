@@ -34,7 +34,8 @@ object ReminderScheduler {
         val safeText = text.trim().take(120)
         require(safeText.isNotBlank())
         val now = ZonedDateTime.now()
-        val target = ReminderTimePolicy.target(now, dayOffset, hour, minute)
+        val target = try { ReminderTimePolicy.target(now, dayOffset, hour, minute) }
+        catch (_: IllegalArgumentException) { return "Andha local time DST change nala exist aagala; vera time choose pannunga." }
         if (!ReminderTimePolicy.isFuture(now, target)) {
             return "Andha time already pass aagiduchu; reminder schedule pannala. Future time sollunga."
         }
@@ -90,7 +91,11 @@ object ReminderScheduler {
 internal object ReminderTimePolicy {
     fun target(now: ZonedDateTime, dayOffset: Int, hour: Int, minute: Int): ZonedDateTime {
         require(dayOffset in 0..30 && hour in 0..23 && minute in 0..59)
-        return now.plusDays(dayOffset.toLong()).withHour(hour).withMinute(minute).withSecond(0).withNano(0)
+        val localTarget = now.toLocalDate().plusDays(dayOffset.toLong()).atTime(hour, minute)
+        val validOffsets = now.zone.rules.getValidOffsets(localTarget)
+        require(validOffsets.isNotEmpty()) { "Selected local time does not exist because of a daylight-saving transition." }
+        // During an overlap, choose the earlier valid offset deterministically.
+        return ZonedDateTime.ofLocal(localTarget, now.zone, validOffsets.first())
     }
 
     /** Same-day reminders must not silently become immediate notifications when their time passed. */

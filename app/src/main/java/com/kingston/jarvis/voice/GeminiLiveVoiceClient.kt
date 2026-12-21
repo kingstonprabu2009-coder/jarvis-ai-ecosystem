@@ -700,7 +700,7 @@ class GeminiLiveVoiceClient(
                         val firstPlayedAt = android.os.SystemClock.elapsedRealtime()
                         val latency = firstPlayedAt - (turn.micEndedAt ?: turn.startedAt)
                         val speechEndLatency = turn.speechEndAt?.let { firstPlayedAt-it } ?: -1L
-                        LiveDiagnosticsLog.record("first_audio_written", "mic_end_to_first_audio_write_ms=$latency speech_end_to_first_audio_write_ms=$speechEndLatency mic_start_to_audio_write_ms=${firstPlayedAt-turn.startedAt}")
+                        LiveDiagnosticsLog.record("first_audio_written", "mic_end_to_first_audio_write_ms=$latency target_ms=1500 target_met=${latency in 0L..1500L} speech_end_to_first_audio_write_ms=$speechEndLatency mic_start_to_audio_write_ms=${firstPlayedAt-turn.startedAt}")
                         main.post { if (isCurrent(turn)) turn.onFirstAudio(latency) }
                     }
                 }

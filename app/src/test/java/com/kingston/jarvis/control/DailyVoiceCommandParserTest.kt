@@ -30,6 +30,19 @@ class DailyVoiceCommandParserTest {
         assertEquals(true, ReminderTimePolicy.isFuture(now, futureTomorrow))
     }
 
+    @Test fun daylightSavingGapIsRejectedAndOverlapUsesFirstValidOffset() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        val beforeGap = ZonedDateTime.parse("2026-03-08T00:30:00-05:00[America/New_York]")
+        try {
+            ReminderTimePolicy.target(beforeGap, 0, 2, 30)
+            throw AssertionError("Nonexistent local time must be rejected")
+        } catch (_: IllegalArgumentException) { }
+        val beforeOverlap = ZonedDateTime.parse("2026-11-01T00:30:00-04:00[America/New_York]")
+        val overlap = ReminderTimePolicy.target(beforeOverlap, 0, 1, 30)
+        assertEquals(java.time.ZoneOffset.ofHours(-4), overlap.offset)
+        assertEquals(zone, overlap.zone)
+    }
+
     @Test fun parsesExplicitCalendarEventWithoutGuessingDateOrTime() {
         val command = DailyVoiceCommandParser.parse("Add calendar event Team Review tomorrow at 14:30")
         assertTrue(command is DailyVoiceCommand.CalendarEvent)
