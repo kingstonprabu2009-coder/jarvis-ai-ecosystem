@@ -3065,11 +3065,28 @@ private fun VideoEditorScreen(
             Text("FULL TIMELINE PREVIEW · ${editProject.segments.size} clips · cuts / captions / transition motion",color=cyan,fontSize=9.sp)
             HardwareVideoTimelinePreview(editProject.segments,editProject.meeshoMode||editProject.muteSourceAudio,onPositionChanged={index,position->if(index==0)previewPlayheadMs=segment.startMs+position})
         }
+        Text("AUDIO EXPORT MIX · MUTE always wins · multiple SOLO tracks play together · preview mix not claimed",color=cyan,fontSize=9.sp)
         AudioTrackPlanner.effectiveTracks(editProject).forEachIndexed{trackIndex,track->
             Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(8.dp)).padding(8.dp)){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text("${track.name} · ${track.clips.size} clip(s) · parallel from start",color=Color.White,fontSize=10.sp,modifier=Modifier.weight(1f))
                     TextButton(onClick={val remaining=AudioTrackPlanner.effectiveTracks(editProject).filterIndexed{index,_->index!=trackIndex};onUpdateProject(editProject.copy(audioTracks=remaining,sfxUris=remaining.flatMap{it.clips}))}){Text("REMOVE",color=cyan,fontSize=9.sp)}
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    OutlinedButton(onClick={
+                        val tracks=AudioTrackPlanner.effectiveTracks(editProject).toMutableList()
+                        tracks[trackIndex]=track.copy(muted=!track.muted)
+                        onUpdateProject(editProject.copy(audioTracks=tracks,sfxUris=tracks.flatMap{it.clips}))
+                    },modifier=Modifier.weight(1f)){
+                        Text(if(track.muted)"UNMUTE" else "MUTE",color=if(track.muted)Color(0xFFFFC36A) else cyan,fontSize=9.sp)
+                    }
+                    OutlinedButton(onClick={
+                        val tracks=AudioTrackPlanner.effectiveTracks(editProject).toMutableList()
+                        tracks[trackIndex]=track.copy(soloed=!track.soloed)
+                        onUpdateProject(editProject.copy(audioTracks=tracks,sfxUris=tracks.flatMap{it.clips}))
+                    },modifier=Modifier.weight(1f)){
+                        Text(if(track.soloed)"SOLO ON" else "SOLO",color=if(track.soloed)Color(0xFF72E6C1) else cyan,fontSize=9.sp)
+                    }
                 }
                 val gain=AudioTrackPlanner.normalizedGain(track.gain)
                 Row(verticalAlignment=Alignment.CenterVertically){

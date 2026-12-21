@@ -132,7 +132,7 @@ class VideoEditor(private val context:Context){
             return
         }
         val exportStartedAtMs=SystemClock.elapsedRealtime()
-        val audioTracks=AudioTrackPlanner.effectiveTracks(project)
+        val audioTracks=AudioTrackPlanner.audibleTracks(AudioTrackPlanner.effectiveTracks(project))
         val audioMixGains=AudioTrackPlanner.safeMixGains(audioTracks)
         val audioWarnings=mutableListOf<String>()
         val overlays=mutableListOf<Pair<BitmapOverlay,Bitmap>>()

@@ -41,7 +41,7 @@ data class VideoEditProject(
     val vfxGraphs:List<VfxGraph> = emptyList()
 )
 
-data class AudioTrack(val name:String,val clips:List<Uri>,val gain:Float=1f,val fadeInMs:Long=0L,val fadeOutMs:Long=0L)
+data class AudioTrack(val name:String,val clips:List<Uri>,val gain:Float=1f,val fadeInMs:Long=0L,val fadeOutMs:Long=0L,val muted:Boolean=false,val soloed:Boolean=false)
 data class VideoTrack(val name:String,val segments:List<VideoSegment>,val offsetMs:Long=0L,val opacity:Float=0.85f,val scale:Float=0.38f)
 data class TimedCaption(
     val text:String,val startMs:Long,val endMs:Long,val animation:String="FADE",val positionX:Float=0f,val positionY:Float=-0.76f,val fontScale:Float=1f,
@@ -214,6 +214,11 @@ object BeatCutPlanner {
 
 object AudioTrackPlanner {
     fun normalizedGain(gain:Float):Float = if(gain.isFinite()) gain.coerceIn(0f,1f) else 1f
+    /** Mute always wins. If any track is soloed, only unmuted soloed tracks remain audible. */
+    fun audibleTracks(tracks:List<AudioTrack>):List<AudioTrack> {
+        val hasSolo=tracks.any{it.soloed}
+        return tracks.filter{!it.muted&&(!hasSolo||it.soloed)}
+    }
     /** Conservative master headroom for parallel tracks; keeps the sum of track peaks at or below unity. */
     fun safeMixGains(tracks:List<AudioTrack>):List<Float> = safeMixGainsFromLevels(tracks.map{it.gain})
     fun safeMixGainsFromLevels(levels:List<Float>):List<Float> {
