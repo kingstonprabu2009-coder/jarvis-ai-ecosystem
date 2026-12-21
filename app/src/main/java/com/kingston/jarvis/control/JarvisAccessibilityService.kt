@@ -31,11 +31,44 @@ class JarvisAccessibilityService:AccessibilityService(){
  override fun onDestroy(){com.kingston.jarvis.control.HologramOverlayService.setSensitiveScreen(true);cursorOverlay?.hide();cursorOverlay=null;if(active===this)active=null;super.onDestroy()}
  /** Shows a short, non-interactive target marker using the system-owned accessibility overlay window. */
  private fun cursorEnabledInSettings():Boolean=getSharedPreferences("jarvis_settings_v1",MODE_PRIVATE).getBoolean("live_cursor_enabled",true)
- fun setLiveCursorActive(enabled:Boolean){if(!enabled||!cursorEnabledInSettings()){cursorOverlay?.hide();return};if(!isSafeWindow()){cursorOverlay?.hide();return};val dm=resources.displayMetrics;cursorOverlay?.setLiveActive(true,dm.widthPixels/2,dm.heightPixels/2,"JARVIS LIVE")}
- fun showActionCursor(x:Int,y:Int,label:String="JARVIS"){if(!cursorEnabledInSettings()||!isSafeWindow())return;cursorOverlay?.show(x,y,label)}
+ fun setLiveCursorActive(enabled:Boolean){
+  val shouldShow=LiveCursorVisibilityPolicy.shouldKeepVisible(enabled,cursorEnabledInSettings(),isSafeWindow())
+  if(!shouldShow){cursorOverlay?.hide();return}
+  val dm=resources.displayMetrics
+  cursorOverlay?.setLiveActive(true,dm.widthPixels/2,dm.heightPixels/2,"JARVIS LIVE")
+ }
+ fun showActionCursor(x:Int,y:Int,label:String="JARVIS"){
+  val dm=resources.displayMetrics
+  if(!LiveCursorVisibilityPolicy.canShowActionTarget(cursorEnabledInSettings(),isSafeWindow(),x,y,dm.widthPixels,dm.heightPixels))return
+  cursorOverlay?.show(x,y,label)
+ }
  private val heldVolumeKeys=mutableSetOf<Int>()
- override fun onAccessibilityEvent(event:AccessibilityEvent?){if(event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,AccessibilityEvent.TYPE_WINDOWS_CHANGED))com.kingston.jarvis.media.CapCutCoreRunner.onAccessibilityWindowChanged();val pkg=event?.packageName?.toString()?:return;if(SafetyPolicy.isBlockedPackage(pkg)){blockedWindow=true;com.kingston.jarvis.control.HologramOverlayService.setSensitiveScreen(true);cursorOverlay?.hide();lastExternalPackage=null;lastExternalPackageAt=0L;return};if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){blockedWindow=false;if(pkg!=packageName){lastExternalPackage=pkg;lastExternalPackageAt=SystemClock.elapsedRealtime()};if(com.kingston.jarvis.voice.LiveSessionRuntime.isActive&&cursorEnabledInSettings())setLiveCursorActive(true)};com.kingston.jarvis.control.HologramOverlayService.setSensitiveScreen(!isSafeWindow());if(com.kingston.jarvis.control.WatchLearnStore.isActive(this)&&!SafetyPolicy.isBlockedPackage(pkg)&&isSafeWindow()){val root=rootInActiveWindow;if(root!=null){val text=StringBuilder();collectText(root,text);com.kingston.jarvis.control.WatchLearnStore.captureVisibleText(this,text.toString(),event.eventType)}}}
+ override fun onAccessibilityEvent(event:AccessibilityEvent?){
+  if(event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,AccessibilityEvent.TYPE_WINDOWS_CHANGED))com.kingston.jarvis.media.CapCutCoreRunner.onAccessibilityWindowChanged()
+  val pkg=event?.packageName?.toString()?:return
+  if(SafetyPolicy.isBlockedPackage(pkg)){
+   blockedWindow=true
+   com.kingston.jarvis.control.HologramOverlayService.setSensitiveScreen(true)
+   cursorOverlay?.hide()
+   lastExternalPackage=null
+   lastExternalPackageAt=0L
+   return
+  }
+  if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){
+   blockedWindow=false
+   if(pkg!=packageName){lastExternalPackage=pkg;lastExternalPackageAt=SystemClock.elapsedRealtime()}
+   if(com.kingston.jarvis.voice.LiveSessionRuntime.isActive&&cursorEnabledInSettings())setLiveCursorActive(true)
+  }
+  val safeWindow=isSafeWindow()
+  com.kingston.jarvis.control.HologramOverlayService.setSensitiveScreen(!safeWindow)
+  if(!safeWindow)cursorOverlay?.hide()
+  if(com.kingston.jarvis.control.WatchLearnStore.isActive(this)&&safeWindow){
+   val root=rootInActiveWindow
+   if(root!=null){val text=StringBuilder();collectText(root,text);com.kingston.jarvis.control.WatchLearnStore.captureVisibleText(this,text.toString(),event.eventType)}
+  }
+ }
  override fun onInterrupt(){blockedWindow=true;com.kingston.jarvis.control.HologramOverlayService.setSensitiveScreen(true);cursorOverlay?.hide()}
+ override fun onUnbind(intent:Intent?):Boolean{cursorOverlay?.hide();cursorOverlay=null;if(active===this)active=null;return super.onUnbind(intent)}
  fun canControlCurrentWindow():Boolean=isSafeWindow()
  fun stopWatchLearn(){com.kingston.jarvis.media.CapCutCoreRunner.stopActive();com.kingston.jarvis.control.WatchLearnStore.stop(this)}
  /** Read-only CapCut accessibility snapshot; no screen is opened and no tap is performed. */
@@ -365,7 +398,17 @@ class JarvisAccessibilityService:AccessibilityService(){
  }
  fun safeScroll(direction:String):Boolean{if(!isSafeWindow())return false;val root=rootInActiveWindow?:return false;val action=when(direction.lowercase()){ "forward","down"->AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;"backward","up"->AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;else->return false };val target=findScrollableNode(root)?:return false;if(!isSafeWindow())return false;val bounds=android.graphics.Rect().also{target.getBoundsInScreen(it)};if(!bounds.isEmpty)showActionCursor(bounds.centerX(),bounds.centerY(),"Scroll");val accepted=target.performAction(action);return accepted&&isSafeWindow()}
  fun safeType(text:String):Boolean{if(!isSafeWindow()||text.length>4000||SafetyPolicy.isFinancialIntent(text)||SafetyPolicy.isRestrictedIntent(text))return false;val root=rootInActiveWindow?:return false;val field=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?:findEditable(root)?.also{it.performAction(AccessibilityNodeInfo.ACTION_FOCUS)}?:return false;if(!field.isEditable||field.isPassword)return false;val bounds=android.graphics.Rect().also{field.getBoundsInScreen(it)};showActionCursor(bounds.centerX(),bounds.centerY(),"Typing");val accepted=field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text)});return accepted&&isSafeWindow()}
- fun safeSwipe(x1:Float,y1:Float,x2:Float,y2:Float,durationMs:Long=350):Boolean{if(!isSafeWindow())return false;if(listOf(x1,y1,x2,y2).any{it !in 0f..1f})return false;val w=resources.displayMetrics.widthPixels.toFloat();val h=resources.displayMetrics.heightPixels.toFloat();val path=Path().apply{moveTo(x1*w,y1*h);lineTo(x2*w,y2*h)};val duration=durationMs.coerceIn(100,1200);val stroke=GestureDescription.StrokeDescription(path,0,duration);val accepted=dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(),null,null);if(accepted&&cursorEnabledInSettings())cursorOverlay?.animateSwipe((x1*w).toInt(),(y1*h).toInt(),(x2*w).toInt(),(y2*h).toInt(),duration.toLong());return accepted}
+ fun safeSwipe(x1:Float,y1:Float,x2:Float,y2:Float,durationMs:Long=350):Boolean{
+  if(!isSafeWindow()||listOf(x1,y1,x2,y2).any{it !in 0f..1f})return false
+  val w=resources.displayMetrics.widthPixels.toFloat();val h=resources.displayMetrics.heightPixels.toFloat()
+  val path=Path().apply{moveTo(x1*w,y1*h);lineTo(x2*w,y2*h)}
+  val duration=durationMs.coerceIn(100,1200)
+  val stroke=GestureDescription.StrokeDescription(path,0,duration)
+  val accepted=dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(),null,null)
+  if(accepted&&cursorEnabledInSettings()&&isSafeWindow())cursorOverlay?.animateSwipe((x1*w).toInt(),(y1*h).toInt(),(x2*w).toInt(),(y2*h).toInt(),duration.toLong())
+  else if(!isSafeWindow())cursorOverlay?.hide()
+  return accepted
+ }
  fun safeBack():Boolean{if(!isSafeWindow())return false;return performGlobalAction(GLOBAL_ACTION_BACK)}
  fun safeHome():Boolean{if(!isSafeWindow())return false;return performGlobalAction(GLOBAL_ACTION_HOME)}
  fun safeRecents():Boolean{if(!isSafeWindow())return false;return performGlobalAction(GLOBAL_ACTION_RECENTS)}
