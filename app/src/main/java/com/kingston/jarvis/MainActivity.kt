@@ -2033,6 +2033,10 @@ private data class JarvisAppState(
             }
         }
     }
+    LaunchedEffect(privateMode){
+        if(privateMode)com.kingston.jarvis.search.DailyNewsScheduler.disable(context)
+        else com.kingston.jarvis.search.DailyNewsScheduler.ensureScheduled(context)
+    }
     LaunchedEffect(tab){
         while(tab=="LIVE") {
             val actual=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
@@ -2587,6 +2591,7 @@ private data class JarvisAppState(
                     "REEL_STUDIO"->com.kingston.jarvis.ui.ReelStudioScreen(onBack={tab="WORKSPACE"})
                     "SELF_IMPROVEMENT"->com.kingston.jarvis.ui.DailySelfImprovementScreen(privateMode=privateMode,onBack={tab="WORKSPACE"})
                     "DAILY_TOOLS"->com.kingston.jarvis.ui.DailyToolsScreen(privateMode=privateMode,onBack={tab="WORKSPACE"})
+                    "DAILY_NEWS"->com.kingston.jarvis.ui.DailyNewsScreen(privateMode=privateMode,onBack={tab="WORKSPACE"})
                     "WORKSPACE"->WorkspaceScreen { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("WORKSPACE",color=cyan,fontSize=20.sp,modifier=Modifier.testTag("workspace-screen-title"))
                         OutlinedButton(onClick={tab="KNOWLEDGE"},modifier=Modifier.fillMaxWidth()){Text("KNOWLEDGE REVIEW · SOURCE APPROVAL")}
@@ -2594,6 +2599,7 @@ private data class JarvisAppState(
                         OutlinedButton(onClick={tab="CHAT";chatDraft="Prepare a non-destructive local edit plan for my selected source clips. Do not export until I explicitly confirm."},modifier=Modifier.fillMaxWidth()){Text("OPEN EDITING BRAIN")}
                         OutlinedButton(onClick={tab="SELF_IMPROVEMENT"},modifier=Modifier.fillMaxWidth()){Text("DAILY SELF-IMPROVEMENT")}
                         OutlinedButton(onClick={tab="DAILY_TOOLS"},modifier=Modifier.fillMaxWidth()){Text("ALARMS · REMINDERS · CALENDAR")}
+                        OutlinedButton(onClick={tab="DAILY_NEWS"},modifier=Modifier.fillMaxWidth()){Text("DAILY NEWS · BACKGROUND RESEARCH")}
                         OutlinedButton(onClick={tab="SEARCH"},modifier=Modifier.fillMaxWidth()){Text("RESEARCH · PUBLIC SOURCES")}
                         Text("Private files stored on this device.",color=muted,fontSize=11.sp)
                         Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -2757,7 +2763,7 @@ private data class JarvisAppState(
                             Text("LIVE CURSOR",color=cyan,fontSize=13.sp)
                             SettingToggle("Automatic action cursor","Show when Live starts; animate to tap, type, scroll and swipe targets. Requires JARVIS Accessibility permission.",liveCursorEnabled){enabled->liveCursorEnabled=enabled;settingsPrefs.edit().putBoolean("live_cursor_enabled",enabled).apply();com.kingston.jarvis.control.JarvisAccessibilityService.active?.setLiveCursorActive(liveSessionActive&&enabled)}
                             Text("PRIVACY",color=cyan,fontSize=13.sp)
-                            SettingToggle("Private mode","Keep new chat history off on this device.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply();if(it){searchStore.setEnabled(false);NightSearchScheduler.disable(context);ApprovedDatasetScheduler.stop(context)}}
+                            SettingToggle("Private mode","Keep new chat history off on this device.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply();if(it){searchStore.setEnabled(false);NightSearchScheduler.disable(context);ApprovedDatasetScheduler.stop(context);com.kingston.jarvis.search.DailyNewsScheduler.disable(context)}else com.kingston.jarvis.search.DailyNewsScheduler.ensureScheduled(context)}
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(onClick={advancedSettingsOpen=true},modifier=Modifier.fillMaxWidth()) { Text("ADVANCED SETTINGS  →") }
                         } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -2792,6 +2798,7 @@ private data class JarvisAppState(
 
                         Text("Hidden Search · voice only",color=cyan,fontSize=13.sp)
                         Text("Search: ‘search <topic>’ · Night mode: ‘night search on/off’ · Topics: ‘search topic add/remove <topic>’ · Morning: ‘morning search summary’ · Approval: ‘approve search’. Night collection only 10 PM–7 AM, charging + unmetered Wi-Fi + screen off + cool thermal state. Private Mode disables it.",color=muted,fontSize=10.sp)
+                        OutlinedButton(onClick={tab="DAILY_NEWS"},modifier=Modifier.fillMaxWidth()){Text("DAILY NEWS SETTINGS  →")}
                         Text("Night Search: ${if(searchStore.enabled()&&!privateMode)"ON · pending ${searchStore.pendingCount()}" else "OFF"} · ${searchItems.size} latest live results",color=muted,fontSize=9.sp)
                         Text("Background Live",color=cyan,fontSize=13.sp)
                         Text("Android Settings → Apps → JARVIS → Battery: allow background activity where available. Allow notifications. Menu names vary by Android version and manufacturer; the persistent Live notification provides STOP.",color=muted,fontSize=10.sp)
