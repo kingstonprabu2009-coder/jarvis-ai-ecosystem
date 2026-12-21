@@ -56,3 +56,8 @@ The cross-feature alternatives inspection in `docs/research/remaining-features-a
 - Automatic overlay start.
 - Cloud sync or voice-answer persistence.
 - Any new phone action or authorization path.
+## Verification record
+
+- GitHub CI run `50775165164`: PASS, 348/348 JUnit, 0 failures, 0 errors, 0 skipped.
+- Android compile and cloud-worker checks passed.
+- Physical-phone overlay placement, readability and sensitive-window clearing: NOT TESTED.

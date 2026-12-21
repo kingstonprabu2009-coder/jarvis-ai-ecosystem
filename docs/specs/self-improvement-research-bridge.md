@@ -56,3 +56,8 @@ The alternatives review in `docs/research/remaining-features-alternatives-2026-1
 - Cloud account memory writes, multi-device consent sync, D1 writes, or deployment.
 - Automatic model training, automatic policy/settings changes, or silent approval.
 - Paid APIs, new plugins, new providers, or external dependencies.
+## Verification record
+
+- GitHub CI run `50776760094`: PASS, 357/357 JUnit, 0 failures, 0 errors, 0 skipped.
+- Android compile and cloud-worker checks passed.
+- Physical-phone UI and approval interaction: NOT TESTED. No real account or cloud write was used.

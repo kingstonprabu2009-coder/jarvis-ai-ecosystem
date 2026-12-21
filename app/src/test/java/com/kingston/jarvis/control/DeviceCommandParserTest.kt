@@ -12,6 +12,9 @@ class DeviceCommandParserTest {
         assertEquals(DeviceCommandType.MOVE_LEFT, DeviceCommandParser.parse("move left")?.single()?.type)
         assertEquals("Settings", DeviceCommandParser.parse("tap Settings")?.single()?.value)
         assertEquals(DeviceCommandType.READ_SCREEN, DeviceCommandParser.parse("read screen")?.single()?.type)
+        assertEquals(DeviceCommandType.READ_SCREEN, DeviceCommandParser.parse("describe screen")?.single()?.type)
+        assertEquals(DeviceCommandType.READ_SCREEN, DeviceCommandParser.parse("screen summary")?.single()?.type)
+        assertEquals(DeviceCommandType.READ_SCREEN, DeviceCommandParser.parse("what do you see")?.single()?.type)
     }
 
     @Test fun voiceAndMediaCommandsAreParsedWithoutWakeWordRequirement() {

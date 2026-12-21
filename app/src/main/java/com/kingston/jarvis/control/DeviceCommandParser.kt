@@ -154,7 +154,7 @@ object DeviceCommandParser {
         if (s in setOf("move right", "swipe right", "right")) return DeviceCommand(DeviceCommandType.MOVE_RIGHT)
         if (s in setOf("move up", "swipe up")) return DeviceCommand(DeviceCommandType.MOVE_UP)
         if (s in setOf("move down", "swipe down")) return DeviceCommand(DeviceCommandType.MOVE_DOWN)
-        if (s in setOf("read screen", "what is on screen", "screen la enna irukku")) return DeviceCommand(DeviceCommandType.READ_SCREEN)
+        if (s in setOf("read screen", "what is on screen", "what is on this screen", "what do you see", "describe screen", "screen summary", "summarize screen", "screen la enna irukku", "screen la enna theriyudhu")) return DeviceCommand(DeviceCommandType.READ_SCREEN)
         if (s in setOf("read dashboard", "dashboard read", "read insights", "read instagram insights", "read analytics", "analytics read", "instagram dashboard", "show instagram dashboard", "instagram dashboard show", "instagram insights", "show dashboard")) return DeviceCommand(DeviceCommandType.READ_DASHBOARD)
         if (s in setOf("open app", "app open")) return DeviceCommand(DeviceCommandType.CLARIFY, "Endha app open pannanum?")
         if (s in setOf("editing", "edit", "edit video", "video editing")) return DeviceCommand(DeviceCommandType.CLARIFY, "CapCut open pannattuma?")

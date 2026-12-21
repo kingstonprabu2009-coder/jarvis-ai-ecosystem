@@ -670,6 +670,7 @@ private data class JarvisAppState(
         }
     }
     var liveTranscript by remember{mutableStateOf(loadLiveHistory(context))}
+    var localScreenSummary by remember{mutableStateOf<String?>(null)}
     var lastCorrectionCandidate by remember{mutableStateOf("")}
     val permissionPrefs=remember{context.getSharedPreferences("jarvis_permission_prompts",android.content.Context.MODE_PRIVATE)}
     var micPermissionGranted by remember{mutableStateOf(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)}
@@ -911,6 +912,7 @@ private data class JarvisAppState(
     val keyboard=LocalSoftwareKeyboardController.current
     val stopVoiceSession:()->Unit = {
         lastCorrectionCandidate=""
+        localScreenSummary=null
         com.kingston.jarvis.control.WatchLearnStore.stop(context)
         com.kingston.jarvis.control.JarvisAccessibilityService.active?.stopWatchLearn()
         cloud.cancelDashboardRequests()
@@ -960,6 +962,7 @@ private data class JarvisAppState(
     DisposableEffect(context) {
         val owner = context as? LifecycleOwner
         val observer = LifecycleEventObserver { _, event ->
+            if(event==Lifecycle.Event.ON_STOP) localScreenSummary=null
             if(event==Lifecycle.Event.ON_RESUME){
                 micPermissionGranted=context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
                 notificationPermissionGranted=notificationsAllowed(context)
@@ -1009,11 +1012,11 @@ private data class JarvisAppState(
         if(audioInterrupted)interruptedStage=VoiceStage.RECOVERING
         main.postDelayed({ if (liveSessionActive && liveSessionId == sessionId && voiceSessionGate.isActive(sessionId) && !audioInterrupted) startVoiceCapture() }, delayMs)
     }
-    fun speakLive(sessionId:Int,speechText:String, replyEpoch:Long?=null){
+    fun speakLive(sessionId:Int,speechText:String, replyEpoch:Long?=null, publishToHologram:Boolean=true){
         val cleanSpeech=speechText.trim()
         if(cleanSpeech.isBlank())return
         activeSpeechText=cleanSpeech
-        if(liveSessionActive && liveSessionId==sessionId && (replyEpoch==null || replyEpoch==liveReplyGeneration.get()))
+        if(publishToHologram && liveSessionActive && liveSessionId==sessionId && (replyEpoch==null || replyEpoch==liveReplyGeneration.get()))
             com.kingston.jarvis.control.HologramOverlayService.publishVoiceAnswer(cleanSpeech)
         if(audioInterrupted){voiceOutputStatus="GEMINI LIVE PAUSED · waiting for audio focus";return}
         val replyStartedAtMs=SystemClock.elapsedRealtime()
@@ -1263,6 +1266,30 @@ private data class JarvisAppState(
                             modelLabel="LOCAL DASHBOARD CACHE · no Neurons used"
                             mode=3
                             speakLive(sessionId,message.take(420),replyEpoch)
+                        }
+                    }
+                }
+                return@submit
+            }
+            val screenUnderstandingRequest=com.kingston.jarvis.control.DeviceCommandParser.parse(transcript)?.singleOrNull()
+                ?.takeIf{it.type==com.kingston.jarvis.control.DeviceCommandType.READ_SCREEN}
+            if(screenUnderstandingRequest!=null){
+                liveCommandScope.launch{
+                    val action=try { com.kingston.jarvis.control.DeviceActionExecutor.execute(context,transcript) } catch (_:Exception) { null }
+                    val message=action?.message?:"Screen summary unavailable. Check Accessibility and try again on a safe screen."
+                    main.post{
+                        if(liveSessionActive && liveSessionId==sessionId && (replyEpoch==null || replyEpoch==liveReplyGeneration.get())){
+                            com.kingston.jarvis.control.HologramOverlayService.publishVoiceAnswer(message)
+                            localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
+                            voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING)
+                            brainStepStatus="SCREEN UNDERSTANDING · local Accessibility tree · no screenshot/cloud upload"
+                            localScreenSummary=message
+                            liveTranscript=liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}
+                            modelLabel="LOCAL SCREEN SUMMARY · current session only · not saved"
+                            mode=3
+                            // Only a generic spoken acknowledgement is sent to Gemini Live;
+                            // the screen-derived summary stays local in the HUD/app card.
+                            speakLive(sessionId,"Screen summary ready. HUD running-na card-la; illaina JARVIS app-la paarkalaam.",replyEpoch,publishToHologram=false)
                         }
                     }
                 }
@@ -2166,6 +2193,17 @@ private data class JarvisAppState(
                             frameMs = frameMs,
                         )
                         com.kingston.jarvis.ui.HologramModuleMap()
+                        if(!localScreenSummary.isNullOrBlank()) Column(
+                            Modifier.fillMaxWidth().background(Color(0xFF071B2A),RoundedCornerShape(12.dp)).padding(10.dp),
+                            verticalArrangement=Arrangement.spacedBy(6.dp)
+                        ){
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                                Text("LOCAL SCREEN SUMMARY",color=cyan,fontSize=10.sp)
+                                TextButton(onClick={localScreenSummary=null;com.kingston.jarvis.control.HologramOverlayService.clearPublishedVoiceAnswer()}){Text("CLEAR",color=muted,fontSize=9.sp)}
+                            }
+                            Text(localScreenSummary.orEmpty(),color=Color.White,fontSize=12.sp,lineHeight=17.sp,maxLines=8)
+                            Text("CURRENT SESSION ONLY · NOT SAVED OR UPLOADED",color=muted,fontSize=9.sp)
+                        }
                         Text(when(mode){1->"LISTENING";2->"THINKING";3->"SPEAKING";4->"WORKING";5->"ERROR";else->"IDLE"},color=if(mode==5)Color(0xFFFF6675) else cyan,fontSize=12.sp)
                         if(brainStepStatus.startsWith("JARVIS:")) Text(brainStepStatus.removePrefix("JARVIS: "),color=Color(0xFFFFA6A6),fontSize=10.sp)
                         if(replyFailureNeedsSignIn) OutlinedButton(onClick={tab="LOGIN"},modifier=Modifier.fillMaxWidth()){Text("SIGN IN AGAIN") }
@@ -2766,7 +2804,7 @@ private data class JarvisAppState(
                             Text("LIVE CURSOR",color=cyan,fontSize=13.sp)
                             SettingToggle("Automatic action cursor","Show when Live starts; animate to tap, type, scroll and swipe targets. Requires JARVIS Accessibility permission.",liveCursorEnabled){enabled->liveCursorEnabled=enabled;settingsPrefs.edit().putBoolean("live_cursor_enabled",enabled).apply();com.kingston.jarvis.control.JarvisAccessibilityService.active?.setLiveCursorActive(liveSessionActive&&enabled)}
                             Text("PRIVACY",color=cyan,fontSize=13.sp)
-                            SettingToggle("Private mode","Keep new chat history off on this device.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply();if(it){searchStore.setEnabled(false);NightSearchScheduler.disable(context);ApprovedDatasetScheduler.stop(context);com.kingston.jarvis.search.DailyNewsScheduler.disable(context)}else com.kingston.jarvis.search.DailyNewsScheduler.ensureScheduled(context)}
+                            SettingToggle("Private mode","Keep new chat history off on this device.",privateMode){privateMode=it;settingsPrefs.edit().putBoolean("private_mode",it).apply();if(it){searchStore.setEnabled(false);NightSearchScheduler.disable(context);ApprovedDatasetScheduler.stop(context);com.kingston.jarvis.search.DailyNewsScheduler.disable(context);localScreenSummary=null;com.kingston.jarvis.control.HologramOverlayService.clearPublishedVoiceAnswer()}else com.kingston.jarvis.search.DailyNewsScheduler.ensureScheduled(context)}
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(onClick={advancedSettingsOpen=true},modifier=Modifier.fillMaxWidth()) { Text("ADVANCED SETTINGS  →") }
                         } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).animateContentSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){

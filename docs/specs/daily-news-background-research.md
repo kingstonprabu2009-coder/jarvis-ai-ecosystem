@@ -69,3 +69,8 @@ Collect a small daily digest from free, public, unauthenticated Tamil-language R
 - Remote model translation/summarization, automatic learning/training, or automatic settings/behaviour changes.
 - Cloud sync or server-side storage of news.
 - Exact alarm guarantees; WorkManager is deferrable and subject to Android scheduling.
+## Verification record
+
+- GitHub CI run `50774612864`: PASS, 343/343 JUnit, 0 failures, 0 errors, 0 skipped.
+- Android compile and cloud-worker checks passed. APK build/deploy/D1 jobs were skipped.
+- RSS endpoint live-fetch, notification delivery and WorkManager timing on the physical phone: NOT TESTED.
