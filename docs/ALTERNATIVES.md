@@ -143,3 +143,20 @@ Editing is tracked as a cross-cutting product workstream inside the existing 15-
 - [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform): Apache-2.0; JARVIS already uses Android Jetpack Compose, so migration is not selected.
 - [Malarm](https://github.com/adriablo/malarm): native Kotlin alarm scheduler reference; licence not confirmed in this pass, so no source reuse.
 - Every upstream licence must be checked at the exact revision, including bundled assets, model weights, datasets, codecs and transitive dependencies. This document is not legal advice and does not approve copying code.
+## Section B implementation decision record (2026-12-21)
+
+### B1 — unified orchestration
+- Alternatives reviewed: [LangGraph](https://github.com/langchain-ai/langgraph) (MIT; graph/state/checkpoint orchestration), [Haystack](https://github.com/deepset-ai/haystack) (Apache-2.0; retrieval/tool pipelines), and [Semantic Kernel](https://github.com/microsoft/semantic-kernel) (MIT; plugin and model orchestration).
+- Chosen: preserve the current Python `BrainOrchestrator`, typed specialist plans, server-side Cloudflare Workers AI adapter and pinned `glm-4.7-flash`. These libraries are reference-only; no third-party agent framework is added to the runtime because JARVIS already has policy gates, tests and scoped tool registry.
+
+### B2 — memory consent, export and restore
+- Alternatives reviewed: [Room](https://developer.android.com/training/data-storage/room) (Apache-2.0; typed SQLite persistence), [SQLDelight](https://github.com/sqldelight/sqldelight) (Apache-2.0; typed SQL APIs), and [SQLite](https://www.sqlite.org/copyright.html) (public domain; embedded database).
+- Chosen: retain the existing user-scoped SQLite `BrainDB`; add an explicit opt-in consent record, owner-scoped JSON export/restore, bounded import, and idempotent restore receipts. No new dependency and no third-party source reuse.
+
+### B3 — bounded fallback and cancellation
+- Alternatives reviewed: [Kotlin Coroutines](https://github.com/Kotlin/kotlinx.coroutines) (Apache-2.0; structured cancellation), [Resilience4j](https://github.com/resilience4j/resilience4j) (Apache-2.0; retry/circuit-breaker patterns), and [LangGraph](https://github.com/langchain-ai/langgraph) (MIT; checkpointed state transitions).
+- Chosen: retain native coroutine cancellation and the existing bounded self-check/retry policies. Do not silently switch away from `glm-4.7-flash`; report provider unavailability explicitly. No extra retry framework dependency.
+
+### B4 — durable task checkpoints
+- Alternatives reviewed: [AndroidX WorkManager](https://github.com/androidx/androidx) (Apache-2.0; Android persistent work), [SQLite](https://www.sqlite.org/copyright.html) (public domain; transactional checkpoint store), and [LangGraph](https://github.com/langchain-ai/langgraph) (MIT; state checkpoint concepts).
+- Chosen: retain the existing SQLite `TaskStore` and WorkManager for Android scheduling. Any connection to live phone actions must preserve single-use confirmations, cancellation, bounded retries and per-step postcondition verification; a backend checkpoint is not proof that a phone action completed.
