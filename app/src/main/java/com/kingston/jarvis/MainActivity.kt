@@ -1440,6 +1440,31 @@ private data class JarvisAppState(
                     else -> Unit
                 }
             }
+            if(com.kingston.jarvis.media.CapCutVoiceWorkflow.isRequest(transcript)){
+                val selectedCapCutUris=chatAttachments.toList()
+                liveCommandScope.launch{
+                    val prepared=runCatching{
+                        withContext(Dispatchers.IO){com.kingston.jarvis.media.CapCutVoiceWorkflow.prepare(context,transcript,selectedCapCutUris)}
+                    }
+                    main.post{
+                        if(liveSessionActive && liveSessionId==sessionId && replyEpoch==liveReplyGeneration.get()){
+                            val launch=context.packageManager.getLaunchIntentForPackage(com.kingston.jarvis.media.CapCutScreenMapper.CAPCUT_PACKAGE)
+                            val capCutOpened=launch?.let{runCatching{context.startActivity(it);true}.getOrDefault(false)}==true
+                            val message=prepared.fold(
+                                onSuccess={"CapCut Brain plan ready · $it"},
+                                onFailure={"${it.message?:"Reference video kidaikkala; video attach pannunga or Workspace-la add pannunga."} No edit was applied."}
+                            ) + if(capCutOpened) " CapCut opened; plan-ai review pannunga. Automatic edit/export start pannala." else " CapCut app open aagala; install/status check thevai."
+                            localCommandLatencyMs=SystemClock.elapsedRealtime()-localStarted
+                            brainStepStatus=if(prepared.isSuccess)"CAPCUT BRAIN: reference analyzed · plan prepared · manual review required" else "CAPCUT BRAIN: waiting for a reference video"
+                            liveTranscript=(liveTranscript.filterNot{it.second=="Listening…"||it.second=="Thinking…"||it.second=="thinking…"}+(transcript to message)).takeLast(100)
+                            saveLiveHistory(context,liveTranscript)
+                            modelLabel="CAPCUT BRAIN · verified plan handoff"
+                            voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3;speakLive(sessionId,message,replyEpoch)
+                        }
+                    }
+                }
+                return@submit
+            }
             if(VideoEditChatIntent.isRequest(transcript)){
                 val baseEditProject = editProject
                 val selectedVoiceEditUris = chatAttachments.toList()

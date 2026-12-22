@@ -75,6 +75,14 @@ class CapCutEditBrainTest {
         assertFalse(VideoEditChatIntent.requestsExtremeFastMode("make a cinematic documentary"))
     }
 
+    @Test fun explicitCapCutEditingRequestsRouteToTheCapCutBrainOnly() {
+        assertTrue(CapCutVoiceWorkflow.isRequest("CapCut edit pannu"))
+        assertTrue(CapCutVoiceWorkflow.isRequest("cap cut correction: use hard cuts"))
+        assertTrue(CapCutVoiceWorkflow.isRequest("CapCut-la reel create pannu"))
+        assertFalse(CapCutVoiceWorkflow.isRequest("Chrome open pannu"))
+        assertFalse(CapCutVoiceWorkflow.isRequest("CapCut open pannu"))
+    }
+
     @Test fun latestReferencePhrasesAreRecognizedForChatAndVoice() {
         assertTrue(VideoEditChatIntent.isRequest("last-aa potta video edit pannu"))
         assertTrue(VideoEditChatIntent.requestsLatestReference("last uploaded video"))

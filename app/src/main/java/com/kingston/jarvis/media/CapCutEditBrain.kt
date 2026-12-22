@@ -1,6 +1,7 @@
 package com.kingston.jarvis.media
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import org.json.JSONArray
 import org.json.JSONObject
@@ -397,15 +398,25 @@ class CapCutReferenceStore(context: Context) {
 }
 
 object CapCutVoiceWorkflow {
+    fun isRequest(utterance: String): Boolean {
+        val value = utterance.lowercase(java.util.Locale.ROOT)
+        val namesCapCut = Regex("\\bcap\\s*cut\\b").containsMatchIn(value)
+        val requestsEditing = listOf("edit", "reel", "split", "trim", "speed", "caption", "reference", "correction", "make", "create").any { it in value }
+        return namesCapCut && requestsEditing
+    }
+
     fun correctionText(utterance: String): String? =
         Regex("(?i)(?:capcut|cap\\s*cut)\\s+correction\\s*[:,-]?\\s*(.+)$")
             .find(utterance)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }?.take(240)
 
-    fun prepare(context: Context, utterance: String): String {
-        val workspaceLatest = com.kingston.jarvis.workspace.WorkspaceFolderStore.listReferenceVideos(context).firstOrNull()?.uri
-        val remembered = CapCutReferenceStore(context).lastReference()
-        val reference = (if (VideoEditChatIntent.requestsLatestReference(utterance)) workspaceLatest ?: remembered else remembered ?: workspaceLatest)
-            ?: throw IllegalArgumentException("Reference video kidaikkala. Chat-la reference attach pannunga or Workspace/Reference Videos-la add pannunga.")
+    fun prepare(context: Context, utterance: String, attachedUris: List<Uri> = emptyList()): String {
+        val inputs = VideoEditMediaResolver.resolve(
+            context, attachedUris, referenceRequested = true,
+            preferWorkspaceReference = utterance.contains("workspace reference", true),
+            latestReferenceRequested = VideoEditChatIntent.requestsLatestReference(utterance)
+        )
+        val reference = inputs.referenceUri
+            ?: throw IllegalArgumentException("Reference video kidaikkala. Chat-la video attach pannunga or Workspace/Reference Videos-la add pannunga.")
         val analyzer = ReferenceVideoAnalyzer(context)
         val profile = analyzer.analyze(reference)
         val store = VideoStyleProfileStore(context)
