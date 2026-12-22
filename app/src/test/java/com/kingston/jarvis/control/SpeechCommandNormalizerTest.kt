@@ -99,6 +99,27 @@ class SpeechCommandNormalizerTest {
         assertEquals("நான் நல்லா இருக்கேன்.", SpeechCommandNormalizer.correctForDisplay("நான் நல்லா இருக்கேன்."))
     }
 
+
+    @Test fun tamilDeviceAndCursorCommandsKeepCombiningMarksDuringNormalization() {
+        val phrases = mapOf(
+            "குரோம் திற" to "Chrome open",
+            "ஜார்விஸ் மூடு" to "close jarvis",
+            "தேடு பூனைகள்" to "search பூனைகள்",
+            "பின்னால் போ" to "go back",
+            "முகப்புக்கு போ" to "home",
+            "கீழே உருட்டு" to "scroll down",
+            "மேலே உருட்டு" to "scroll up",
+            "நிறுத்து" to "நிறுத்து",
+            "இடப்பக்கம் நகர்த்து" to "move left",
+            "வலப்பக்கம் நகர்த்து" to "move right",
+            "மேலே நகர்த்து" to "move up",
+            "கீழே நகர்த்து" to "move down"
+        )
+        phrases.forEach { (input, expected) ->
+            assertEquals("Tamil command normalization changed for: $input", expected, SpeechCommandNormalizer.normalizeCommand(input))
+        }
+    }
+
     @Test fun ambiguousTamilSongTargetRequiresConfirmationInsteadOfExecuting() {
         assertEquals(
             DeviceCommand(DeviceCommandType.CLARIFY, "YouTube-ல் இந்த song-ஐ தேடட்டுமா?"),

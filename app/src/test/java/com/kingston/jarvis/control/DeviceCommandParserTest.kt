@@ -51,6 +51,21 @@ class DeviceCommandParserTest {
         assertEquals(listOf(ChainedVoiceStep.OPEN_APP, ChainedVoiceStep.SEARCH, ChainedVoiceStep.TYPE_QUERY, ChainedVoiceStep.PLAY), tamilPlan?.steps)
     }
 
+    @Test fun tamilCommandPhrasesPreserveCombiningMarksAcrossDeviceAndCursorActions() {
+        assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "Chrome"), DeviceCommandParser.parse("குரோம் திற")?.single())
+        assertEquals(DeviceCommandType.HOME, DeviceCommandParser.parse("ஜார்விஸ் மூடு")?.single()?.type)
+        assertEquals(DeviceCommandType.SEARCH_WEB, DeviceCommandParser.parse("தேடு பூனைகள்")?.single()?.type)
+        assertEquals("பூனைகள்", DeviceCommandParser.parse("தேடு பூனைகள்")?.single()?.value)
+        assertEquals(DeviceCommandType.BACK, DeviceCommandParser.parse("பின்னால் போ")?.single()?.type)
+        assertEquals(DeviceCommandType.HOME, DeviceCommandParser.parse("முகப்புக்கு போ")?.single()?.type)
+        assertEquals(DeviceCommandType.SCROLL_DOWN, DeviceCommandParser.parse("கீழே உருட்டு")?.single()?.type)
+        assertEquals(DeviceCommandType.SCROLL_UP, DeviceCommandParser.parse("மேலே உருட்டு")?.single()?.type)
+        assertEquals(DeviceCommandType.STOP, DeviceCommandParser.parse("நிறுத்து")?.single()?.type)
+        assertEquals(DeviceCommandType.MOVE_LEFT, DeviceCommandParser.parse("இடப்பக்கம் நகர்த்து")?.single()?.type)
+        assertEquals(DeviceCommandType.MOVE_RIGHT, DeviceCommandParser.parse("வலப்பக்கம் நகர்த்து")?.single()?.type)
+        assertEquals(DeviceCommandType.MOVE_UP, DeviceCommandParser.parse("மேலே நகர்த்து")?.single()?.type)
+        assertEquals(DeviceCommandType.MOVE_DOWN, DeviceCommandParser.parse("கீழே நகர்த்து")?.single()?.type)
+    }
 
     @Test fun playNamedSongRequestsYouTubeConfirmationBeforeSearch() {
         assertEquals("Nenjukkul Peidhidum", DeviceCommandParser.youtubeSongQuery("play Nenjukkul Peidhidum song"))

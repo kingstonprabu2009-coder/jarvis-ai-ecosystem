@@ -17,6 +17,18 @@ class DashboardNavigationPolicyTest {
         }
     }
 
+
+    @Test fun tamilDashboardAndNavigationLabelsRetainUnicodeCombiningMarks() {
+        listOf("டாஷ்போர்டு", "டேஷ்போர்டு", "நுண்ணறிவு").forEach {
+            assertTrue("Tamil dashboard target not recognized: $it", DashboardNavigationPolicy.isDashboardActionLabel(it))
+            assertTrue("Tamil dashboard heading not recognized: $it", DashboardNavigationPolicy.hasDashboardHeading(it))
+        }
+        listOf("சுயவிவரம்", "முகப்பு", "பட்டியல்", "மேலும்", "கணக்கு").forEach {
+            assertTrue("Tamil safe navigation label not recognized: $it", DashboardNavigationPolicy.isNavigationLabel(it))
+        }
+        assertFalse(DashboardNavigationPolicy.isDashboardActionLabel("பகிர் டாஷ்போர்டு"))
+    }
+
     @Test fun dashboardHeadingMustBeVisibleInAccessibilityText() {
         assertTrue(DashboardNavigationPolicy.hasDashboardHeading("Profile\nProfessional dashboard\nViews"))
         assertTrue(DashboardNavigationPolicy.hasDashboardHeading("Account insights\nReach"))
