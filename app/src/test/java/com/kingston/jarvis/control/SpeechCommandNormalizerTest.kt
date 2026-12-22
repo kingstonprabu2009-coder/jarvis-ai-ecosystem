@@ -105,6 +105,7 @@ class SpeechCommandNormalizerTest {
             "குரோம் திற" to "Chrome open",
             "ஜார்விஸ் மூடு" to "close jarvis",
             "தேடு பூனைகள்" to "search பூனைகள்",
+            "வீடியோ தேடு தமிழ் சமையல்" to "video search தமிழ் சமையல்",
             "பின்னால் போ" to "go back",
             "முகப்புக்கு போ" to "home",
             "கீழே உருட்டு" to "scroll down",

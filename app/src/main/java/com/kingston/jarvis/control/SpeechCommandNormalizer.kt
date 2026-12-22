@@ -119,6 +119,7 @@ object SpeechCommandNormalizer {
             .replace("எடிட்டிங்", "editing")
             .replace("சர்ச்", "search")
             .replace("தேடு", "search")
+            .replace("வீடியோ", "video")
             .replace("பாட்டு போடு", "play song")
             .replace("பாடல் போடு", "play song")
             .replace("ஸ்க்ரோல் டவுன்", "scroll down")

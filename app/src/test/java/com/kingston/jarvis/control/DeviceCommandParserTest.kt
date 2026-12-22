@@ -38,6 +38,7 @@ class DeviceCommandParserTest {
         val cases = listOf(
             "search video for Tamil cooking" to "Tamil cooking",
             "வீடியோ தேடு தமிழ் சமையல்" to "தமிழ் சமையல்",
+            "video search Tamil cooking" to "Tamil cooking",
             "YouTube-la search Tamil songs" to "Tamil songs",
             "YouTube la search Tamil songs" to "Tamil songs",
             "youtube search Kotlin tutorials" to "Kotlin tutorials",

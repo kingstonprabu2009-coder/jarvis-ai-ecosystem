@@ -14,6 +14,13 @@ class SearchVoiceIntentTest {
         assertEquals(SearchVoiceIntent.LiveSearch("பூனைகள்"), SearchVoiceIntent.parse("தேடு பூனைகள்"))
     }
 
+    @Test fun specificSearchManagementCommandsAreNotCapturedByGenericLiveSearch() {
+        assertEquals(SearchVoiceIntent.AddTopic("Tamil technology"), SearchVoiceIntent.parse("search topic add Tamil technology"))
+        assertEquals(SearchVoiceIntent.RemoveTopic("Tamil technology"), SearchVoiceIntent.parse("search topic remove Tamil technology"))
+        assertEquals(SearchVoiceIntent.LiveSearch("news"), SearchVoiceIntent.parse("search news"))
+        assertEquals(SearchVoiceIntent.LiveSearch("பூனைகள்"), SearchVoiceIntent.parse("தேடு பூனைகள்"))
+    }
+
     @Test fun emergencyStopIncludesTamilAndTanglish(){
         assertEquals(SearchVoiceIntent.EmergencyStop,SearchVoiceIntent.parse("Jarvis nillu"))
         assertEquals(SearchVoiceIntent.EmergencyStop,SearchVoiceIntent.parse("ஜார்விஸ் நில்லு"))
