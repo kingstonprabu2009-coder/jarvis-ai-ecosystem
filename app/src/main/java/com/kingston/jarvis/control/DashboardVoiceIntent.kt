@@ -5,7 +5,7 @@ enum class DashboardVoiceIntent {
     OPEN_HOLOGRAM, TIPS, COMMENTS, MORE, REFRESH, STOP;
 
     companion object {
-        private fun compact(value:String)=value.lowercase().replace(Regex("[^\\p{L}\\p{N} ]")," ").replace(Regex("\\s+")," ").trim()
+        private fun compact(value:String)=value.lowercase().replace(Regex("[^\\p{L}\\p{M}\\p{N} ]")," ").replace(Regex("\\s+")," ").trim()
         private fun nearAny(value:String, aliases:Set<String>):Boolean {
             if(value in aliases) return true
             val words=value.split(' ').filter{it.isNotBlank()}
