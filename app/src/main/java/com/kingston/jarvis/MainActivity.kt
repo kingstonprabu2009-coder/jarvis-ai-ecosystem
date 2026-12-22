@@ -1385,6 +1385,18 @@ private data class JarvisAppState(
             }
             val dashboardIntent=com.kingston.jarvis.control.DashboardVoiceIntent.parse(transcript)
             if(dashboardIntent!=null){
+                if(dashboardIntent==com.kingston.jarvis.control.DashboardVoiceIntent.OPEN_HOLOGRAM){
+                    val opened=runCatching{
+                        context.startActivity(Intent(context,com.kingston.jarvis.ui.HologramDashboardActivity::class.java))
+                        true
+                    }.getOrDefault(false)
+                    LiveDiagnosticsLog.record("hologram_voice_open",if(opened)"result=opened" else "result=failed")
+                    if(!opened){
+                        voiceSessionGate.transition(sessionId,VoiceStage.SPEAKING);mode=3
+                        speakLive(sessionId,"Hologram dashboard open aagala. App status check pannunga.",replyEpoch)
+                    }
+                    return@submit
+                }
                 if(dashboardIntent==com.kingston.jarvis.control.DashboardVoiceIntent.STOP){
                     cloud.cancelDashboardRequests()
                     stopVoiceSession()

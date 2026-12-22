@@ -2,7 +2,7 @@ package com.kingston.jarvis.control
 
 /** Conservative offline Tamil/English/Thanglish dashboard follow-up recognition. */
 enum class DashboardVoiceIntent {
-    TIPS, COMMENTS, MORE, REFRESH, STOP;
+    OPEN_HOLOGRAM, TIPS, COMMENTS, MORE, REFRESH, STOP;
 
     companion object {
         private fun compact(value:String)=value.lowercase().replace(Regex("[^\\p{L}\\p{N} ]")," ").replace(Regex("\\s+")," ").trim()
@@ -21,6 +21,7 @@ enum class DashboardVoiceIntent {
         fun parse(input:String):DashboardVoiceIntent? {
             val normalized=SpeechCommandNormalizer.normalizeCommand(input)
             val variants=listOf(compact(input),compact(normalized)).map{it.removePrefix("jarvis ").trim()}.distinct()
+            if(variants.any{it in setOf("open hologram","hologram open","hologram open pannu","hologram dashboard","open hologram dashboard","hud open","hud open pannu","ஹோலோகிராம் திற","ஹோலோகிராம் ஓபன் பண்ணு")}) return OPEN_HOLOGRAM
             if(variants.any{it in setOf("nillu","niruthu","stop","cancel background","stop background","வேலை நிறுத்து","நிறுத்து","நில்லு","ஜார்விஸ் நிறுத்து","ஜார்விஸ் நில்லு")}) return STOP
             if(variants.any{it in setOf("refresh","refresh pannu","refresh dashboard","dashboard refresh","update dashboard","புதுப்பி","ரிஃப்ரெஷ் பண்ணு")}) return REFRESH
             if(variants.any{it in setOf("innum sollu","innum detail sollu","tell me more","more details","explain more","மேலும் சொல்","இன்னும் சொல்லு")}) return MORE
