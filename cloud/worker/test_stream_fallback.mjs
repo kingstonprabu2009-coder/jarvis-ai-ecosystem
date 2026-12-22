@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { runBrainStreamWithFallbackGuard, measureGlmOnlyFirstToken, json, geminiRealtimeAudioPayload, extractModelText } from './src/index.ts';
+import { runBrainStreamWithFallbackGuard, measureGlmOnlyFirstToken, json, geminiRealtimeAudioPayload, extractModelText, geminiLiveSetup } from './src/index.ts';
 
 const encoder = new TextEncoder();
 const emptyStream = () => new ReadableStream({ start(controller) { controller.close(); } });
@@ -132,6 +132,14 @@ test('every Worker 503 JSON response includes a bounded stage and reason', async
   assert.doesNotMatch(JSON.stringify(safeBody), /SUPER_SECRET_VALUE/);
 });
 
+
+test('Gemini Live input transcription supplies Tamil and Indian English language hints', () => {
+  const setup = geminiLiveSetup({ JARVIS_GEMINI_LIVE_MODEL: 'gemini-3.1-flash-live-preview', JARVIS_GEMINI_VOICE_NAME: 'Achird' }, null).setup;
+  assert.deepEqual(setup.inputAudioTranscription, { languageCodes: ['ta-IN', 'en-IN'] });
+  assert.equal(setup.model, 'models/gemini-3.1-flash-live-preview');
+  assert.deepEqual(setup.generationConfig.responseModalities, ['AUDIO']);
+  assert.equal(setup.generationConfig.speechConfig.languageCode, 'ta-IN');
+});
 
 test('Gemini Live PCM uses the current realtimeInput.audio field', () => {
   assert.deepEqual(geminiRealtimeAudioPayload("AQID"), {

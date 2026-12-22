@@ -310,13 +310,13 @@ function urlsIn(text:string):string[]{return [...text.matchAll(/https?:\/\/[^\s<
 
 
 const GEMINI_LIVE_WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
-function geminiLiveSetup(env:Env,handle:string|null){
+export function geminiLiveSetup(env:Env,handle:string|null){
  const model=(env.JARVIS_GEMINI_LIVE_MODEL||"gemini-3.1-flash-live-preview").trim();
  const voice=(env.JARVIS_GEMINI_VOICE_NAME||"Achird").trim();
  const setup:any={
   model:"models/"+model,
   generationConfig:{responseModalities:["AUDIO"],speechConfig:{languageCode:"ta-IN",voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}},
-  inputAudioTranscription:{},
+  inputAudioTranscription:{languageCodes:["ta-IN","en-IN"]},
   realtimeInputConfig:{
    automaticActivityDetection:{disabled:true}
   },
@@ -334,7 +334,7 @@ function geminiLiveSetupVariant(env:Env,variant:number){
  if(variant>=1)setup.generationConfig.speechConfig={languageCode:"ta-IN",voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}};
  if(variant>=2)setup.systemInstruction={parts:[{text:"You are JARVIS. For simple phone actions, call execute_device_command and wait for its result before speaking. For questions or complex work, answer naturally. Speak natural Chennai Tamil or Tanglish with a friendly conversational delivery, and preserve English words in Latin script."}]};
  if(variant>=3)setup.sessionResumption={};
- if(variant>=4)setup.inputAudioTranscription={};
+ if(variant>=4)setup.inputAudioTranscription={languageCodes:["ta-IN","en-IN"]};
  setup.tools=[{functionDeclarations:[{name:"execute_device_command",description:"Execute one simple, safe phone command through JARVIS on-device command parser and accessibility controls.",parameters:{type:"OBJECT",properties:{command:{type:"STRING"}},required:["command"]}}]}];
  return {setup};
 }
