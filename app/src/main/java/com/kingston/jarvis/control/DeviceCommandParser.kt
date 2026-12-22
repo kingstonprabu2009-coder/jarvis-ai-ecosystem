@@ -176,10 +176,14 @@ object DeviceCommandParser {
             val value = (it.groupValues[1].ifBlank { it.groupValues[2] }.toIntOrNull() ?: return null).coerceIn(0, 100)
             return DeviceCommand(DeviceCommandType.BRIGHTNESS, value.toString())
         }
+        // Specific media-search intents must precede the generic SEARCH_WEB fallback.
+        Regex("(?i)^search (?:and play )?(?:a )?video(?: for)?\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
+        Regex("(?i)^(?:video|youtube) search\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
+        Regex("(?i)^youtube(?:-la| la) search\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
+        Regex("(?i)^(?:youtube\\s+search|search\\s+on\\s+youtube)\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
+        Regex("(?i)^play video\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
         Regex("(?i)^(?:search(?: the)? web for|search for|google)\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_WEB, it.groupValues[1].trim()) }
         Regex("(?i)^search\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_WEB, it.groupValues[1].trim()) }
-        Regex("(?i)^search (?:and play )?(?:a )?video(?: for)?\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
-        Regex("(?i)^play video\\s+(.+)$").find(input)?.let { return DeviceCommand(DeviceCommandType.SEARCH_VIDEO, it.groupValues[1].trim()) }
         Regex("(?i)^play\\s+(.+)$").find(input)?.let {
             val query = it.groupValues[1].trim()
             if (query in setOf("that", "it", "last", "this")) return DeviceCommand(DeviceCommandType.PLAY_LAST)

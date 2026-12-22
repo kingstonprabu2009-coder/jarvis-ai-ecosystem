@@ -34,6 +34,33 @@ class DeviceCommandParserTest {
         assertEquals(DeviceCommandType.MOVE_LEFT, DeviceCommandParser.parse("Jarvis, move left")?.single()?.type)
     }
 
+    @Test fun specificVideoSearchPatternsWinBeforeGenericWebSearch() {
+        val cases = listOf(
+            "search video for Tamil cooking" to "Tamil cooking",
+            "வீடியோ தேடு தமிழ் சமையல்" to "தமிழ் சமையல்",
+            "YouTube-la search Tamil songs" to "Tamil songs",
+            "YouTube la search Tamil songs" to "Tamil songs",
+            "youtube search Kotlin tutorials" to "Kotlin tutorials",
+            "search on youtube Android tips" to "Android tips",
+            "play video space documentary" to "space documentary"
+        )
+        cases.forEach { (phrase, query) ->
+            val command = DeviceCommandParser.parse(phrase)?.single()
+            assertEquals("$phrase should route to video search", DeviceCommandType.SEARCH_VIDEO, command?.type)
+            assertEquals("$phrase should preserve its query", query, command?.value)
+        }
+    }
+
+    @Test fun genericSearchAndPlayPhrasesKeepTheirOwnIntentTypes() {
+        val news = DeviceCommandParser.parse("search news")?.single()
+        assertEquals(DeviceCommandType.SEARCH_WEB, news?.type)
+        assertEquals("news", news?.value)
+
+        val music = DeviceCommandParser.parse("play Tamil songs")?.single()
+        assertEquals(DeviceCommandType.SEARCH_MUSIC, music?.type)
+        assertEquals("Tamil songs", music?.value)
+    }
+
     @Test fun fuzzyIntentAndTamilAppAliasesResolveOnlyWhenConfidenceIsSufficient() {
         assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "WhatsApp"), DeviceCommandParser.parse("வாட்ஸ்அப் ஓபன்")?.single())
         assertEquals(DeviceCommand(DeviceCommandType.OPEN_APP, "Telegram"), DeviceCommandParser.parse("டெலிகிராம் ஓபன்")?.single())
