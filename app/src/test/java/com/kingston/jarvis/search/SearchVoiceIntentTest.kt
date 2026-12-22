@@ -24,5 +24,6 @@ class SearchVoiceIntentTest {
     @Test fun emergencyStopIncludesTamilAndTanglish(){
         assertEquals(SearchVoiceIntent.EmergencyStop,SearchVoiceIntent.parse("Jarvis nillu"))
         assertEquals(SearchVoiceIntent.EmergencyStop,SearchVoiceIntent.parse("ஜார்விஸ் நில்லு"))
+        assertEquals(SearchVoiceIntent.EmergencyStop, SearchVoiceIntent.parse("நிறுத்து"))
     }
 }

@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DeviceCommandParserTest {
+    @Test fun standaloneTamilNavigationAndStopWordsResolveToSafeDeviceActions() {
+        assertEquals(DeviceCommandType.HOME, DeviceCommandParser.parse("மூடு")?.single()?.type)
+        assertEquals(DeviceCommandType.BACK, DeviceCommandParser.parse("பின்னால்")?.single()?.type)
+        assertEquals(DeviceCommandType.HOME, DeviceCommandParser.parse("முகப்பு")?.single()?.type)
+        assertEquals(DeviceCommandType.STOP, DeviceCommandParser.parse("நிறுத்து")?.single()?.type)
+    }
+
     @Test fun commonNavigationAndScreenActionsAreParsedOffline() {
         assertEquals(DeviceCommandType.BACK, DeviceCommandParser.parse("go back")?.single()?.type)
         assertEquals(DeviceCommandType.HOME, DeviceCommandParser.parse("home")?.single()?.type)

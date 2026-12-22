@@ -11,7 +11,8 @@ class DashboardVoiceIntentTest {
             "hologram dashboard",
             "open hologram dashboard",
             "hud open pannu",
-            "ஹோலோகிராம் ஓபன் பண்ணு"
+            "ஹோலோகிராம் ஓபன் பண்ணு",
+            "ஹோலோகிராம் திற"
         ).forEach { phrase -> assertEquals(phrase, DashboardVoiceIntent.OPEN_HOLOGRAM, DashboardVoiceIntent.parse(phrase)) }
     }
 
