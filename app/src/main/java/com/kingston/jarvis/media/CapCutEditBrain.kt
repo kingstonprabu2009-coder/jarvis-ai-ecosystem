@@ -290,9 +290,17 @@ object CapCutScreenMapper {
     fun safeToContinue(screen: CapCutVisibleScreen): Boolean =
         isCapCut(screen.packageName) && !screen.protected && screen.labels.none { label ->
             val value = label.trim().lowercase()
-            listOf("payment", "pay now", "subscribe", "purchase", "bank", "upi", "otp", "password",
-                "publish", "post", "upload", "share", "delete", "save", "done", "draft", "export").any { it == value || value.contains(it) }
+            value in setOf("payment", "pay now", "subscribe", "purchase", "bank", "upi", "otp", "password",
+                "publish", "post", "upload", "share", "delete") ||
+                value.startsWith("share to ") || value.startsWith("publish ") || value.startsWith("post to ") ||
+                value.contains("delete project") || value.contains("delete clip")
         }
+
+    /** Export completion is a local-save status, not permission to use any Share button. */
+    fun isExportComplete(screen: CapCutVisibleScreen): Boolean =
+        isCapCut(screen.packageName) &&
+            screen.labels.any { it.trim().equals("Ready to share", ignoreCase = true) } &&
+            screen.labels.any { it.contains("project has been saved to the device", ignoreCase = true) }
 }
 
 enum class CapCutVerificationStatus { SUCCESS, FAILED, BLOCKED }

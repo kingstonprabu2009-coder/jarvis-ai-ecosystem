@@ -49,6 +49,30 @@ class CapCutEditBrainTest {
         assertNull(CapCutScreenMapper.effectLibraryFailureHint(listOf("Effects", "Trending")))
     }
 
+    @Test fun exportStatusIsAllowedButExternalShareAndDestructiveActionsStayBlocked() {
+        val localControls = CapCutVisibleScreen(
+            CapCutScreenMapper.CAPCUT_PACKAGE,
+            listOf("Export", "Done", "Save draft"),
+            listOf("Export", "Done"),
+            false
+        )
+        assertTrue(CapCutScreenMapper.safeToContinue(localControls))
+
+        val exportComplete = CapCutVisibleScreen(
+            CapCutScreenMapper.CAPCUT_PACKAGE,
+            listOf("Ready to share", "The project has been saved to the device and Projects.", "Share to TikTok", "Instagram", "WhatsApp", "Other"),
+            listOf("Share to TikTok", "Instagram", "WhatsApp", "Other", "Done"),
+            false
+        )
+        assertFalse(CapCutScreenMapper.safeToContinue(exportComplete))
+        assertTrue(CapCutScreenMapper.isExportComplete(exportComplete))
+        for (label in listOf("Share", "Share to TikTok", "Publish", "Post to Instagram", "Delete", "Delete project", "Upload")) {
+            assertFalse(label, CapCutScreenMapper.safeToContinue(exportComplete.copy(labels = listOf(label))))
+        }
+        assertFalse(CapCutScreenMapper.isExportComplete(exportComplete.copy(labels = listOf("Ready to share"))))
+        assertFalse(CapCutScreenMapper.isExportComplete(exportComplete.copy(packageName = "com.example.other")))
+    }
+
     @Test fun capCutRunnerNeverMarksSkippedStepsAsFullyComplete() {
         assertEquals("complete", CapCutRunCompletion.status(emptyList()))
         assertEquals("needs_attention", CapCutRunCompletion.status(listOf(2)))
